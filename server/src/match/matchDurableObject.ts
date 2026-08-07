@@ -1573,7 +1573,9 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
-      let lifecycle = this.requireBattleLifecycle(input.principal, true);
+      // OLG-301: NPC戦は常にplayer-1が離脱者（既存挙動）。PvPはprincipalがどちらのseatかを解決する。
+      const actingSeat = this.resolveActingSeat(input.principal);
+      let lifecycle = this.requireBattleLifecycle(input.principal, true, actingSeat);
       if (lifecycle.lifecycle_state === 'abandoned') {
         const stored = this.lifecycleFromRow(lifecycle);
         if (stored.terminalResult?.kind === 'abandoned' && stored.terminalResult.reason === input.reason) {
@@ -1596,9 +1598,15 @@ export class MatchDO extends DurableObject<Env> {
         throw new MatchBattleError('MATCH_BATTLE_ALREADY_TERMINAL');
       }
       const status = runtime.status();
+      // OLG-301: NPC戦(match_kind!=='pvp')は従来通りNPC固定勝ち。PvPは離脱していない側の
+      // seatが勝つ（=actingSeatの相手のengine PlayerIndex）。
+      const winner =
+        lifecycle.match_kind === 'pvp'
+          ? enginePlayerForSeat(otherSeat(actingSeat))
+          : NPC_PLAYER;
       lifecycle = await this.persistBattleTerminal(lifecycle, {
         kind: 'abandoned',
-        winner: NPC_PLAYER,
+        winner,
         reason: input.reason,
         turns: status.turn,
         finalStateHash: status.stateHash,
