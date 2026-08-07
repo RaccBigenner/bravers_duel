@@ -485,6 +485,8 @@ interface PreparedBattleTerminal {
   terminal: NpcBattleTerminalResult;
   terminalAtEpochMs: number;
   assignmentVersion: number | null;
+  /** OLG-301: match_kind==='pvp'のときだけ意味を持つ。npcは常にlifecycle.assignment_version_p2(null)のまま。 */
+  assignmentVersionP2: number | null;
   dueAtEpochMs: number;
   releases: TerminalReleaseRow[];
 }
@@ -4534,18 +4536,37 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
     }
 
+    // OLG-301: match_kind==='pvp'のときだけplayer-2分のseat assignmentが並存する。NPC戦
+    // （既定）は従来通りplayer-1 1件だけを前提にした検査のまま無改修。
+    const isPvp = lifecycle.match_kind === 'pvp';
+    const expectedSeatCount = isPvp ? 2 : 1;
     const assignments = this.ctx.storage.sql.exec<AssignmentReferenceRow>(
       `SELECT seat_id, account_id, session_id, session_version, assignment_version,
               coordinator_registration_id, coordinator_registration_epoch_ms
          FROM match_seat_assignment ORDER BY seat_id`,
     ).toArray();
     if (
-      (lifecycle.lifecycle_state === 'active' && assignments.length !== 1) ||
-      assignments.length > 1
+      (lifecycle.lifecycle_state === 'active' && assignments.length !== expectedSeatCount) ||
+      assignments.length > expectedSeatCount
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
     }
     for (const assignment of assignments) {
+      if (isPvp && assignment.seat_id === 'player-2') {
+        if (
+          assignment.account_id !== lifecycle.account_id_p2 ||
+          assignment.session_id !== lifecycle.session_id_p2 ||
+          assignment.session_version !== lifecycle.session_version_p2 ||
+          (lifecycle.assignment_version_p2 !== null &&
+            assignment.assignment_version !== lifecycle.assignment_version_p2) ||
+          typeof assignment.coordinator_registration_id !== 'string' ||
+          !UUID_PATTERN.test(assignment.coordinator_registration_id) ||
+          !positiveInteger(assignment.coordinator_registration_epoch_ms)
+        ) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+        continue;
+      }
       if (
         assignment.seat_id !== 'player-1' ||
         assignment.account_id !== lifecycle.account_id ||
@@ -4574,8 +4595,15 @@ export class MatchDO extends DurableObject<Env> {
     }
     const terminalAtEpochMs = Math.max(Date.now(), lifecycle.started_at_ms);
     const assignmentVersion = hasRuntimeState
-      ? assignments[0]?.assignment_version ?? lifecycle.assignment_version
+      ? assignments.find((a) => a.seat_id === 'player-1')?.assignment_version ??
+        lifecycle.assignment_version
       : lifecycle.assignment_version;
+    const assignmentVersionP2 = isPvp
+      ? hasRuntimeState
+        ? assignments.find((a) => a.seat_id === 'player-2')?.assignment_version ??
+          lifecycle.assignment_version_p2
+        : lifecycle.assignment_version_p2
+      : lifecycle.assignment_version_p2;
     const dueAtEpochMs = Date.now() + REFERENCE_CLEANUP_RETRY_BASE_MS;
     const releases: TerminalReleaseRow[] = assignments.map((assignment) => ({
       registration_id: assignment.coordinator_registration_id!,
@@ -4589,7 +4617,10 @@ export class MatchDO extends DurableObject<Env> {
       release_phase: TERMINAL_RELEASE_PHASE_UNREGISTER,
       retry_attempt: 0,
     }));
-    if (releases.length === 0) {
+    // OLG-301: player-1のfallback（reservation release）はNPC専用のSessionCoordinatorDO
+    // reserveNpcMatch/releaseNpcMatch機構向け。PvPはこの予約機構を使わないため、
+    // seat assignmentが1件も無い状態(=何も登録されていない)ならreleaseすべき対象も無い。
+    if (releases.length === 0 && !isPvp) {
       releases.push({
         registration_id: crypto.randomUUID(),
         registration_epoch_ms: this.nextReferenceEpoch(),
@@ -4609,6 +4640,7 @@ export class MatchDO extends DurableObject<Env> {
       terminal,
       terminalAtEpochMs,
       assignmentVersion,
+      assignmentVersionP2,
       dueAtEpochMs,
       releases,
     };
