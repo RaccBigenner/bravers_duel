@@ -636,6 +636,41 @@ function validateStartNpcBattleInput(value: unknown): asserts value is StartNpcB
   }
 }
 
+/** 軽い構造検査だけをここで行い、deckの合法性判定自体はEngineBattleAdapter.createPvpへ委ねる。 */
+function isDeckListCandidate(value: unknown): value is DeckList {
+  return (
+    plainObject(value) &&
+    hasExactKeys(value, ['characterIds', 'cardIds']) &&
+    Array.isArray(value.characterIds) &&
+    value.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(value.cardIds) &&
+    value.cardIds.every((id) => typeof id === 'string')
+  );
+}
+
+function validateStartPvpBattleInput(value: unknown): asserts value is StartPvpBattleInput {
+  if (
+    !plainObject(value) ||
+    !hasExactKeys(value, ['player1', 'player2', 'seed', 'decks']) ||
+    !isExactPrincipal(value.player1) ||
+    !isExactPrincipal(value.player2) ||
+    !validBattleSeed(value.seed) ||
+    !Array.isArray(value.decks) ||
+    value.decks.length !== 2 ||
+    !isDeckListCandidate(value.decks[0]) ||
+    !isDeckListCandidate(value.decks[1])
+  ) {
+    throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+  }
+  // fail closed: 同一principal同士の自己対戦は許可しない（accountId/sessionIdどちらも別でなければならない）。
+  if (
+    value.player1.accountId === value.player2.accountId ||
+    value.player1.sessionId === value.player2.sessionId
+  ) {
+    throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+  }
+}
+
 function validateApplyNpcBattleCommandInput(
   value: unknown,
 ): asserts value is ApplyNpcBattleCommandInput {
@@ -1156,6 +1191,19 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(() => this.startNpcBattleExclusive(input));
+  }
+
+  /**
+   * OLG-301: Worker内部専用（RoomCoordinatorDO想定）。matchIdは"npc-"接頭辞を持たない
+   * 汎用MATCH_ID_PATTERNのIDでなければならない（NPC戦との取り違えをfail closedで防ぐ）。
+   */
+  async startPvpBattle(input: StartPvpBattleInput): Promise<StartPvpBattleResult> {
+    validateStartPvpBattleInput(input);
+    const matchId = this.ctx.id.name;
+    if (!matchId || !MATCH_ID_PATTERN.test(matchId) || NPC_MATCH_ID_PATTERN.test(matchId)) {
+      throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+    }
+    return this.withOperationLock(() => this.startPvpBattleExclusive(input));
   }
 
   /** OLG-122 commandを内部RPCで扱う。browser wireはOLG-124まで開かない。 */
