@@ -1218,7 +1218,10 @@ export class MatchDO extends DurableObject<Env> {
   private async applyNpcBattleCommandExclusive(
     input: ApplyNpcBattleCommandInput,
   ): Promise<ApplyNpcBattleCommandResult> {
-    let lifecycle = this.requireBattleLifecycle(input.principal, true);
+    // OLG-301: principalがplayer-1/player-2のどちらのseatかを解決する。NPC戦
+    // （match_kind!=='pvp'の行）は常にplayer-1へ収束するため既存挙動は変わらない。
+    const actingSeat = this.resolveActingSeat(input.principal);
+    let lifecycle = this.requireBattleLifecycle(input.principal, true, actingSeat);
     const command = parseMatchCommandCandidate(input.command);
     if (!command) throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     const matchId = this.ctx.id.name;
@@ -1228,7 +1231,7 @@ export class MatchDO extends DurableObject<Env> {
     const revision = this.requireBattleRevision();
     let identity: MatchCommandPayloadIdentity;
     try {
-      identity = await identifyMatchCommandPayload(command, 'player-1');
+      identity = await identifyMatchCommandPayload(command, actingSeat);
     } catch (error) {
       if (error instanceof MatchCommandPayloadError) {
         throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
@@ -1267,6 +1270,7 @@ export class MatchDO extends DurableObject<Env> {
 
     if (command.expectedRevision !== revision) {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.revisionMismatchCommandResult(
@@ -1281,6 +1285,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     if (lifecycle.lifecycle_state !== 'active') {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
@@ -1297,6 +1302,7 @@ export class MatchDO extends DurableObject<Env> {
         this.finishedTerminalResult(alreadyFinished),
       );
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
@@ -1309,6 +1315,7 @@ export class MatchDO extends DurableObject<Env> {
     const action = parseMatchAction(command.action);
     if (!action) {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ACTION_INVALID', revision),
@@ -1316,18 +1323,32 @@ export class MatchDO extends DurableObject<Env> {
     }
     let prepared: ReturnType<EngineBattleAdapter['prepareHumanAction']>;
     try {
-      prepared = runtime.prepareHumanAction(action);
+      // OLG-301: match_kind==='pvp'の行だけprepareActorAction（NPC pump無し・actingSeatの
+      // engine PlayerIndexで手番検査）を使う。NPC戦（既定）はprepareHumanActionのまま無改修。
+      prepared =
+        lifecycle.match_kind === 'pvp'
+          ? runtime.prepareActorAction(enginePlayerForSeat(actingSeat), action)
+          : runtime.prepareHumanAction(action);
     } catch (error) {
       if (error instanceof EngineBattleAdapterError) {
-        if (error.code === 'BATTLE_ACTION_INVALID') {
+        // OLG-301: NPC戦のBATTLE_NOT_HUMAN_TURNは「ここまでの事前チェックが保証しているはず
+        // の不変条件が崩れた場合のみ起こる」異常系だが、PvPのBATTLE_NOT_ACTING_PLAYER_TURNは
+        // 相手の手番にcommandを送る、という通常起こりうるclient入力である。どちらも
+        // browserからはactionが今は通らない、という同じ意味の応答にしてよいため
+        // MATCH_ACTION_INVALIDのrejectedへ丸める（fail closed。盤面は変更しない）。
+        if (
+          error.code === 'BATTLE_ACTION_INVALID' ||
+          error.code === 'BATTLE_NOT_ACTING_PLAYER_TURN'
+        ) {
           return this.persistRejectedCommandResult(
+            actingSeat,
             command,
             identity,
             this.actionOrTerminalCommandResult(command, 'MATCH_ACTION_INVALID', revision),
           );
         }
         // BATTLE_ENGINE_FAILURE/BATTLE_RUNTIME_INVALID/BATTLE_NPC_WATCHDOG_EXCEEDED/
-        // BATTLE_NOT_HUMAN_TURN/BATTLE_ALREADY_FINISHEDはここまでの事前チェックが
+        // BATTLE_NOT_HUMAN_TURN/BATTLE_NOT_PVP_RUNTIMEはここまでの事前チェックが
         // 保証しているはずの不変条件が崩れた場合のみ起こる。何も永続化する前なので
         // MatchBattleErrorCodeの契約内へfail closedする。
         throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -1344,6 +1365,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     return this.persistAcceptedCommandResult(
       lifecycle,
+      actingSeat,
       runtime,
       prepared.nextRuntime,
       prepared.transition.steps,
