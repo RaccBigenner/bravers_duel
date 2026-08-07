@@ -1,9 +1,11 @@
 # STATE — BRAVER'S DUEL
 
-- 最終更新: 2026-08-02
+- 最終更新: 2026-08-07
 - フェーズ: G0 FoundationはCloudflare smoke待ち。P1 / G1 Internal AlphaはOLG-133まで進み、
   サーバー権威NPC戦の永続化・秘匿wire・reload後1タップ復帰UIを実装済み。Docker互換ランタイム待ちで
-  OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完
+  OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完。
+  G1のDocker待ちと並行して、8/26期限のG2 Collection Closed Beta（P2: 所持/BP/ショップ）へ着手開始。
+  OLG-200（ownership/BP append-only ledger）をコード実装済み（実stack受入待ち、詳細は「オンライン基盤の現在地」）。
 
 
 ## この文書の読み方
@@ -215,6 +217,24 @@
   match/seat/cursorのexact projectionを受信して初めてserver projection専用盤面へ移る。mobileはsticky操作、PCは
   同じ盤面の右railへ操作・接続・公開event logを出す。static CPUβのfresh 404は通常ホームのままにする。
   端末の未送信command outboxはOLG-132、同一origin本番配備はOLG-103、実browser縦切りはOLG-128へ続く。
+- **G2 Collection Closed Beta（P2）に着手開始（2026-08-07）**。G1のDocker待ちと並行して進める。
+  **OLG-200（ownership/BP append-only ledger）を2026-08-07にコード実装済み**。
+  `server/migrations/20260807140000_ownership_bp_ledger.sql`へ`card_instance`（所持個体の現在値projection）・
+  `ownership_event`（instance単位の追記型custody chain、genesisから前hashを連ねる）・
+  `bp_wallet`（残高projection）・`bp_ledger`（追記型BP増減履歴）を追加した。
+  書込みは`issue_card_instance`/`transfer_card_instance`/`record_bp_transaction`の3 RPCだけに閉じ、
+  Data APIからの直接read/writeはOLG-111のaccount同様に`revoke all`＋`grant select`のみ。
+  いずれも行lock（`for update`）で同一instance/同一walletへの並行呼出しを直列化し、
+  reference/idempotency_keyの再送は同一結果を返すreplayに倒す。所有権の期待値不一致・残高不足は
+  例外にせず`state_mismatch`/`insufficient_balance`として返し、呼出側が再quoteできるようにした
+  （壊れた入力・同一referenceの内容不一致だけexceptionでfail closed）。
+  TS側は`server/src/ledger/ownershipBpLedgerStore.ts`の`SupabaseOwnershipBpLedgerStore`が
+  OLG-113の`SessionStoreCredential`を共用してRPCを叩く。pgTAP 49件（`server/test/db/ownership_bp_ledger.test.sql`、
+  Docker実stack受入待ち）と構造検査9件（`scripts/ownership-bp-ledger-migration.test.mjs`）、
+  vitest 12件（`server/test/ownershipBpLedgerStore.test.ts`）を追加し、root `npm test`は全緑
+  （server 305 test）。instance発行/lockの業務ロジック（starter/pack/NPC買取からどう呼ぶか）はOLG-201以降、
+  BP報酬・pack抽選・NPC固定買取・atomic quote/orderはOLG-202〜210が続く（`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
+  6章）。
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）

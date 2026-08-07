@@ -58,7 +58,7 @@ player-visible exit conditions:
 
 ### G2: Collection Closed Beta
 
-状態: 未着手
+状態: **着手開始**。OLG-200（ownership/BP append-only ledger）はコード実装済み、Docker実stack受入待ち。
 
 主な範囲: P2
 
@@ -994,7 +994,7 @@ P1 exit:
 
 ## 6. Milestone P2: 所持、BP、ショップ
 
-- OLG-200 ownership/BP append-only ledger
+- OLG-200 ownership/BP append-only ledger（2026-08-07コード実装済み、Docker実stack受入待ち）
 - OLG-201 card instance発行/lock
 - OLG-202 初回無償starterと`onboarding_bound`
 - OLG-203 追加starter 1200 BP
