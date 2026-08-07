@@ -719,7 +719,9 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - コード生成・受理判定・状態遷移の純粋ロジックは`server/`workspaceが無くても実装・検証できる
   （`scripts/invites.mjs`）。行ロック・DB永続化・API化はOLG-101（server/protocol/supabaseの
   workspace scaffold）の後で`server/src/auth/`または`server/src/economy/`へ移す
-- G2公開前に、招待予定人数に合わせてNPC買取hard capを更新すること（6.6 / MARKETING-001必須手順）
+- G2公開前に、招待予定人数に合わせてNPC買取hard capを更新すること（6.6 / MARKETING-001必須手順）。
+  招待35人（MARKETING-001、8/7 racc承認）を基に5,250 BP/日で決定済み（6.6の決定事項一覧）。
+  実コード（OLG-208〜210）着手時にこの値を定数化する
 
 ### OLG-116 休眠ゲストの保持・定期削除
 
