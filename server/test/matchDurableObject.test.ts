@@ -2,9 +2,11 @@ import { env } from 'cloudflare:workers';
 import {
   actingPlayer,
   legalActions,
+  sampleArchetypeDecks,
   searchAi,
   type BattleAction,
   type BattleState,
+  type DeckList,
 } from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
@@ -4459,4 +4461,207 @@ describe('OLG-126 MatchDO reconnect and recovery reads', () => {
     })).resolves.toEqual(committedReceipt);
     await expect(battle.stub.getNpcBattlePublicResult(battle.session)).resolves.toEqual(publicResult);
   }, 20_000);
+});
+
+describe('OLG-301 MatchDO PvP core', () => {
+  function pvpDecks(): [DeckList, DeckList] {
+    const standard = sampleArchetypeDecks();
+    const a = standard[0]?.deck;
+    const b = standard[1]?.deck;
+    if (!a || !b) throw new Error('Expected sample decks for PvP tests');
+    return [a, b];
+  }
+
+  async function startPvpBattleFor(
+    player1 = principal(),
+    player2 = principal(),
+    seed = 0,
+  ): Promise<{
+    player1: MatchSessionPrincipal;
+    player2: MatchSessionPrincipal;
+    id: string;
+    seed: number;
+    stub: MatchStub;
+  }> {
+    const id = matchId('pvp');
+    const stub = stubFor(id);
+    await expect(
+      stub.startPvpBattle({ player1, player2, seed, decks: pvpDecks() }),
+    ).resolves.toEqual({ state: 'ready', created: true });
+    return { player1, player2, id, seed, stub };
+  }
+
+  it('両者のdeckでmatch_kind=pvpのlifecycleを起動し、両seatを割り当てる', async () => {
+    const battle = await startPvpBattleFor();
+    const rows = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(
+          `SELECT match_kind, account_id, account_id_p2, lifecycle_state
+             FROM match_battle_lifecycle WHERE lifecycle_key = 1`,
+        )
+        .toArray(),
+    );
+    expect(rows).toEqual([
+      {
+        match_kind: 'pvp',
+        account_id: battle.player1.accountId,
+        account_id_p2: battle.player2.accountId,
+        lifecycle_state: 'active',
+      },
+    ]);
+    const assignments = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT seat_id FROM match_seat_assignment ORDER BY seat_id`)
+        .toArray(),
+    );
+    expect(assignments).toEqual([{ seat_id: 'player-1' }, { seat_id: 'player-2' }]);
+  });
+
+  it('起動は自己対戦(同一account/session)をfail closedで拒否する', async () => {
+    const id = matchId('pvp-self');
+    const stub = stubFor(id);
+    const solo = principal();
+    await expect(
+      stub.startPvpBattle({
+        player1: solo,
+        player2: { ...solo },
+        seed: 0,
+        decks: pvpDecks(),
+      }),
+    ).rejects.toThrow('MATCH_BATTLE_INPUT_INVALID');
+  });
+
+  it('"npc-"接頭辞のmatchIdはPvP起動をfail closedで拒否する', async () => {
+    const stub = stubFor(`npc-${crypto.randomUUID()}`);
+    await expect(
+      stub.startPvpBattle({
+        player1: principal(),
+        player2: principal(),
+        seed: 0,
+        decks: pvpDecks(),
+      }),
+    ).rejects.toThrow('MATCH_BATTLE_INPUT_INVALID');
+  });
+
+  it('同じ入力での再呼び出しはcreated:falseで冪等に完走する', async () => {
+    const player1 = principal();
+    const player2 = principal();
+    const battle = await startPvpBattleFor(player1, player2, 7);
+    await expect(
+      battle.stub.startPvpBattle({
+        player1,
+        player2,
+        seed: 7,
+        decks: pvpDecks(),
+      }),
+    ).resolves.toEqual({ state: 'ready', created: false });
+  });
+
+  it('player-1/player-2のどちらのcommandもseat別identityで受理し、他方の手番では拒否する', async () => {
+    const battle = await startPvpBattleFor();
+    const before = await battle.stub.getNpcBattleSnapshot(battle.player1);
+    const state = before.state as BattleState;
+    expect(state.manualFor).toBeNull();
+    const acting = actingPlayer(state);
+    const actingPrincipal = acting === HUMAN_PLAYER ? battle.player1 : battle.player2;
+    const waitingPrincipal = acting === HUMAN_PLAYER ? battle.player2 : battle.player1;
+    const engineAction = searchAi({ keepHand: 2 }).choose(state, acting);
+    const action = matchActionFromEngineAction(state, before.battleCards, acting, engineAction);
+
+    // 手番でない側は拒否される（fail closed。盤面は変更しない）。
+    await expect(
+      battle.stub.applyNpcBattleCommand({
+        principal: waitingPrincipal,
+        command: npcCommand(battle.id, 0, action),
+      }),
+    ).resolves.toMatchObject({ state: 'rejected', errorCode: 'MATCH_ACTION_INVALID' });
+    await expect(battle.stub.getNpcBattleSnapshot(battle.player1)).resolves.toEqual(before);
+
+    // 手番の側は正しいseat identityで受理される。
+    const applied = await battle.stub.applyNpcBattleCommand({
+      principal: actingPrincipal,
+      command: npcCommand(battle.id, 0, action),
+    });
+    expect(applied).toMatchObject({ state: 'accepted', revision: 1 });
+
+    const after = await battle.stub.getNpcBattleSnapshot(battle.player1);
+    expect(after.steps.slice(before.steps.length)[0]).toMatchObject({
+      player: acting,
+      source: 'human',
+    });
+
+    // 未割当の第三者は拒否される。
+    await expect(
+      battle.stub.applyNpcBattleCommand({
+        principal: principal(),
+        command: npcCommand(battle.id, 1, { type: 'pass' }),
+      }),
+    ).rejects.toThrow('MATCH_BATTLE_ACCESS_DENIED');
+  });
+
+  it('NPC戦は既存通りcommandがplayer-1固定のseat identityのまま記録される', async () => {
+    const battle = await startReservedNpcBattle();
+    const before = await battle.stub.getNpcBattleSnapshot(battle.session);
+    const engineAction = searchAi({ keepHand: 2 }).choose(
+      before.state as BattleState,
+      HUMAN_PLAYER,
+    );
+    const action = stableHumanAction(before, engineAction);
+    const applied = await battle.stub.applyNpcBattleCommand({
+      principal: battle.session,
+      command: npcCommand(battle.id, 0, action),
+    });
+    expect(applied).toMatchObject({ state: 'accepted', revision: 1 });
+    const rows = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT seat_id FROM match_battle_command ORDER BY record_sequence`)
+        .toArray(),
+    );
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((row) => row.seat_id === 'player-1')).toBe(true);
+  });
+
+  it('離脱していない側が勝つ（player-2が離脱するとplayer-1の勝ち、逆も同様）', async () => {
+    const battleA = await startPvpBattleFor();
+    const abandonedByP2 = await battleA.stub.abandonNpcBattle({
+      principal: battleA.player2,
+      reason: 'player_abandoned',
+    });
+    expect(abandonedByP2.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: HUMAN_PLAYER,
+    });
+    await expect(battleA.stub.getNpcBattlePublicResult(battleA.player1)).resolves.toEqual({
+      state: 'abandoned',
+      winner: HUMAN_PLAYER,
+      reason: 'player_abandoned',
+    });
+
+    const battleB = await startPvpBattleFor();
+    const abandonedByP1 = await battleB.stub.abandonNpcBattle({
+      principal: battleB.player1,
+      reason: 'player_abandoned',
+    });
+    expect(abandonedByP1.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: NPC_PLAYER,
+    });
+    await expect(battleB.stub.getNpcBattlePublicResult(battleB.player1)).resolves.toEqual({
+      state: 'abandoned',
+      winner: NPC_PLAYER,
+      reason: 'player_abandoned',
+    });
+  });
+
+  it('NPC戦の離脱は既存通りNPC固定勝ちのまま変わらない', async () => {
+    const battle = await startReservedNpcBattle();
+    const abandoned = await battle.stub.abandonNpcBattle({
+      principal: battle.session,
+      reason: 'player_abandoned',
+    });
+    expect(abandoned.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: NPC_PLAYER,
+    });
+  });
 });
