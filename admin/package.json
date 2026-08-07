@@ -7,7 +7,10 @@
     "dev": "vite --port 5273 --open",
     "serve": "vite build && vite preview --port 5273 --host 127.0.0.1",
     "build": "vite build",
-    "test": "vitest run --config vitest.config.ts test"
+    "test": "vitest run --config vitest.config.ts test",
+    "deploy:prod": "vite build && npx wrangler pages deploy dist --project-name bravers-admin --branch main",
+    "deploy:verify": "npx wrangler pages deployment list --project-name bravers-admin",
+    "secrets:list": "npx wrangler pages secret list --project-name bravers-admin"
   },
   "dependencies": {
     "@bravers/engine": "*",

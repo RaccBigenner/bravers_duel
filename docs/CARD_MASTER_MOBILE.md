@@ -166,13 +166,18 @@ networkなしのcontainerへmountする。WIP checkout全体や資格情報はmo
 
 ```
 cd admin
-npx vite build
-npx wrangler pages deploy dist --project-name bravers-admin --branch main
+npm run deploy:prod
 ```
+
+`deploy:prod` は `vite build` と `wrangler pages deploy dist --branch main` を
+1コマンドにまとめたnpm script（`admin/package.json`）。手で打つと起きがちな
+「`--branch main`を付け忘れてpreview環境にしか入らない」事故を防ぐ。
 
 3本とも有効期限つき。どれかが切れてもWIPを推測で削除せず保全する。
 同じ最小権限のtokenへ差し替え、管理画面tokenなら再デプロイ後、
 Actions tokenならそのまま同じ公開ボタンから再開する。
+
+現在設定されているSecretsは `npm run secrets:list`（admin配下）で確認できる。
 
 ## 管理画面のプログラムを直したときも同じ
 
@@ -188,12 +193,14 @@ push だけして「反映した」と思い込む事故が実際に起きた。
 **`--branch main` を必ず付ける。**
 wrangler は「今いる git ブランチ名」をそのまま Cloudflare のブランチとして送る。
 作業ブランチ（例 `feat/xxx`）にいるまま流すと **プレビュー環境にしか入らず**、
-`cards.racc.games` は古いままになる。デプロイ後は
+`cards.racc.games` は古いままになる。`npm run deploy:prod`（admin配下）を使えば
+ブランチに関係なく必ず`main`へ入るので、手打ちより安全。デプロイ後は
 
 ```
-npx wrangler pages deployment list --project-name bravers-admin
+npm run deploy:verify
 ```
 
+（admin配下。中身は `wrangler pages deployment list --project-name bravers-admin`）
 で先頭行が `Production` / `main` になっているか必ず確かめる。
 
 なお `cards.racc.games` は Cloudflare Access で守られているため、
