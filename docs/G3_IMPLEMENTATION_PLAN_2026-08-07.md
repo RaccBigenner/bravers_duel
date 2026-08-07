@@ -136,9 +136,15 @@ exitの一言まとめ:
     既存拒否挙動はそのまま）。
   この基盤部分をOLG-301の最初のスライスとして実装済み（migration・samePrincipal/requireBattleLifecycle/
   assignSeatExclusiveの拡張、server/test/matchDurableObject.test.ts に検証テスト追加、
-  npm test/typecheck全緑）。**残り**: `startPvpBattle`新設（両者実コマンド待ちのadapter経路）、
-  `identifyMatchCommandPayload`呼び出し元のactingPlayer対応、終局処理の一般化
-  （放棄/timeoutで離脱していない側が勝ち）。
+  npm test/typecheck全緑）。
+  続くスライスとして`startPvpBattle`/`startPvpBattleExclusive`（`EngineBattleAdapter.createPvp`による
+  両者実コマンド待ちの起動経路）、`identifyMatchCommandPayload`呼び出し元のactingPlayer対応
+  （`resolveActingSeat`でprincipalからseatを解決し、command記録・受理/拒否ともseat別に扱う）、
+  終局処理の一般化（`abandonNpcBattle`/`prepareBattleTerminal`/`writeBattleTerminal`/
+  `hydrateBattlePersistenceExact`をmatch_kind別に分岐し、PvPは離脱していない側のseatが勝ち、
+  NPC戦はNPC固定勝ちのまま無改修）も実装済み（npm test/typecheck全緑、境界テスト追加）。
+  **残り**: RoomCoordinatorDOからの実際の呼び出し配線（OLG-300とOLG-301の結線。今回は型/メソッド
+  追加までで配線は次スライス）。
 - RoomCoordinatorDOのroom code衝突時リトライ回数・有効期限（β招待コードと桁数/文字種は共通化するが
   受理条件・TTLは別に決める）。
 - clock presetの具体秒数（設計§4.3を参照して固定する）。
