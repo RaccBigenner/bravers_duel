@@ -1,5 +1,5 @@
 import type { DeckList, NamedDeck } from '@bravers/engine';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { logEvent } from './telemetry';
 import { decodeSharedLog, type SharedLog } from './shareLog';
 import { excludeForPlayer, rollEnemy } from './randomEnemy';
@@ -10,10 +10,13 @@ import { DeckSelect } from './pages/DeckSelect';
 import { Gallery } from './pages/Gallery';
 import { Home } from './pages/Home';
 import { OnlineBattle } from './pages/OnlineBattle';
+import { RoomLobby } from './pages/RoomLobby';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { resolveOnlineLocale } from './online/recoveryMessages';
 import { useMatchRecovery } from './online/useMatchRecovery';
+import { createBrowserRoomTransport } from './online/roomTransport';
+import { ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
   playerDeck: DeckList;
@@ -32,12 +35,15 @@ type View =
   | { name: 'builder' }
   | { name: 'battle'; setup: BattleSetup; nonce: number }
   | { name: 'onlineBattle' }
+  | { name: 'roomLobby'; initialCode: string | null }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
   const [view, setView] = useState<View>({ name: 'home' });
   const [customDeck, setCustomDeck] = useState<CustomDeck | null>(null);
   const recovery = useMatchRecovery();
+  const roomTransportRef = useRef<ReturnType<typeof createBrowserRoomTransport>>();
+  if (!roomTransportRef.current) roomTransportRef.current = createBrowserRoomTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -84,12 +90,22 @@ export function App() {
     return () => window.removeEventListener('hashchange', check);
   }, []);
 
+  // 招待URL（#room=CODE）で開かれたらルーム参加画面へ（OLG-300 Step G）
+  useEffect(() => {
+    const code = location.hash.startsWith('#room=') ? location.hash.slice(6).toUpperCase() : null;
+    if (code && ROOM_CODE_PATTERN.test(code)) {
+      history.replaceState(null, '', location.pathname + location.search);
+      setView({ name: 'roomLobby', initialCode: code });
+    }
+  }, []);
+
   switch (view.name) {
     case 'home':
       return (
         <Home
           onBattle={() => setView({ name: 'deckSelect' })}
           onGallery={() => setView({ name: 'gallery' })}
+          onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
           recovery={recoveryBanner}
         />
       );
@@ -163,6 +179,7 @@ export function App() {
           <Home
             onBattle={() => setView({ name: 'deckSelect' })}
             onGallery={() => setView({ name: 'gallery' })}
+            onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
             recovery={recoveryBanner}
           />
         );
@@ -186,5 +203,18 @@ export function App() {
         />
       );
     }
+    case 'roomLobby':
+      return (
+        <RoomLobby
+          transport={roomTransportRef.current}
+          initialCode={view.initialCode}
+          onRoomReady={(matchId, viewerSeat) => {
+            // OLG-301（MatchDOのPvP core化）完了までは対戦開始できないため記録のみ。
+            // 301が入ったらここでmatchIdを使い実際の対戦画面へ遷移する。
+            logEvent('room_ready', { matchId, viewerSeat });
+          }}
+          onExit={() => setView({ name: 'home' })}
+        />
+      );
   }
 }
