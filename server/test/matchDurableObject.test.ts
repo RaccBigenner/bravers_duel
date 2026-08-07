@@ -4563,8 +4563,12 @@ describe('OLG-301 MatchDO PvP core', () => {
 
   it('player-1/player-2のどちらのcommandもseat別identityで受理し、他方の手番では拒否する', async () => {
     const battle = await startPvpBattleFor();
-    const before = await battle.stub.getNpcBattleSnapshot(battle.player1);
-    const state = before.state as BattleState;
+    // DurableObjectStubのRPC型はtupleを通常配列へ広げるため、server内部snapshotへ戻す
+    // （stableHumanActionと同じ回避パターン）。
+    const before = (await battle.stub.getNpcBattleSnapshot(
+      battle.player1,
+    )) as unknown as AuthoritativeBattleSnapshot;
+    const state = before.state;
     expect(state.manualFor).toBeNull();
     const acting = actingPlayer(state);
     const actingPrincipal = acting === HUMAN_PLAYER ? battle.player1 : battle.player2;
