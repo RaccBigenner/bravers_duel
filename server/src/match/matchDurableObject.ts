@@ -4655,15 +4655,16 @@ export class MatchDO extends DurableObject<Env> {
       : BATTLE_PERSISTENCE_VERSION;
     const updated = this.ctx.storage.sql.exec<{ lifecycle_state: string }>(
       `UPDATE match_battle_lifecycle
-          SET lifecycle_state = ?, assignment_version = ?, terminal_at_ms = ?,
-              terminal_reason = ?, winner = ?, engine_end_reason = ?, turns = ?,
-              final_state_hash = ?, applied_actions = ?, persistence_version = ?
+          SET lifecycle_state = ?, assignment_version = ?, assignment_version_p2 = ?,
+              terminal_at_ms = ?, terminal_reason = ?, winner = ?, engine_end_reason = ?,
+              turns = ?, final_state_hash = ?, applied_actions = ?, persistence_version = ?
         WHERE lifecycle_key = 1 AND lifecycle_state = ?
           AND match_id = ? AND account_id = ? AND session_id = ?
           AND session_version = ? AND seed = ?
         RETURNING lifecycle_state`,
       terminal.kind,
       prepared.assignmentVersion,
+      prepared.assignmentVersionP2,
       prepared.terminalAtEpochMs,
       terminalReason,
       terminal.winner,
@@ -4757,7 +4758,10 @@ export class MatchDO extends DurableObject<Env> {
       !UUID_PATTERN.test(row.account_id) ||
       !UUID_PATTERN.test(row.session_id) ||
       !positiveInteger(row.session_version) ||
-      !NPC_MATCH_ID_PATTERN.test(row.match_id) ||
+      // OLG-301: PvP matchId（"npc-"接頭辞を持たない）も許す。NPC専用の
+      // reserveNpcMatch/releaseNpcMatch予約解放へ進むかどうかはretryTerminalRelease側で
+      // NPC_MATCH_ID_PATTERNにより分岐するため、ここではmatchId自体の形式だけを検査する。
+      !MATCH_ID_PATTERN.test(row.match_id) ||
       !validBattleSeed(row.seed) ||
       (row.release_phase !== TERMINAL_RELEASE_PHASE_UNREGISTER &&
         row.release_phase !== TERMINAL_RELEASE_PHASE_RESERVATION) ||
@@ -4805,6 +4809,14 @@ export class MatchDO extends DurableObject<Env> {
       } catch {
         await this.scheduleTerminalReleaseRetry(release);
         return false;
+      }
+
+      // OLG-301: PvP matchはSessionCoordinatorDOのNPC専用予約(reserveNpcMatch/
+      // releaseNpcMatch)を使わない。UNREGISTER完了時点でこのseatのreleaseは完了とする
+      // （NPC戦は従来通りRESERVATION phaseへ進み、無改修のまま下のreleaseNpcMatch呼び出しへ続く）。
+      if (!NPC_MATCH_ID_PATTERN.test(release.match_id)) {
+        this.clearTerminalRelease(release.registration_id);
+        return true;
       }
 
       await this.ctx.storage.transaction(async (transaction) => {
