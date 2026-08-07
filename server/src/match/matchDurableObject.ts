@@ -337,11 +337,16 @@ interface BattleLifecycleRow {
   [key: string]: string | number | null;
   match_id: string;
   lifecycle_state: string;
+  match_kind: string;
   account_id: string;
   session_id: string;
   session_version: number;
   seat_id: string;
   assignment_version: number | null;
+  account_id_p2: string | null;
+  session_id_p2: string | null;
+  session_version_p2: number | null;
+  assignment_version_p2: number | null;
   seed: number;
   adapter_version: number;
   engine_version: string;
@@ -633,11 +638,28 @@ function validateGetNpcBattleReceiptInput(
   }
 }
 
-function samePrincipal(row: BattleLifecycleRow, principal: MatchSessionPrincipal): boolean {
+/**
+ * OLG-301: seatIdは既定でplayer-1（NPC戦・従来呼び出し全て互換）。PvP戦のplayer-2を
+ * 検査する呼び出しだけが明示的に'player-2'を渡す。player-2はmatch_kind==='pvp'の行でのみ
+ * 一致しうる（NPC戦の行は常にaccount_id_p2 IS NULLなので機械的に不一致になる）。
+ */
+function samePrincipal(
+  row: BattleLifecycleRow,
+  principal: MatchSessionPrincipal,
+  seatId: MatchSeatId = 'player-1',
+): boolean {
+  if (seatId === 'player-1') {
+    return (
+      row.account_id === principal.accountId &&
+      row.session_id === principal.sessionId &&
+      row.session_version === principal.sessionVersion
+    );
+  }
   return (
-    row.account_id === principal.accountId &&
-    row.session_id === principal.sessionId &&
-    row.session_version === principal.sessionVersion
+    row.match_kind === 'pvp' &&
+    row.account_id_p2 === principal.accountId &&
+    row.session_id_p2 === principal.sessionId &&
+    row.session_version_p2 === principal.sessionVersion
   );
 }
 
@@ -863,11 +885,16 @@ export class MatchDO extends DurableObject<Env> {
           lifecycle_key INTEGER PRIMARY KEY CHECK (lifecycle_key = 1),
           match_id TEXT NOT NULL UNIQUE,
           lifecycle_state TEXT NOT NULL,
+          match_kind TEXT NOT NULL DEFAULT 'npc',
           account_id TEXT NOT NULL,
           session_id TEXT NOT NULL,
           session_version INTEGER NOT NULL,
           seat_id TEXT NOT NULL,
           assignment_version INTEGER,
+          account_id_p2 TEXT,
+          session_id_p2 TEXT,
+          session_version_p2 INTEGER,
+          assignment_version_p2 INTEGER,
           seed INTEGER NOT NULL,
           adapter_version INTEGER NOT NULL,
           engine_version TEXT NOT NULL,
@@ -886,9 +913,16 @@ export class MatchDO extends DurableObject<Env> {
           CHECK (lifecycle_state IN (
             'provisioning', 'active', 'finished', 'cancelled', 'abandoned'
           )),
+          CHECK (match_kind IN ('npc', 'pvp')),
           CHECK (seat_id = 'player-1'),
           CHECK (session_version >= 1),
           CHECK (assignment_version IS NULL OR assignment_version >= 1),
+          CHECK (
+            match_kind = 'npc'
+            OR (account_id_p2 IS NOT NULL AND session_id_p2 IS NOT NULL AND session_version_p2 IS NOT NULL)
+          ),
+          CHECK (session_version_p2 IS NULL OR session_version_p2 >= 1),
+          CHECK (assignment_version_p2 IS NULL OR assignment_version_p2 >= 1),
           CHECK (seed BETWEEN 0 AND 4294967295),
           CHECK (adapter_version >= 1),
           CHECK (started_at_ms >= 1),
@@ -1040,6 +1074,34 @@ export class MatchDO extends DurableObject<Env> {
       if (!lifecycleColumns.some((column) => column.name === 'persistence_version')) {
         this.ctx.storage.sql.exec(
           `ALTER TABLE match_battle_lifecycle ADD COLUMN persistence_version INTEGER`,
+        );
+      }
+      // OLG-301: G3 PvP core化。既存(NPC専用)のDOにplayer-2用の列を追加する。
+      // match_kindはDEFAULT 'npc'なので、既存行・既存INSERT文（列を明示しない）は無改修のまま
+      // 'npc'として扱われ続ける（互換性維持）。
+      if (!lifecycleColumns.some((column) => column.name === 'match_kind')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN match_kind TEXT NOT NULL DEFAULT 'npc'`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'account_id_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN account_id_p2 TEXT`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'session_id_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN session_id_p2 TEXT`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'session_version_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN session_version_p2 INTEGER`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'assignment_version_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN assignment_version_p2 INTEGER`,
         );
       }
       await this.hydrateBattlePersistence();
@@ -1463,8 +1525,7 @@ export class MatchDO extends DurableObject<Env> {
       (lifecycle.lifecycle_state === 'finished' ||
         lifecycle.lifecycle_state === 'cancelled' ||
         lifecycle.lifecycle_state === 'abandoned' ||
-        input.seatId !== 'player-1' ||
-        !samePrincipal(lifecycle, input))
+        !samePrincipal(lifecycle, input, input.seatId))
     ) {
       return { state: 'conflict' };
     }
@@ -3556,8 +3617,9 @@ export class MatchDO extends DurableObject<Env> {
 
   private battleLifecycleRow(): BattleLifecycleRow | undefined {
     return this.ctx.storage.sql.exec<BattleLifecycleRow>(
-      `SELECT match_id, lifecycle_state, account_id, session_id, session_version,
-              seat_id, assignment_version, seed, adapter_version, engine_version,
+      `SELECT match_id, lifecycle_state, match_kind, account_id, session_id, session_version,
+              seat_id, assignment_version, account_id_p2, session_id_p2, session_version_p2,
+              assignment_version_p2, seed, adapter_version, engine_version,
               content_version, format_version_id, npc_policy_id, started_at_ms,
               terminal_at_ms, terminal_reason, winner, engine_end_reason, turns,
               final_state_hash, applied_actions, persistence_version
@@ -3726,11 +3788,12 @@ export class MatchDO extends DurableObject<Env> {
   private requireBattleLifecycle(
     principal: MatchSessionPrincipal,
     requireCurrentSession: boolean,
+    seatId: MatchSeatId = 'player-1',
   ): BattleLifecycleRow {
     const lifecycle = this.battleLifecycleRow();
     if (!lifecycle) throw new MatchBattleError('MATCH_BATTLE_NOT_STARTED');
     this.lifecycleFromRow(lifecycle);
-    if (!samePrincipal(lifecycle, principal)) {
+    if (!samePrincipal(lifecycle, principal, seatId)) {
       throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
     }
     if (requireCurrentSession) {
@@ -3744,14 +3807,15 @@ export class MatchDO extends DurableObject<Env> {
       if (lifecycle.lifecycle_state === 'active') {
         const assignment = this.ctx.storage.sql.exec<{ found: number }>(
           `SELECT 1 AS found FROM match_seat_assignment
-            WHERE seat_id = 'player-1' AND account_id = ? AND session_id = ?
+            WHERE seat_id = ? AND account_id = ? AND session_id = ?
               AND session_version = ? AND assignment_version = ?
               AND coordinator_registration_id IS NOT NULL
               AND coordinator_registration_epoch_ms IS NOT NULL`,
+          seatId,
           principal.accountId,
           principal.sessionId,
           principal.sessionVersion,
-          lifecycle.assignment_version,
+          seatId === 'player-1' ? lifecycle.assignment_version : lifecycle.assignment_version_p2,
         ).toArray();
         if (assignment.length !== 1) {
           throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');

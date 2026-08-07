@@ -119,8 +119,26 @@ exitの一言まとめ:
 
 ## 4. 未決事項（着手前に固定する）
 
-- `match_battle_lifecycle`のスキーマ変更方針: seat別に行を分けるか、列を2組持つか。
-  既存のNPC戦（player-1固定）の行ロック/再検査ロジックへの影響を着手前に精査する。
+- ~~`match_battle_lifecycle`のスキーマ変更方針: seat別に行を分けるか、列を2組持つか。~~
+  **決定済み（OLG-301着手時）: 列を2組持つ方式**。理由: `requireBattleLifecycle`
+  （`match_battle_lifecycle`の所有者検査、コマンド送信・受信・放棄など10箇所以上から呼ばれる）や
+  `battleLifecycleRow`/`hydrateBattlePersistence`など、既存コードは`lifecycle_key = 1`の単一行を
+  前提に書かれている。行を分ける方式だとこれら全呼び出し元をseat条件つきクエリへ書き換える必要があり
+  影響範囲が全ファイル（約5000行）に及ぶ。列を2組持つ方式なら、
+  - `match_kind TEXT DEFAULT 'npc'` + `account_id_p2`/`session_id_p2`/`session_version_p2`/
+    `assignment_version_p2`を追加するだけで、既存のNPC専用INSERT文（列を明示している）は無改修のまま
+    `match_kind='npc'`として動き続ける。
+  - `samePrincipal`/`requireBattleLifecycle`に**既定値'player-1'のoptional第3引数`seatId`**を追加し、
+    既存の呼び出し（引数2つ）は挙動を一切変えずに済む。新設するPvP経路だけが`seatId: 'player-2'`を
+    明示的に渡す。
+  - `assignSeatExclusive`のplayer-2拒否も、この`samePrincipal(..., seatId)`の一致判定に一本化されて
+    自然に解消する（`match_kind !== 'pvp'`な行はplayer-2側が機械的に不一致になるため、NPC戦の
+    既存拒否挙動はそのまま）。
+  この基盤部分をOLG-301の最初のスライスとして実装済み（migration・samePrincipal/requireBattleLifecycle/
+  assignSeatExclusiveの拡張、server/test/matchDurableObject.test.ts に検証テスト追加、
+  npm test/typecheck全緑）。**残り**: `startPvpBattle`新設（両者実コマンド待ちのadapter経路）、
+  `identifyMatchCommandPayload`呼び出し元のactingPlayer対応、終局処理の一般化
+  （放棄/timeoutで離脱していない側が勝ち）。
 - RoomCoordinatorDOのroom code衝突時リトライ回数・有効期限（β招待コードと桁数/文字種は共通化するが
   受理条件・TTLは別に決める）。
 - clock presetの具体秒数（設計§4.3を参照して固定する）。

@@ -755,6 +755,60 @@ describe('OLG-113 MatchDO seat authentication', () => {
     expect(JSON.stringify(coordinatorValues)).toContain(id);
   });
 
+  it('OLG-301: match_kind=pvpの行はplayer-2のassignSeat/requireBattleLifecycleを受理し、npc行は従来通り拒否する', async () => {
+    const battle = await startReservedNpcBattle();
+    const guest = principal();
+
+    // 既存(NPC)挙動: lifecycle行がmatch_kind='npc'のままなら、player-2は今まで通り拒否される。
+    await expect(
+      battle.stub.assignSeat({ ...guest, seatId: 'player-2' }),
+    ).resolves.toEqual({ state: 'conflict' });
+
+    // startPvpBattle(OLG-301後続)が行うはずの更新をここでは直接シミュレートする。
+    await runInDurableObject(battle.stub, async (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE match_battle_lifecycle
+            SET match_kind = 'pvp', account_id_p2 = ?, session_id_p2 = ?, session_version_p2 = ?
+          WHERE lifecycle_key = 1`,
+        guest.accountId,
+        guest.sessionId,
+        guest.sessionVersion,
+      );
+    });
+
+    // pvp化した行はplayer-2の割当を受理する。
+    await expect(
+      battle.stub.assignSeat({ ...guest, seatId: 'player-2' }),
+    ).resolves.toMatchObject({ state: 'assigned', seatId: 'player-2' });
+
+    // requireBattleLifecycleもseatId別に正しい側だけを認可する。
+    await runInDurableObject(battle.stub, (instance) => {
+      const target = instance as unknown as {
+        requireBattleLifecycle(
+          principal: MatchSessionPrincipal,
+          requireCurrentSession: boolean,
+          seatId?: MatchSeatId,
+        ): unknown;
+      };
+      expect(() => target.requireBattleLifecycle(guest, false, 'player-2')).not.toThrow();
+      expect(() => target.requireBattleLifecycle(guest, false, 'player-1')).toThrow(
+        'MATCH_BATTLE_ACCESS_DENIED',
+      );
+      expect(() =>
+        target.requireBattleLifecycle(battle.session, false, 'player-1'),
+      ).not.toThrow();
+      expect(() => target.requireBattleLifecycle(battle.session, false, 'player-2')).toThrow(
+        'MATCH_BATTLE_ACCESS_DENIED',
+      );
+    });
+
+    // 他のmatchでは(match_kindが'npc'のままなら)従来通りplayer-2は拒否され続ける。
+    const otherNpcBattle = await startReservedNpcBattle();
+    await expect(
+      otherNpcBattle.stub.assignSeat({ ...principal(), seatId: 'player-2' }),
+    ).resolves.toEqual({ state: 'conflict' });
+  });
+
   it('別account/session/version/matchの接続を拒否し、正しい主体だけが消費できる', async () => {
     const id = matchId('binding');
     const stub = stubFor(id);
