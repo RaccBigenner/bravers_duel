@@ -33,10 +33,13 @@ import {
   NPC_PLAYER,
   canonicalBattlePersistenceJson,
   createPlayerBattleProjection,
+  currentEngineBattleVersions,
   g1NpcBattleInput,
   type AppliedBattleStep,
   type AuthoritativeBattleCheckpoint,
   type AuthoritativeBattleSnapshot,
+  type CreatePvpBattleInput,
+  type DeckList,
   type EngineBattleVersions,
   type NpcBattleResult,
 } from '../battle/engineBattleAdapter';
@@ -156,7 +159,12 @@ export type NpcBattleTerminalResult =
     }
   | {
       kind: 'abandoned';
-      winner: typeof NPC_PLAYER;
+      /**
+       * OLG-301: NPC戦(match_kind==='npc')は従来通り常にNPC_PLAYER固定。
+       * PvP(match_kind==='pvp')は離脱していない側のseatのengine PlayerIndex
+       * （HUMAN_PLAYER=player-1 or NPC_PLAYER=player-2の数値を転用）になる。
+       */
+      winner: 0 | 1;
       reason: NpcBattleAbandonReason;
       turns: number;
       finalStateHash: string;
@@ -185,6 +193,21 @@ export type StartNpcBattleResult =
   | { state: 'ready'; created: boolean }
   | { state: 'conflict' }
   | { state: 'unavailable' };
+
+/**
+ * OLG-301: PvP戦の起動入力。呼び出し元はRoomCoordinatorDO想定(両者Ready後にmatchId/seedを
+ * 予約して呼ぶ)。NPC戦と異なりserver内蔵fixtureではなく、両者のdeckを明示的に受け取る。
+ * decks[0]がplayer-1、decks[1]がplayer-2のデッキに対応する(EngineBattleAdapter.createPvpと
+ * 同じ並び)。
+ */
+export interface StartPvpBattleInput {
+  player1: MatchSessionPrincipal;
+  player2: MatchSessionPrincipal;
+  seed: number;
+  decks: [DeckList, DeckList];
+}
+
+export type StartPvpBattleResult = StartNpcBattleResult;
 
 export interface ApplyNpcBattleCommandInput {
   principal: MatchSessionPrincipal;
@@ -689,6 +712,18 @@ function isSeatId(value: unknown): value is MatchSeatId {
   return value === 'player-1' || value === 'player-2';
 }
 
+/** OLG-301: engine PlayerIndex(0|1)とMatchSeatIdの対応。既存のHUMAN_PLAYER/NPC_PLAYER定数を
+ * そのまま流用する（NPC戦のplayer-2=NPC_PLAYERという名前の意味は、PvPではplayer-2という
+ * 実プレイヤーのengine indexとして再利用しているだけで、NPC戦の挙動には影響しない）。 */
+function enginePlayerForSeat(seatId: MatchSeatId): typeof HUMAN_PLAYER | typeof NPC_PLAYER {
+  return seatId === 'player-1' ? HUMAN_PLAYER : NPC_PLAYER;
+}
+
+/** OLG-301: PvPの終局一般化（離脱していない側が勝ち）で使う対戦相手seatの解決。 */
+function otherSeat(seatId: MatchSeatId): MatchSeatId {
+  return seatId === 'player-1' ? 'player-2' : 'player-1';
+}
+
 function isExactAuthenticatedAttachment(value: unknown): value is AuthenticatedAttachment {
   return (
     plainObject(value) &&
@@ -1008,7 +1043,9 @@ export class MatchDO extends DurableObject<Env> {
           event_start_sequence INTEGER NOT NULL,
           event_count INTEGER NOT NULL,
           CHECK (command_revision BETWEEN 0 AND 9007199254740990),
-          CHECK ((source = 'human' AND player = 0) OR (source = 'npc' AND player = 1)),
+          -- OLG-301: NPC戦はhuman=player0/npc=player1のまま(無改修)。PvPは両者とも
+          -- source='human'（player-1=0, player-2=1のどちらも取りうる）で書き込む。
+          CHECK (source = 'human' OR (source = 'npc' AND player = 1)),
           CHECK (command_id IS NOT NULL OR (source = 'npc' AND command_revision = 0)),
           CHECK (length(CAST(step_json AS BLOB)) BETWEEN 1 AND 32768),
           CHECK (length(state_hash) = 16),
