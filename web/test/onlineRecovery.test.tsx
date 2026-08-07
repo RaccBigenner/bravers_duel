@@ -98,6 +98,7 @@ function fixtureProjection(input: {
 function projectionFrame(
   projection = fixtureProjection(),
   afterEventSequence?: number,
+  operator = true,
 ): MatchServerFrame {
   return {
     type: 'matchProjection',
@@ -115,6 +116,7 @@ function projectionFrame(
           afterEventSequence,
           batches: [],
         },
+    operator,
   };
 }
 
@@ -393,6 +395,7 @@ describe('OLG-133 recovery machine', () => {
         afterEventSequence: 7,
         batches: [{ sequence: 8, events: [] }],
       },
+      operator: true,
     }));
     await expect(ready).resolves.toBe(true);
     expect(new MatchRecoveryStorage(memory).readCursor(fixtureMatch().matchId)).toBe(8);
@@ -418,6 +421,7 @@ describe('OLG-133 recovery machine', () => {
         reason: 'cursor_ahead',
         eventSequence: 3,
       },
+      operator: true,
     }));
     await expect(ready).resolves.toBe(true);
     expect(new MatchRecoveryStorage(memory).readCursor(fixtureMatch().matchId)).toBe(3);
@@ -479,8 +483,73 @@ describe('OLG-133 recovery machine', () => {
         afterEventSequence: 0,
         batches: [],
       },
+      operator: true,
     }));
     expect(controller.getSnapshot()).toMatchObject({ phase: 'playing', pendingCommandId: null });
+  });
+
+  it('OLG-114: operator:falseのframeを受けるとsendActionを拒否し、観戦状態を保持する', async () => {
+    const { controller, sockets } = controllerFixture();
+    await reachOffer(controller);
+    const ready = controller.resume();
+    await Promise.resolve();
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(MATCH_AUTH_OK);
+    socket.message(JSON.stringify(projectionFrame(fixtureProjection(), undefined, false)));
+    await ready;
+    const spectating = controller.getSnapshot();
+    if (spectating.phase !== 'playing') throw new Error('expected playing state');
+    expect(spectating.operator).toBe(false);
+    const action = spectating.projection.legalActions[0]!;
+    expect(controller.sendAction(action)).toBe(false);
+    expect(socket.sent).toHaveLength(1);
+  });
+
+  it('OLG-114: operator委譲のSPECTATOR_ONLY receiptをspectator commandErrorへ収束させる', async () => {
+    const { controller, sockets } = controllerFixture();
+    await reachOffer(controller);
+    const ready = controller.resume();
+    await Promise.resolve();
+    const socket = sockets[0]!;
+    socket.open();
+    socket.message(MATCH_AUTH_OK);
+    socket.message(JSON.stringify(projectionFrame()));
+    await ready;
+    const playing = controller.getSnapshot();
+    if (playing.phase !== 'playing') throw new Error('expected playing state');
+    const action = playing.projection.legalActions[0]!;
+    expect(controller.sendAction(action)).toBe(true);
+    const sentCommand = JSON.parse(socket.sent[1]!) as { command: { commandId: string } };
+    const commandId = parseMatchCommandId(sentCommand.command.commandId);
+    const revision = parseMatchRevision(1);
+    if (!commandId || revision === null) throw new Error('invalid receipt fixture');
+    const receipt: MatchCommandResult = {
+      type: 'matchCommandResult',
+      state: 'rejected',
+      matchId: fixtureMatch().matchId,
+      commandId,
+      errorCode: 'MATCH_ACTION_SPECTATOR_ONLY',
+      revision,
+    };
+    socket.message(JSON.stringify({
+      type: 'matchCommandUpdate',
+      receipt,
+      projection: fixtureProjection(),
+      sync: {
+        type: 'matchViewerSync',
+        mode: 'delta',
+        afterEventSequence: 0,
+        batches: [],
+      },
+      operator: false,
+    }));
+    expect(controller.getSnapshot()).toMatchObject({
+      phase: 'playing',
+      pendingCommandId: null,
+      commandError: 'spectator',
+      operator: false,
+    });
   });
 
   it('terminalはseat token/WSを作らずresultへ直行し、dismiss後は非表示にする', async () => {
@@ -671,5 +740,31 @@ describe('OLG-133 recovery machine', () => {
     expect(actionNeedsConfirmation({ type: 'pass' })).toBe(true);
     expect(actionNeedsConfirmation({ type: 'endTurn' })).toBe(true);
     expect(actionNeedsConfirmation({ type: 'skipTurnStart' })).toBe(false);
+  });
+
+  it('OLG-114: operator={false}は観戦バッジを出し、操作ボタンを1つも描画しない', () => {
+    const markup = renderToStaticMarkup(
+      <OnlineBattle
+        projection={fixtureProjection()}
+        commandPending={false}
+        operator={false}
+        onAction={() => undefined}
+        onExit={() => undefined}
+      />,
+    );
+    expect(markup).toContain('観戦中');
+    expect(markup).toContain('別のタブでこの試合を操作しています');
+    expect(markup).not.toContain('ob-action"');
+    expect(markup).not.toContain('プレイを終える');
+
+    const operating = renderToStaticMarkup(
+      <OnlineBattle
+        projection={fixtureProjection()}
+        commandPending={false}
+        onAction={() => undefined}
+        onExit={() => undefined}
+      />,
+    );
+    expect(operating).not.toContain('観戦中');
   });
 });

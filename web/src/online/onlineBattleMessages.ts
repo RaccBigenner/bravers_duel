@@ -76,11 +76,14 @@ const jaJP = {
     sendingAction: '操作を送信しています…',
     commandRejected: '操作が受理されませんでした。最新の盤面から選び直してください。',
     commandSendFailed: '操作を送信できませんでした。接続を確認してください。',
+    commandSpectatorOnly: '他のタブが操作中のため、この操作は送れませんでした。',
     confirmAgain: 'もう一度押して確定',
     cannotUndo: 'は取り消せません',
     waitingForOpponent: '相手の操作を待っています',
     battleLog: 'バトルログ',
     noLog: 'まだログはありません',
+    spectatorBadge: '観戦中',
+    spectatorNotice: '別のタブでこの試合を操作しています。ここでは観戦のみできます。',
 } as const;
 
 const en = {
@@ -152,11 +155,14 @@ const en = {
     sendingAction: 'Sending action…',
     commandRejected: 'That action was not accepted. Choose again from the latest board.',
     commandSendFailed: 'Could not send the action. Check your connection.',
+    commandSpectatorOnly: 'Another tab is operating this match, so this action was not sent.',
     confirmAgain: 'Press again to confirm',
     cannotUndo: ' cannot be undone',
     waitingForOpponent: 'Waiting for your opponent',
     battleLog: 'Battle log',
     noLog: 'No events yet',
+    spectatorBadge: 'Spectating',
+    spectatorNotice: 'This match is being operated from another tab. You can only watch here.',
 } as const satisfies Record<keyof typeof jaJP, string>;
 
 const messages = { 'ja-JP': jaJP, en } as const satisfies Record<

@@ -104,14 +104,15 @@ const previewEvents: MatchViewerEvent[] = [
   { type: 'fieldPlayed', player: 0, printingId: '1-A033-SR' },
 ];
 
-export function RecoveryPreview({ mode }: { mode: 'offer' | 'playing' }) {
-  if (mode === 'playing') {
+export function RecoveryPreview({ mode }: { mode: 'offer' | 'playing' | 'spectator' }) {
+  if (mode === 'playing' || mode === 'spectator') {
     return (
       <OnlineBattle
         projection={previewProjection()}
         locale="ja-JP"
         connectionLabel="同期済み"
         commandPending={false}
+        operator={mode !== 'spectator'}
         recentEvents={previewEvents}
         onAction={() => undefined}
         onExit={() => undefined}

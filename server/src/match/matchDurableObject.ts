@@ -215,6 +215,11 @@ type CommandIdConflictResult = Extract<
   RejectedMatchCommandResult,
   { errorCode: 'MATCH_COMMAND_ID_CONFLICT' }
 >;
+/** OLG-114: 非operator接続からのcommandのみが持つ結果。台帳へ憶えず毎回現在のoperator状態で再評価する。 */
+type SpectatorOnlyCommandResult = Extract<
+  RejectedMatchCommandResult,
+  { errorCode: 'MATCH_ACTION_SPECTATOR_ONLY' }
+>;
 type StoredMatchCommandResult =
   | AcceptedMatchCommandResult
   | RevisionMismatchCommandResult
@@ -832,6 +837,12 @@ export class MatchDO extends DurableObject<Env> {
           invalidated_version INTEGER NOT NULL,
           invalidated_at_ms INTEGER NOT NULL,
           CHECK (invalidated_version >= 1)
+        );
+        CREATE TABLE IF NOT EXISTS match_operator_connection (
+          seat_id TEXT PRIMARY KEY,
+          connection_id TEXT NOT NULL,
+          claimed_at_ms INTEGER NOT NULL,
+          CHECK (seat_id IN ('player-1', 'player-2'))
         );
         CREATE TABLE IF NOT EXISTS do_deadline (
           deadline_key TEXT PRIMARY KEY,
@@ -2073,7 +2084,11 @@ export class MatchDO extends DurableObject<Env> {
           pendingDeadlineKey(verifying.connectionId),
         );
         await this.ensureNextAlarm();
+        const displacedConnectionId = this.claimOperatorConnection(authenticated);
         await this.sendAuthenticatedReady(socket, authenticated, frame.resume !== null);
+        if (displacedConnectionId) {
+          await this.notifyOperatorDisplaced(displacedConnectionId, authenticated);
+        }
       });
     } catch (error) {
       if (isDurableObjectResetError(error)) throw error;
@@ -2369,9 +2384,10 @@ export class MatchDO extends DurableObject<Env> {
     initialSnapshot = false,
   ): string {
     let sync = this.viewerSyncFor(attachment, projection, initialSnapshot);
+    const operator = this.isOperatorConnection(attachment);
     const frame = (): MatchServerFrame => receipt
-      ? { type: 'matchCommandUpdate', receipt, projection, sync }
-      : { type: 'matchProjection', projection, sync };
+      ? { type: 'matchCommandUpdate', receipt, projection, sync, operator }
+      : { type: 'matchProjection', projection, sync, operator };
     try {
       return serializeMatchServerFrame(frame());
     } catch (error) {
@@ -2666,6 +2682,9 @@ export class MatchDO extends DurableObject<Env> {
         receipt = this.commandIdConflictResult(frame.command, known.originalRevision);
       }
       // terminal後の未知commandは台帳を増やさず、current terminal projectionだけ返す。
+    } else if (!this.isOperatorConnection(current)) {
+      // OLG-114: 非operatorタブのcommandは台帳を一切変更せず、現在revisionのSPECTATOR_ONLYを返す。
+      receipt = this.spectatorOnlyCommandResult(frame.command, this.requireBattleRevision());
     } else {
       try {
         receipt = await this.applyNpcBattleCommandExclusive({
@@ -2721,6 +2740,75 @@ export class MatchDO extends DurableObject<Env> {
       ) {
         socket.close(AUTHENTICATION_CLOSE_CODE, SEAT_CLOSE_REASON);
       }
+    }
+  }
+
+  /** OLG-114: 同一seatの最後に認証した接続だけが操作権を持つ。行が無ければ未claimなのでfalse。 */
+  private isOperatorConnection(attachment: AuthenticatedAttachment): boolean {
+    const row = this.ctx.storage.sql.exec<{ connection_id: string }>(
+      `SELECT connection_id FROM match_operator_connection WHERE seat_id = ?`,
+      attachment.seatId,
+    ).toArray()[0];
+    return row?.connection_id === attachment.connectionId;
+  }
+
+  /**
+   * 認証成功ごとにoperator権を最新接続へ委譲する。同じアカウントの複数タブは
+   * 1つだけ操作権を持ち、残りは観戦状態にする（設計§9.2）。旧operatorのconnectionIdを返し、
+   * 呼び出し側が該当socketへ即時通知できるようにする。
+   */
+  private claimOperatorConnection(attachment: AuthenticatedAttachment): string | null {
+    const previous = this.ctx.storage.sql.exec<{ connection_id: string }>(
+      `SELECT connection_id FROM match_operator_connection WHERE seat_id = ?`,
+      attachment.seatId,
+    ).toArray()[0]?.connection_id ?? null;
+    this.ctx.storage.sql.exec(
+      `INSERT INTO match_operator_connection (seat_id, connection_id, claimed_at_ms)
+       VALUES (?, ?, ?)
+       ON CONFLICT(seat_id) DO UPDATE SET
+         connection_id = excluded.connection_id,
+         claimed_at_ms = excluded.claimed_at_ms`,
+      attachment.seatId,
+      attachment.connectionId,
+      Date.now(),
+    );
+    return previous !== attachment.connectionId ? previous : null;
+  }
+
+  /** operator権を失った旧接続がまだ開いていれば、次のcommand試行を待たず現在projectionを押し送る。 */
+  private async notifyOperatorDisplaced(
+    displacedConnectionId: string,
+    newOperator: AuthenticatedAttachment,
+  ): Promise<void> {
+    const displaced = this.ctx.getWebSockets().find((candidate) => {
+      const attachment = candidate.deserializeAttachment() as unknown;
+      return (
+        isExactAuthenticatedAttachment(attachment) &&
+        attachment.connectionId === displacedConnectionId &&
+        attachment.matchId === newOperator.matchId &&
+        attachment.accountId === newOperator.accountId &&
+        attachment.sessionId === newOperator.sessionId &&
+        attachment.sessionVersion === newOperator.sessionVersion &&
+        attachment.seatId === newOperator.seatId &&
+        attachment.assignmentVersion === newOperator.assignmentVersion
+      );
+    });
+    if (!displaced) return;
+    const attachment = displaced.deserializeAttachment() as AuthenticatedAttachment;
+    const lifecycle = this.battleLifecycleRow();
+    if (!lifecycle || lifecycle.lifecycle_state === 'provisioning') return;
+    let projection: MatchPlayerProjection;
+    try {
+      projection = this.playerProjectionFor(attachment, lifecycle);
+    } catch {
+      return;
+    }
+    try {
+      const payload = this.serializeViewerFrame(attachment, projection, null);
+      displaced.send(payload);
+      this.advanceViewerCursor(displaced, attachment, projection.eventSequence);
+    } catch {
+      this.closeMatchSocket(displaced, MATCH_UNAVAILABLE_CLOSE_CODE, MATCH_UNAVAILABLE_CLOSE_REASON);
     }
   }
 
@@ -3815,6 +3903,20 @@ export class MatchDO extends DurableObject<Env> {
       commandId: command.commandId,
       errorCode: 'MATCH_COMMAND_ID_CONFLICT',
       originalRevision,
+    };
+  }
+
+  private spectatorOnlyCommandResult(
+    command: MatchCommandCandidate,
+    revision: MatchRevision,
+  ): SpectatorOnlyCommandResult {
+    return {
+      type: 'matchCommandResult',
+      state: 'rejected',
+      matchId: command.matchId,
+      commandId: command.commandId,
+      errorCode: 'MATCH_ACTION_SPECTATOR_ONLY',
+      revision,
     };
   }
 

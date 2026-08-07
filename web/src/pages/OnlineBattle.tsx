@@ -31,6 +31,8 @@ export interface OnlineBattleProps {
   commandError?: string | null;
   recentEvents?: readonly MatchViewerEvent[];
   locale?: OnlineLocale;
+  /** OLG-114: このタブが操作権を持つか。falseなら観戦専用表示にし、操作ボタンを出さない。 */
+  operator?: boolean;
   onAction: (action: MatchAction) => void;
   onExit: () => void;
 }
@@ -212,6 +214,7 @@ export function OnlineBattle({
   commandError,
   recentEvents = [],
   locale = 'ja-JP',
+  operator = true,
   onAction,
   onExit,
 }: OnlineBattleProps) {
@@ -239,6 +242,7 @@ export function OnlineBattle({
           <span>TURN {projection.turn} · {phaseLabel(locale, projection.phase)}</span>
         </div>
         <div className="ob-connection" role="status" aria-live="polite">
+          {!operator && <span className="ob-spectator-badge">{m.spectatorBadge}</span>}
           <span className="ob-connection-dot" aria-hidden="true" />
           {resolvedConnectionLabel}
         </div>
@@ -321,40 +325,46 @@ export function OnlineBattle({
 
           <section className="ob-rail-panel ob-action-panel" aria-labelledby="ob-action-title">
             <h2 id="ob-action-title">{m.actions}</h2>
-            {commandError && <p className="ob-command-error" role="alert">{commandError}</p>}
-            {commandPending && <p className="ob-command-pending" role="status">{m.sendingAction}</p>}
-            {!projection.terminal && projection.legalActions.length > 0 ? (
-              <div className="ob-actions">
-                {projection.legalActions.map((action, index) => {
-                  const label = actionLabel(locale, action, actionCardNames);
-                  const actionKey = JSON.stringify(action);
-                  const needsConfirmation = actionNeedsConfirmation(action);
-                  const confirming = needsConfirmation && confirmingAction === actionKey;
-                  return (
-                    <button
-                      className={`ob-action${needsConfirmation ? ' is-phase' : ''}${confirming ? ' is-confirming' : ''}`}
-                      type="button"
-                      key={`${action.type}-${index}`}
-                      disabled={commandPending}
-                      aria-pressed={needsConfirmation ? confirming : undefined}
-                      onClick={() => {
-                        if (needsConfirmation && !confirming) {
-                          setConfirmingAction(actionKey);
-                          return;
-                        }
-                        setConfirmingAction(null);
-                        onAction(action);
-                      }}
-                    >
-                      <strong>{confirming ? m.confirmAgain : label.title}</strong>
-                      <span>{confirming ? `${label.title}${m.cannotUndo}` : label.detail}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            ) : !projection.terminal ? (
-              <p className="ob-waiting" role="status">{m.waitingForOpponent}</p>
-            ) : null}
+            {!operator ? (
+              <p className="ob-spectator-notice" role="status">{m.spectatorNotice}</p>
+            ) : (
+              <>
+                {commandError && <p className="ob-command-error" role="alert">{commandError}</p>}
+                {commandPending && <p className="ob-command-pending" role="status">{m.sendingAction}</p>}
+                {!projection.terminal && projection.legalActions.length > 0 ? (
+                  <div className="ob-actions">
+                    {projection.legalActions.map((action, index) => {
+                      const label = actionLabel(locale, action, actionCardNames);
+                      const actionKey = JSON.stringify(action);
+                      const needsConfirmation = actionNeedsConfirmation(action);
+                      const confirming = needsConfirmation && confirmingAction === actionKey;
+                      return (
+                        <button
+                          className={`ob-action${needsConfirmation ? ' is-phase' : ''}${confirming ? ' is-confirming' : ''}`}
+                          type="button"
+                          key={`${action.type}-${index}`}
+                          disabled={commandPending}
+                          aria-pressed={needsConfirmation ? confirming : undefined}
+                          onClick={() => {
+                            if (needsConfirmation && !confirming) {
+                              setConfirmingAction(actionKey);
+                              return;
+                            }
+                            setConfirmingAction(null);
+                            onAction(action);
+                          }}
+                        >
+                          <strong>{confirming ? m.confirmAgain : label.title}</strong>
+                          <span>{confirming ? `${label.title}${m.cannotUndo}` : label.detail}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : !projection.terminal ? (
+                  <p className="ob-waiting" role="status">{m.waitingForOpponent}</p>
+                ) : null}
+              </>
+            )}
           </section>
 
           <section className="ob-rail-panel ob-log-panel" aria-labelledby="ob-log-title">

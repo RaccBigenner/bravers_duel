@@ -136,6 +136,7 @@ function serverFrameAtEncodedBytes(targetBytes: number): MatchServerFrame {
     type: 'matchProjection',
     projection: value,
     sync: syncFor(value),
+    operator: false,
   } satisfies MatchServerFrame;
   const encoder = new TextEncoder();
   let encodedBytes = encoder.encode(JSON.stringify(frame)).byteLength;
@@ -209,6 +210,7 @@ describe('OLG-124 match WebSocket wire', () => {
       type: 'matchProjection',
       projection: value,
       sync: syncFor(value),
+      operator: false,
     } satisfies MatchServerFrame;
     expect(JSON.parse(serializeMatchServerFrame(frame))).toEqual(frame);
     expectWireError(
