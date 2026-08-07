@@ -2456,7 +2456,10 @@ export class MatchDO extends DurableObject<Env> {
     }
     return {
       state: 'abandoned',
-      winner: NPC_PLAYER,
+      // OLG-301: NPC戦はterminal.winner===NPC_PLAYER固定のまま(挙動不変)。PvPは離脱して
+      // いない側のseatになる。terminal.winnerは既にlifecycleFromRow/persistBattleTerminal
+      // 経由で正しい値へ一般化済み。
+      winner: terminal.winner,
       reason: terminal.reason,
     };
   }
@@ -3842,10 +3845,16 @@ export class MatchDO extends DurableObject<Env> {
         appliedActions: row.applied_actions,
       };
     } else if (row.lifecycle_state === 'abandoned') {
+      // OLG-301: NPC戦はwinner===NPC_PLAYER固定のまま(無改修)。PvPはHUMAN_PLAYER(player-1)/
+      // NPC_PLAYER(player-2のengine index)のどちらも離脱していない側の勝ちとして許す。
+      const winnerIsValid =
+        row.match_kind === 'pvp'
+          ? row.winner === HUMAN_PLAYER || row.winner === NPC_PLAYER
+          : row.winner === NPC_PLAYER;
       if (
         !positiveInteger(row.terminal_at_ms) ||
         !isAbandonReason(row.terminal_reason) ||
-        row.winner !== NPC_PLAYER ||
+        !winnerIsValid ||
         row.engine_end_reason !== null ||
         !Number.isSafeInteger(row.turns) ||
         Number(row.turns) < 0 ||
@@ -3858,7 +3867,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       terminalResult = {
         kind: 'abandoned',
-        winner: NPC_PLAYER,
+        winner: row.winner as 0 | 1,
         reason: row.terminal_reason,
         turns: row.turns as number,
         finalStateHash: row.final_state_hash,
