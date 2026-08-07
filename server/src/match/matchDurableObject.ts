@@ -3214,6 +3214,265 @@ export class MatchDO extends DurableObject<Env> {
     return { state: 'ready', created };
   }
 
+  /**
+   * OLG-301: PvP版のstartNpcBattleExclusive。「予約→SQLite初期化→エンジン起動」の形は
+   * 踏襲しつつ、pumpNpcIntoAuthoritativeStateを経由しない
+   * EngineBattleAdapter.createPvp（両者とも実コマンド待ち）で起動する。
+   * NPC専用のstartNpcBattleExclusiveは無改修のまま残し、これは別メソッドとして追加する。
+   */
+  private async startPvpBattleExclusive(
+    input: StartPvpBattleInput,
+  ): Promise<StartPvpBattleResult> {
+    const matchId = this.ctx.id.name!;
+    const versions = currentEngineBattleVersions();
+    const pvpInput: CreatePvpBattleInput = { seed: input.seed, versions, decks: input.decks };
+    let lifecycle = this.battleLifecycleRow();
+    const created = lifecycle === undefined;
+
+    if (lifecycle) {
+      if (
+        lifecycle.match_id !== matchId ||
+        lifecycle.match_kind !== 'pvp' ||
+        lifecycle.seed !== input.seed ||
+        !samePrincipal(lifecycle, input.player1, 'player-1') ||
+        !samePrincipal(lifecycle, input.player2, 'player-2')
+      ) {
+        return { state: 'conflict' };
+      }
+      if (
+        lifecycle.lifecycle_state === 'finished' ||
+        lifecycle.lifecycle_state === 'cancelled' ||
+        lifecycle.lifecycle_state === 'abandoned'
+      ) {
+        return { state: 'conflict' };
+      }
+      if (lifecycle.lifecycle_state === 'active') {
+        if (!this.lifecycleVersionsMatch(lifecycle, versions)) {
+          return { state: 'unavailable' };
+        }
+        let current: BattleLifecycleRow;
+        try {
+          current = this.requireBattleLifecycle(input.player1, true, 'player-1');
+        } catch (error) {
+          if (
+            error instanceof MatchBattleError &&
+            error.code === 'MATCH_BATTLE_ACCESS_DENIED'
+          ) {
+            return { state: 'conflict' };
+          }
+          throw error;
+        }
+        if (
+          !this.battleRuntime ||
+          !this.battleProjectionCheckpoint ||
+          this.battleRevision === null
+        ) {
+          return { state: 'unavailable' };
+        }
+        if (this.battleRuntime.commandRevision() !== this.battleRevision) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+        const finished = this.battleRuntime.result();
+        if (finished) {
+          await this.persistBattleTerminal(current, this.finishedTerminalResult(finished));
+          return { state: 'conflict' };
+        }
+        return { state: 'ready', created: false };
+      }
+      if (!this.lifecycleVersionsMatch(lifecycle, versions)) {
+        return { state: 'unavailable' };
+      }
+    } else {
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_lifecycle (
+           lifecycle_key, match_id, lifecycle_state, match_kind, account_id, session_id,
+           session_version, seat_id, assignment_version,
+           account_id_p2, session_id_p2, session_version_p2, assignment_version_p2,
+           seed, adapter_version, engine_version, content_version, format_version_id,
+           npc_policy_id, started_at_ms
+         ) VALUES (1, ?, 'provisioning', 'pvp', ?, ?, ?, 'player-1', NULL, ?, ?, ?, NULL,
+                   ?, ?, ?, ?, ?, ?, ?)`,
+        matchId,
+        input.player1.accountId,
+        input.player1.sessionId,
+        input.player1.sessionVersion,
+        input.player2.accountId,
+        input.player2.sessionId,
+        input.player2.sessionVersion,
+        input.seed,
+        versions.adapterVersion,
+        versions.engineVersion,
+        versions.contentVersion,
+        versions.formatVersionId,
+        versions.npcPolicyId,
+        now,
+      );
+      lifecycle = this.battleLifecycleRow();
+      if (!lifecycle) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+
+    let runtime: EngineBattleAdapter;
+    try {
+      runtime = EngineBattleAdapter.createPvp(pvpInput);
+    } catch {
+      return { state: 'unavailable' };
+    }
+
+    const assignment1 = await this.assignSeatExclusive({
+      ...input.player1,
+      seatId: 'player-1',
+    });
+    if (assignment1.state !== 'assigned') return { state: 'conflict' };
+    const assignment2 = await this.assignSeatExclusive({
+      ...input.player2,
+      seatId: 'player-2',
+    });
+    if (assignment2.state !== 'assigned') return { state: 'conflict' };
+
+    const installed = this.ctx.storage.sql.exec<AssignmentReferenceRow>(
+      `SELECT seat_id, account_id, session_id, session_version, assignment_version,
+              coordinator_registration_id, coordinator_registration_epoch_ms
+         FROM match_seat_assignment ORDER BY seat_id`,
+    ).toArray();
+    const installedP1 = installed.find((row) => row.seat_id === 'player-1');
+    const installedP2 = installed.find((row) => row.seat_id === 'player-2');
+    if (
+      installed.length !== 2 ||
+      !installedP1 ||
+      installedP1.account_id !== input.player1.accountId ||
+      installedP1.session_id !== input.player1.sessionId ||
+      installedP1.session_version !== input.player1.sessionVersion ||
+      installedP1.assignment_version !== assignment1.assignmentVersion ||
+      !installedP2 ||
+      installedP2.account_id !== input.player2.accountId ||
+      installedP2.session_id !== input.player2.sessionId ||
+      installedP2.session_version !== input.player2.sessionVersion ||
+      installedP2.assignment_version !== assignment2.assignmentVersion
+    ) {
+      return { state: 'conflict' };
+    }
+
+    const initialRevision = parseMatchRevision(0);
+    if (initialRevision === null || runtime.commandRevision() !== initialRevision) {
+      throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+    const immediateResult = runtime.result();
+    const snapshot = runtime.authoritativeSnapshot();
+    const headerJson = encodePersistedJson(snapshot.header, MAX_PERSISTED_HEADER_BYTES);
+    const initialBattleCardsJson = encodePersistedJson(
+      snapshot.initialBattleCards,
+      MAX_PERSISTED_INITIAL_CARDS_BYTES,
+    );
+    const initialEventJson = snapshot.initialEvents.map((event) =>
+      encodePersistedJson(event, MAX_PERSISTED_EVENT_BYTES));
+    const preparedRuntime = this.prepareBattleRuntimePersistence(
+      runtime,
+      snapshot.steps,
+      null,
+      initialRevision,
+      initialEventJson.length,
+    );
+    const initialBytes =
+      jsonBytes(headerJson) +
+      jsonBytes(initialBattleCardsJson) +
+      initialEventJson.reduce((sum, encoded) => sum + jsonBytes(encoded), 0) +
+      preparedRuntime.encodedBytes;
+    if (
+      initialEventJson.length > MAX_PERSISTED_BATTLE_EVENTS ||
+      !IDENTITY_HASH_PATTERN.test(snapshot.initialIdentityHash) ||
+      initialBytes > MAX_PERSISTED_BATTLE_HISTORY_BYTES
+    ) {
+      throw new MatchBattleError('MATCH_COMMAND_CAPACITY_EXCEEDED');
+    }
+    const terminal = immediateResult
+      ? this.prepareBattleTerminal(lifecycle, this.finishedTerminalResult(immediateResult))
+      : null;
+    const persistedAtEpochMs = Math.max(Date.now(), lifecycle.started_at_ms);
+    await this.ctx.storage.transaction(async (transaction) => {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_manifest (
+           manifest_key, match_id, schema_version, header_json,
+           initial_battle_cards_json, initial_identity_hash, initial_event_count,
+           created_at_ms
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+        matchId,
+        BATTLE_PERSISTENCE_VERSION,
+        headerJson,
+        initialBattleCardsJson,
+        snapshot.initialIdentityHash,
+        initialEventJson.length,
+        persistedAtEpochMs,
+      );
+      for (const [sequence, eventJson] of initialEventJson.entries()) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO match_battle_event (
+             event_sequence, step_sequence, ordinal, event_json
+           ) VALUES (?, -1, ?, ?)`,
+          sequence,
+          sequence,
+          eventJson,
+        );
+      }
+      this.writePreparedBattleSteps(preparedRuntime.steps);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_state (
+           state_key, match_id, revision, step_count, event_count, command_count,
+           rejection_count, state_json, battle_cards_json, current_state_hash,
+           current_identity_hash, updated_at_ms
+         ) VALUES (1, ?, 0, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+        matchId,
+        snapshot.steps.length,
+        preparedRuntime.nextEventCount,
+        preparedRuntime.stateJson,
+        preparedRuntime.battleCardsJson,
+        snapshot.currentStateHash,
+        snapshot.currentIdentityHash,
+        persistedAtEpochMs,
+      );
+      if (terminal) {
+        this.writeBattleTerminal(terminal);
+        await this.ensureNextAlarmInTransaction(transaction);
+      } else {
+        const activated = this.ctx.storage.sql.exec<{ lifecycle_state: string }>(
+          `UPDATE match_battle_lifecycle
+              SET lifecycle_state = 'active', assignment_version = ?,
+                  assignment_version_p2 = ?, persistence_version = ?
+            WHERE lifecycle_key = 1 AND lifecycle_state = 'provisioning'
+              AND match_id = ? AND match_kind = 'pvp'
+              AND account_id = ? AND session_id = ? AND session_version = ?
+              AND account_id_p2 = ? AND session_id_p2 = ? AND session_version_p2 = ?
+              AND seed = ?
+            RETURNING lifecycle_state`,
+          assignment1.assignmentVersion,
+          assignment2.assignmentVersion,
+          BATTLE_PERSISTENCE_VERSION,
+          matchId,
+          input.player1.accountId,
+          input.player1.sessionId,
+          input.player1.sessionVersion,
+          input.player2.accountId,
+          input.player2.sessionId,
+          input.player2.sessionVersion,
+          input.seed,
+        ).toArray();
+        if (activated.length !== 1) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+      }
+    });
+    await this.runBattleCommandCutpoint(
+      () => this.afterBattleActivationCommit(),
+      'MATCH_BATTLE_POST_ACTIVATION_COMMIT_FAILED',
+    );
+    this.battleRuntime = terminal ? null : runtime;
+    this.battleProjectionCheckpoint = structuredClone(preparedRuntime.checkpoint);
+    this.battleRevision = initialRevision;
+    this.battleSteps = structuredClone(snapshot.steps);
+    this.battleCommands.clear();
+    return { state: 'ready', created };
+  }
+
   private battlePersistenceCounts(): BattlePersistenceCounts {
     return this.ctx.storage.sql.exec<BattlePersistenceCounts>(
       `SELECT
