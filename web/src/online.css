@@ -207,10 +207,7 @@
 .ob-board {
   position: relative;
   min-width: 0;
-  display: grid;
-  grid-template-rows: minmax(0, auto) auto minmax(0, auto);
-  align-content: center;
-  gap: 8px;
+  display: flex;
   padding: 10px;
   overflow: hidden;
   border: 1px solid rgba(129, 176, 199, .24);
@@ -221,112 +218,44 @@
     rgba(17, 28, 39, .84);
 }
 
-.ob-player {
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid rgba(255, 255, 255, .09);
-  border-radius: 12px;
-  background: rgba(7, 12, 19, .56);
-}
-
-.ob-player.is-active {
-  border-color: rgba(130, 217, 255, .68);
-  box-shadow: inset 0 0 24px rgba(39, 161, 218, .1);
-}
-
-.ob-player-summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 7px;
-}
-
-.ob-player-name {
-  font-weight: 800;
-  letter-spacing: .04em;
-}
-
-.ob-turn-badge {
-  display: inline-flex;
-  align-items: center;
-  min-height: 22px;
-  margin-left: 7px;
-  padding: 0 7px;
-  border-radius: 999px;
-  color: #07131a;
-  background: var(--ob-blue);
-  font-size: 10px;
-  font-weight: 800;
-}
-
-.ob-resource-list,
-.ob-status-panel dl {
-  display: flex;
-  gap: 6px;
-  margin: 0;
-}
-
-.ob-resource-list div {
-  min-width: 46px;
-  display: flex;
-  align-items: baseline;
-  justify-content: center;
-  gap: 4px;
-  padding: 3px 6px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, .07);
-}
-
-.ob-resource-list dt,
-.ob-resource-list dd,
-.ob-status-panel dt,
-.ob-status-panel dd {
-  margin: 0;
-}
-
-.ob-resource-list dt {
-  color: #aeb8c4;
-  font-size: 9px;
-}
-
-.ob-resource-list dd {
-  font: 700 15px/1 'Cinzel', sans-serif;
-}
-
-.ob-character-row {
-  min-width: 0;
-  display: flex;
-  justify-content: center;
-  align-items: flex-start;
-  gap: clamp(7px, 2vw, 24px);
-}
-
-.ob-character {
+/* 盤面の箱。中はプロトタイプ（Battle.tsx）と同じ部品（.board-wrap/.board/.area等、
+ * battle.cssで定義）を使うので、ここでは「箱の大きさ」だけを決める。
+ * Battle.tsx自身も .battle-root{max-width:440px} で「スマホの形」に固定している
+ * （デスクトップの横広い画面でも盤面自体は横に伸ばさない）。ここでも同じ上限を入れないと、
+ * デスクトップの広い列いっぱいにカードが巨大化し、field-stripの要素が離れて壊れて見える。
+ * PC: .ob-board が親グリッド行いっぱいに伸びるので height:100% で追従する（横は440pxで頭打ち）。
+ * モバイル: 下の @media で vh基準の上限を与える（ページ全体がスクロールするため）。 */
+.ob-board-inner {
   position: relative;
-  min-width: 76px;
-  display: grid;
-  justify-items: center;
+  width: 100%;
+  max-width: 440px;
+  height: 100%;
+  min-height: 0;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
-  padding: 5px;
-  border: 1px solid rgba(255, 255, 255, .11);
-  border-radius: 9px;
-  background: rgba(4, 7, 11, .58);
 }
 
-.ob-character.is-actor {
-  border-color: var(--ob-gold);
-  box-shadow: 0 0 13px rgba(245, 216, 120, .22);
+.ob-hand-row {
+  position: relative;
+  z-index: 1;
+  min-width: 0;
 }
 
-.ob-slot-label,
-.ob-zone-title {
+.ob-hand-row-label {
+  display: block;
+  margin: 0 0 2px 2px;
   color: #9daab6;
   font: 700 9px/1.2 'Cinzel', sans-serif;
   letter-spacing: .1em;
 }
 
-.ob-character.is-actor .ob-slot-label { color: var(--ob-gold); }
+.ob-zone-title {
+  color: #9daab6;
+  font: 700 9px/1.2 'Cinzel', sans-serif;
+  letter-spacing: .1em;
+}
 
 .ob-card { display: grid; place-items: center; }
 
@@ -362,35 +291,6 @@
   letter-spacing: .1em;
 }
 
-.ob-character-stats {
-  width: 100%;
-  display: grid;
-  gap: 2px;
-  color: #cad2d9;
-  font-size: 9px;
-  text-align: center;
-}
-
-.ob-equipment {
-  position: absolute;
-  right: -24px;
-  bottom: 3px;
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  color: var(--ob-gold);
-  font-size: 8px;
-}
-
-.ob-zone-row {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 8px;
-  margin-top: 6px;
-}
-
 .ob-hand {
   min-height: 66px;
   min-width: 0;
@@ -408,67 +308,21 @@
   font-size: 11px;
 }
 
-.ob-trash-top {
-  min-width: 52px;
-  display: grid;
-  justify-items: center;
-  gap: 3px;
-  color: #8f9ba6;
-  font-size: 8px;
-}
-
-.ob-effect-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ob-effect-list li {
-  padding: 3px 6px;
-  border: 1px solid rgba(130, 217, 255, .24);
-  border-radius: 999px;
-  color: #bdeaff;
-  background: rgba(20, 83, 108, .2);
-  font-size: 9px;
-}
-
-.ob-center {
-  min-height: 54px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 3px;
-  border-block: 1px dashed rgba(245, 216, 120, .2);
-}
-
-.ob-field-zone,
-.ob-field-card {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-
-.ob-field-card > span {
-  max-width: 170px;
-  display: grid;
-  gap: 2px;
-  color: #d6dde3;
-  font-size: 11px;
-}
-
-.ob-field-card small { color: #909ca7; font-size: 9px; }
-
 .ob-attack {
+  position: absolute;
+  z-index: 8;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: min(280px, calc(100% - 20px));
   display: grid;
   gap: 2px;
   padding: 7px 10px;
   border: 1px solid rgba(255, 116, 93, .55);
   border-radius: 9px;
   background: rgba(102, 25, 20, .5);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, .5);
   text-align: center;
 }
 
@@ -509,6 +363,7 @@
   font-size: 12px;
 }
 
+.ob-status-panel dt, .ob-status-panel dd { margin: 0; }
 .ob-status-panel dt { color: #9daab6; }
 .ob-status-panel dd { text-align: right; }
 
@@ -637,6 +492,9 @@
   }
 
   .ob-board { order: 0; padding: 6px; }
+  /* モバイルはページ全体がスクロールするので（.ob-layout がflex column）、
+   * 盤面の箱はvh基準の上限だけ与えて、はみ出しても下へ流す。 */
+  .ob-board-inner { height: min(70vh, 620px); }
   .ob-rail { display: contents; }
   .ob-action-panel {
     position: sticky;
@@ -682,26 +540,13 @@
   .ob-connection-dot { width: 6px; height: 6px; }
   .ob-match-heading strong { font-size: 11px; letter-spacing: .06em; }
   .ob-match-heading span { font-size: 9px; }
-  .ob-player { padding: 6px 4px; }
-  .ob-player-summary { align-items: flex-start; }
-  .ob-player-name { font-size: 13px; }
-  .ob-resource-list { gap: 3px; flex-wrap: wrap; justify-content: flex-end; }
-  .ob-resource-list div { min-width: 36px; padding-inline: 3px; }
-  .ob-resource-list dt { font-size: 8px; }
-  .ob-resource-list dd { font-size: 13px; }
-  .ob-character-row { gap: 4px; }
-  .ob-character { min-width: 74px; padding-inline: 2px; }
-  .ob-equipment { right: -14px; }
+  .ob-board-inner { height: min(64vh, 520px); }
   .ob-card-back { width: 48px; }
-  .ob-center { gap: 6px; }
-  .ob-field-card > span { max-width: 86px; font-size: 9px; }
   .ob-attack { max-width: 132px; padding-inline: 6px; }
 }
 
 @media (max-width: 340px) {
-  .ob-character-row { justify-content: flex-start; overflow-x: auto; padding-bottom: 3px; }
-  .ob-turn-badge { display: none; }
-  .ob-field-card > span { display: none; }
+  .ob-hand-row-label { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

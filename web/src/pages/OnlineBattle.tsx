@@ -1,21 +1,21 @@
 import type {
   MatchAction,
-  MatchPlayerBoardProjection,
   MatchPlayerProjection,
   MatchPublicCardProjection,
   MatchViewerEvent,
 } from '@bravers/protocol';
 import { cardByPrintingId, type Card } from '@bravers/engine';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { CardFrame } from '../CardFrame';
+import { Formation, StatusBadges, ZoneCol } from '../battle/BoardParts';
+import '../battle.css';
+import { computeKoShown, projectionToDisplayState } from '../online/battleDisplayAdapter';
+import { onlineBoardMetrics } from '../online/onlineBoardMetrics';
 import {
   actionLabel,
   attackLabels,
-  effectLabels,
   eventLabel,
-  fieldOwnerLabel,
   hiddenHandLabel,
-  joinAttributeLabels,
   onlineBattleMessages,
   otherCardsLabel,
   phaseLabel,
@@ -81,101 +81,177 @@ function HiddenCard({ index, locale }: { index: number; locale: OnlineLocale }) 
   );
 }
 
-function PlayerLane({
-  board,
-  isViewer,
-  isActive,
+/**
+ * 手札の帯。中身（cards）を渡すのは呼び出し側の責任 ─
+ * ここでは「渡された物をそのまま出す」だけにして、秘匿判定はOnlineBoard側の
+ * 位置的フラグ（viewer自身の板かどうか）に一本化する（visibleCardNamesと同じ考え方）。
+ */
+function HandRow({
+  cards,
+  hiddenCount,
   locale,
+  label,
 }: {
-  board: MatchPlayerBoardProjection;
-  isViewer: boolean;
-  isActive: boolean;
+  cards: MatchPublicCardProjection[] | null;
+  hiddenCount: number;
   locale: OnlineLocale;
+  label: string;
 }) {
   const m = onlineBattleMessages(locale);
-  const visibleHand = isViewer && board.hand.visibility === 'private' ? board.hand.cards : null;
-  const hiddenCount = visibleHand
-    ? 0
-    : board.hand.visibility === 'hidden'
-      ? board.hand.count
-      : board.hand.cards.length;
-  const latestTrash = board.trash.at(-1);
+  const count = cards ? cards.length : hiddenCount;
+  return (
+    <div className="ob-hand-row" aria-label={label}>
+      <span className="ob-hand-row-label">{label}</span>
+      <div className="ob-hand">
+        {cards
+          ? cards.map((card) => <CardVisual card={card} locale={locale} size="small" key={card.battleCardId} />)
+          : Array.from({ length: Math.min(hiddenCount, 10) }, (_, index) => (
+              <HiddenCard index={index} locale={locale} key={index} />
+            ))}
+        {!cards && hiddenCount > 10 && (
+          <span className="ob-more-count">{otherCardsLabel(locale, hiddenCount - 10)}</span>
+        )}
+        {count === 0 && <span className="ob-empty-zone">{m.noCardsInHand}</span>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 盤面本体。プロトタイプ（Battle.tsx）と同じ描画部品（Formation/ZoneCol/StatusBadges・
+ * battle.css）で、サーバー権威projectionを表示専用の疑似BattleStateへ変換して描く
+ * （battleDisplayAdapter.ts）。Battle.tsx/BoardParts.tsxの既存コードは無改修。
+ */
+function OnlineBoard({ projection, locale }: { projection: MatchPlayerProjection; locale: OnlineLocale }) {
+  const m = onlineBattleMessages(locale);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      setBox((prev) =>
+        prev.w === el.clientWidth && prev.h === el.clientHeight
+          ? prev
+          : { w: el.clientWidth, h: el.clientHeight },
+      );
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const { cardW, pileW, pileGap } = onlineBoardMetrics(box.h, box.w);
+  const displayState = useMemo(() => projectionToDisplayState(projection), [projection]);
+  const koShown = useMemo(() => computeKoShown(displayState), [displayState]);
+
+  const deckRefMine = useRef<HTMLDivElement>(null);
+  const apRefMine = useRef<HTMLDivElement>(null);
+  const trashRefMine = useRef<HTMLDivElement>(null);
+  const deckRefFoe = useRef<HTMLDivElement>(null);
+  const apRefFoe = useRef<HTMLDivElement>(null);
+  const trashRefFoe = useRef<HTMLDivElement>(null);
+
+  const me = displayState.players[0];
+  const foe = displayState.players[1];
+  const isMyTurn = displayState.active === 0;
+
+  const viewerBoard = projection.players[projection.viewerPlayer];
+  const opponentBoard = projection.players[projection.viewerPlayer === 0 ? 1 : 0];
+  // 相手の手札は常にnull固定（=中身へ触れない）。visibilityフィールドだけを信じない
+  // （相手板が誤ってprivateで届いても漏らさない。OLG-133レビューfixと同じ位置的ガード）。
+  const myHandCards = viewerBoard.hand.visibility === 'private' ? viewerBoard.hand.cards : null;
+  const foeHiddenCount =
+    opponentBoard.hand.visibility === 'hidden' ? opponentBoard.hand.count : opponentBoard.hand.cards.length;
+
+  const fieldMaster = projection.field ? knownCard(projection.field.printingId) : null;
 
   return (
-    <section
-      className={`ob-player ${isViewer ? 'ob-player--viewer' : 'ob-player--opponent'}${isActive ? ' is-active' : ''}`}
-      aria-label={isViewer ? m.yourBoard : m.opponentBoard}
+    <div
+      ref={wrapRef}
+      className="ob-board-inner"
+      style={
+        {
+          '--card-w': `${cardW}px`,
+          '--pile-w': `${pileW}px`,
+          '--pile-gap': `${pileGap}px`,
+        } as React.CSSProperties
+      }
     >
-      <header className="ob-player-summary">
-        <div>
-          <span className="ob-player-name">{isViewer ? m.you : m.opponent}</span>
-          {isActive && <span className="ob-turn-badge">{m.acting}</span>}
-        </div>
-        <dl className="ob-resource-list">
-          <div><dt>AP</dt><dd>{board.apCount}</dd></div>
-          <div><dt>{m.deck}</dt><dd>{board.deckCount}</dd></div>
-          <div><dt>{m.hand}</dt><dd>{visibleHand?.length ?? hiddenCount}</dd></div>
-          <div><dt>{m.trash}</dt><dd>{board.trash.length}</dd></div>
-        </dl>
-      </header>
+      <div className="table-plane" aria-hidden="true" />
+      <div className={`turn-badge ${isMyTurn ? 'mine' : 'theirs'}`}>
+        {isMyTurn ? m.you : m.opponent} {m.acting}
+      </div>
 
-      <div className="ob-character-row" aria-label={m.characters}>
-        {board.characters.map((character, slot) => (
-          <article
-            className={`ob-character${slot === board.actorSlot ? ' is-actor' : ''}`}
-            key={character.card.battleCardId}
-          >
-            <span className="ob-slot-label">
-              {slot === board.actorSlot ? 'ACTOR' : `SLOT ${slot + 1}`}
-            </span>
-            <CardVisual card={character.card} locale={locale} />
-            <div className="ob-character-stats">
-              <span>{m.damage} {character.damage}</span>
-              {character.addedAttributes.length > 0 && (
-                <span title={joinAttributeLabels(locale, character.addedAttributes)}>
-                  {m.addedAttributes} {joinAttributeLabels(locale, character.addedAttributes)}
-                </span>
+      <HandRow cards={null} hiddenCount={foeHiddenCount} locale={locale} label={m.opponentHand} />
+
+      <div className="board-wrap">
+        <div className="board">
+          <div className="area enemy-area">
+            <ZoneCol side={1} p={foe} deckRef={deckRefFoe} apRef={apRefFoe} trashRef={trashRefFoe} onOpenPile={() => {}} />
+            {/* actorOrder等はキャラ1体もいない盤面を想定していない（実戦では常に1〜3体）。
+             * 万一0体（版不一致・移行中データ等）でも画面が真っ白にならないよう、盤面ごと省く。 */}
+            {foe.characters.length > 0 && (
+              <Formation
+                side={1}
+                state={displayState}
+                pops={[]}
+                targeting={null}
+                onTap={() => {}}
+                koShown={koShown}
+                cardW={cardW}
+                vfxList={[]}
+                plates={[]}
+                motions={[]}
+              />
+            )}
+          </div>
+
+          <div className="field-strip">
+            <div className={`strip-field ${fieldMaster ? 'has' : ''}`}>
+              {fieldMaster ? (
+                <>
+                  <CardFrame card={fieldMaster} width={Math.round(70 * 0.58)} />
+                  <span className="strip-field-name">{fieldMaster.name}</span>
+                </>
+              ) : (
+                <span className="strip-field-none">FIELD</span>
               )}
             </div>
-            {character.equipment && (
-              <div className="ob-equipment">
-                <span>{m.equipment}</span>
-                <CardVisual card={character.equipment} locale={locale} size="small" />
-              </div>
+            <span className="strip-status">
+              <StatusBadges p={foe} turn={displayState.turn} mine={false} />
+              <StatusBadges p={me} turn={displayState.turn} mine />
+            </span>
+            <div className="phase-pill">
+              <b className="turn-num">T{displayState.turn}</b>
+              <em className="on">{phaseLabel(locale, projection.phase)}</em>
+            </div>
+          </div>
+
+          <div className="area my-area">
+            <ZoneCol side={0} p={me} deckRef={deckRefMine} apRef={apRefMine} trashRef={trashRefMine} onOpenPile={() => {}} />
+            {me.characters.length > 0 && (
+              <Formation
+                side={0}
+                state={displayState}
+                pops={[]}
+                targeting={null}
+                onTap={() => {}}
+                koShown={koShown}
+                cardW={cardW}
+                vfxList={[]}
+                plates={[]}
+                motions={[]}
+              />
             )}
-          </article>
-        ))}
+          </div>
+        </div>
       </div>
 
-      <div className="ob-zone-row">
-        <div className="ob-hand" aria-label={isViewer ? m.yourHand : m.opponentHand}>
-          {visibleHand
-            ? visibleHand.map((card) => <CardVisual card={card} locale={locale} key={card.battleCardId} />)
-            : Array.from({ length: Math.min(hiddenCount, 8) }, (_, index) => (
-                <HiddenCard index={index} locale={locale} key={index} />
-              ))}
-          {!visibleHand && hiddenCount > 8 && <span className="ob-more-count">{otherCardsLabel(locale, hiddenCount - 8)}</span>}
-          {(visibleHand?.length ?? hiddenCount) === 0 && <span className="ob-empty-zone">{m.noCardsInHand}</span>}
-        </div>
-        <div className="ob-trash-top" aria-label={m.topOfTrash}>
-          <span>TRASH</span>
-          {latestTrash ? <CardVisual card={latestTrash} locale={locale} size="small" /> : <span className="ob-empty-zone">{m.empty}</span>}
-        </div>
-      </div>
-      {(board.skillsUsedThisTurn > 0 || board.nextSkillCostDelta !== 0 || board.nextDrawDelta !== 0 ||
-        board.actorLockUntilTurn > 0 || board.incomingDamageReduction || board.chargedThisTurn > 0) && (
-        <ul className="ob-effect-list" aria-label={isViewer ? m.yourEffects : m.opponentEffects}>
-          {board.skillsUsedThisTurn > 0 && <li>{m.skillUses} {board.skillsUsedThisTurn}</li>}
-          {board.chargedThisTurn > 0 && <li>{m.chargesThisTurn} {board.chargedThisTurn}</li>}
-          {board.nextSkillCostDelta !== 0 && <li>{m.nextCost} {board.nextSkillCostDelta > 0 ? '+' : ''}{board.nextSkillCostDelta}</li>}
-          {board.nextDrawDelta !== 0 && <li>{m.nextDraw} {board.nextDrawDelta > 0 ? '+' : ''}{board.nextDrawDelta}</li>}
-          {board.actorLockUntilTurn > 0 && <li>{effectLabels(locale, board).actorLock}</li>}
-          {board.incomingDamageReduction && (
-            <li>{effectLabels(locale, board).damageReduction}</li>
-          )}
-        </ul>
-      )}
-    </section>
+      <HandRow cards={myHandCards} hiddenCount={0} locale={locale} label={m.yourHand} />
+    </div>
   );
 }
 
@@ -218,7 +294,6 @@ export function OnlineBattle({
   const m = onlineBattleMessages(locale);
   const resolvedConnectionLabel = connectionLabel ?? m.connectionOnline;
   const viewer = projection.viewerPlayer;
-  const opponent = viewer === 0 ? 1 : 0;
   const terminal = projection.terminal ? terminalMessage(locale, projection.terminal, viewer) : null;
   const actionCardNames = visibleCardNames(projection, locale);
   const resolveCardName = (printingId: string) => cardName(printingId, locale);
@@ -246,57 +321,29 @@ export function OnlineBattle({
 
       <div className="ob-layout">
         <div className="ob-board">
-          <PlayerLane
-            board={projection.players[opponent]}
-            isViewer={false}
-            isActive={projection.activePlayer === opponent}
-            locale={locale}
-          />
+          <OnlineBoard projection={projection} locale={locale} />
 
-          <section className="ob-center" aria-label={m.sharedArea}>
-            <div className="ob-field-zone">
-              <span className="ob-zone-title">FIELD</span>
-              {projection.field ? (
-                <div className="ob-field-card">
-                  <CardVisual card={projection.field} locale={locale} size="small" />
-                  <span>
-                    {resolveCardName(projection.field.printingId)}
-                    <small>{fieldOwnerLabel(locale, projection.field.owner, viewer)}</small>
-                  </span>
-                </div>
-              ) : (
-                <span className="ob-empty-zone">{m.noField}</span>
-              )}
-            </div>
-            {projection.pendingAttack && (
-              <div className="ob-attack" role="status">
-                <strong>{attackLabels(locale, {
+          {projection.pendingAttack && (
+            <div className="ob-attack" role="status">
+              <strong>{attackLabels(locale, {
+                value: projection.pendingAttack.value,
+                attackerSlot: projection.pendingAttack.attackerSlot,
+                chosenSlot: projection.pendingAttack.chosenSlot,
+                noGuard: projection.pendingAttack.noGuard,
+                guardValue: projection.pendingAttack.guard?.value,
+              }).title}</strong>
+              <span>{resolveCardName(projection.pendingAttack.skillPrintingId)}</span>
+              <small>
+                {attackLabels(locale, {
                   value: projection.pendingAttack.value,
                   attackerSlot: projection.pendingAttack.attackerSlot,
                   chosenSlot: projection.pendingAttack.chosenSlot,
                   noGuard: projection.pendingAttack.noGuard,
                   guardValue: projection.pendingAttack.guard?.value,
-                }).title}</strong>
-                <span>{resolveCardName(projection.pendingAttack.skillPrintingId)}</span>
-                <small>
-                  {attackLabels(locale, {
-                    value: projection.pendingAttack.value,
-                    attackerSlot: projection.pendingAttack.attackerSlot,
-                    chosenSlot: projection.pendingAttack.chosenSlot,
-                    noGuard: projection.pendingAttack.noGuard,
-                    guardValue: projection.pendingAttack.guard?.value,
-                  }).detail}
-                </small>
-              </div>
-            )}
-          </section>
-
-          <PlayerLane
-            board={projection.players[viewer]}
-            isViewer
-            isActive={projection.activePlayer === viewer}
-            locale={locale}
-          />
+                }).detail}
+              </small>
+            </div>
+          )}
 
           {terminal && (
             <section className="ob-result" role="status" aria-live="polite">
