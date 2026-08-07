@@ -4521,26 +4521,30 @@ describe('OLG-301 MatchDO PvP core', () => {
     const id = matchId('pvp-self');
     const stub = stubFor(id);
     const solo = principal();
-    await expect(
-      stub.startPvpBattle({
+    await expectMatchInstanceError(
+      stub,
+      (instance) => instance.startPvpBattle({
         player1: solo,
         player2: { ...solo },
         seed: 0,
         decks: pvpDecks(),
       }),
-    ).rejects.toThrow('MATCH_BATTLE_INPUT_INVALID');
+      'MATCH_BATTLE_INPUT_INVALID',
+    );
   });
 
   it('"npc-"接頭辞のmatchIdはPvP起動をfail closedで拒否する', async () => {
     const stub = stubFor(`npc-${crypto.randomUUID()}`);
-    await expect(
-      stub.startPvpBattle({
+    await expectMatchInstanceError(
+      stub,
+      (instance) => instance.startPvpBattle({
         player1: principal(),
         player2: principal(),
         seed: 0,
         decks: pvpDecks(),
       }),
-    ).rejects.toThrow('MATCH_BATTLE_INPUT_INVALID');
+      'MATCH_BATTLE_INPUT_INVALID',
+    );
   });
 
   it('同じ入力での再呼び出しはcreated:falseで冪等に完走する', async () => {
@@ -4591,12 +4595,14 @@ describe('OLG-301 MatchDO PvP core', () => {
     });
 
     // 未割当の第三者は拒否される。
-    await expect(
-      battle.stub.applyNpcBattleCommand({
+    await expectMatchInstanceError(
+      battle.stub,
+      (instance) => instance.applyNpcBattleCommand({
         principal: principal(),
         command: npcCommand(battle.id, 1, { type: 'pass' }),
       }),
-    ).rejects.toThrow('MATCH_BATTLE_ACCESS_DENIED');
+      'MATCH_BATTLE_ACCESS_DENIED',
+    );
   });
 
   it('NPC戦は既存通りcommandがplayer-1固定のseat identityのまま記録される', async () => {
