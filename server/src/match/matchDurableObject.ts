@@ -3892,6 +3892,21 @@ export class MatchDO extends DurableObject<Env> {
     };
   }
 
+  /**
+   * OLG-301: principalがこのmatchのどちらのseatに対応するか解決する。samePrincipalは
+   * match_kind!=='pvp'の行に対してplayer-2側を機械的に不一致にするため、NPC戦
+   * （既存の全既存呼び出し）は常にplayer-1へ収束し挙動を変えない。lifecycle行が無い/
+   * どちらのseatにも一致しない場合もplayer-1を返し、以降のrequireBattleLifecycle等の
+   * 既存fail-closedチェックへ判定を委ねる。
+   */
+  private resolveActingSeat(principal: MatchSessionPrincipal): MatchSeatId {
+    const lifecycle = this.battleLifecycleRow();
+    if (lifecycle && samePrincipal(lifecycle, principal, 'player-2')) {
+      return 'player-2';
+    }
+    return 'player-1';
+  }
+
   private requireBattleLifecycle(
     principal: MatchSessionPrincipal,
     requireCurrentSession: boolean,
@@ -4150,6 +4165,7 @@ export class MatchDO extends DurableObject<Env> {
 
   private writeCommandRecord(
     recordSequence: number,
+    seatId: MatchSeatId,
     command: MatchCommandCandidate,
     identity: MatchCommandPayloadIdentity,
     result: StoredMatchCommandResult,
@@ -4162,10 +4178,11 @@ export class MatchDO extends DurableObject<Env> {
          record_sequence, command_id, match_id, seat_id, expected_revision,
          canonical_payload, payload_digest, result_state, result_revision,
          receipt_json, terminal_flag, created_at_ms
-       ) VALUES (?, ?, ?, 'player-1', ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       recordSequence,
       command.commandId,
       command.matchId,
+      seatId,
       command.expectedRevision,
       identity.canonicalPayload,
       identity.payloadDigest,
@@ -4178,6 +4195,7 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   private async persistRejectedCommandResult(
+    seatId: MatchSeatId,
     command: MatchCommandCandidate,
     identity: MatchCommandPayloadIdentity,
     result: StoredMatchCommandResult & { state: 'rejected' },
@@ -4215,6 +4233,7 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.writeCommandRecord(
         state.command_count,
+        seatId,
         command,
         identity,
         result,
@@ -4254,6 +4273,7 @@ export class MatchDO extends DurableObject<Env> {
 
   private async persistAcceptedCommandResult(
     lifecycle: BattleLifecycleRow,
+    seatId: MatchSeatId,
     currentRuntime: EngineBattleAdapter,
     nextRuntime: EngineBattleAdapter,
     appendedSteps: readonly AppliedBattleStep[],
@@ -4288,6 +4308,7 @@ export class MatchDO extends DurableObject<Env> {
       state.battle_cards_json !== canonicalBattlePersistenceJson(currentSnapshot.battleCards) ||
       appendedSteps.length < 1 ||
       appendedSteps[0]?.source !== 'human' ||
+      appendedSteps[0]?.player !== enginePlayerForSeat(seatId) ||
       appendedSteps.filter((step) => step.source === 'human').length !== 1
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -4332,6 +4353,7 @@ export class MatchDO extends DurableObject<Env> {
     await this.ctx.storage.transaction(async (transaction) => {
       this.writeCommandRecord(
         state.command_count,
+        seatId,
         command,
         identity,
         result,
