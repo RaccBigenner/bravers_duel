@@ -43,6 +43,7 @@ import {
 } from '@bravers/protocol';
 
 export { parseMatchAction } from '@bravers/protocol';
+export type { DeckList, PlayerIndex } from '@bravers/engine';
 
 export const ENGINE_BATTLE_ADAPTER_VERSION = 2 as const;
 export const G1_NPC_POLICY_ID = 'search-v1-keep2' as const;
@@ -61,6 +62,10 @@ export type EngineBattleAdapterErrorCode =
   | 'BATTLE_ACTION_INVALID'
   | 'BATTLE_IDENTITY_INVALID'
   | 'BATTLE_NOT_HUMAN_TURN'
+  /** OLG-301: PvP専用。actorAction系メソッドをNPC戦runtime(mode==='npc')へ呼んだ場合。 */
+  | 'BATTLE_NOT_PVP_RUNTIME'
+  /** OLG-301: PvPで手番でないseatがコマンドを送った場合。 */
+  | 'BATTLE_NOT_ACTING_PLAYER_TURN'
   | 'BATTLE_ALREADY_FINISHED'
   | 'BATTLE_ENGINE_FAILURE'
   | 'BATTLE_NPC_WATCHDOG_EXCEEDED';
@@ -86,12 +91,29 @@ export interface CreateNpcBattleInput {
   decks: [DeckList, DeckList];
 }
 
+/**
+ * OLG-301: PvP戦もNPC戦と同じdeck入力形（seed/versions/decks）を使う。両deckとも
+ * 実プレイヤーの入力になる点だけがNPC戦と異なるため、別名の型として区別する。
+ */
+export type CreatePvpBattleInput = CreateNpcBattleInput;
+
 export interface AuthoritativeBattleHeader extends EngineBattleVersions {
   seed: number;
   firstPlayer: PlayerIndex;
   firstPlayerFromSeed: true;
+  /**
+   * OLG-301で追加。'npc'は既存のNPC戦（player-1のみ実操作、player-2はNPC自動pump）、
+   * 'pvp'は両player-1/player-2が実コマンドで手番を進める。既存永続化済みheaderは
+   * 全てEngineBattleAdapter.create経由で'npc'として書かれているため後方互換は崩れない。
+   */
+  mode: 'npc' | 'pvp';
+  /** pvpではどちらのseatも「人間」のためこの値に意味は無い。既定値HUMAN_PLAYERを保つ。 */
   humanPlayer: typeof HUMAN_PLAYER;
-  manualFor: typeof HUMAN_PLAYER;
+  /**
+   * ターン開始時の任意能力を手動選択できるplayer。pvpはv1では両者とも自動解決のためnull
+   * （既知の簡略化。手動選択UIの追加はOLG-303以降のスコープ）。
+   */
+  manualFor: typeof HUMAN_PLAYER | null;
   decks: [DeckList, DeckList];
 }
 
@@ -389,6 +411,7 @@ const HEADER_KEYS = [
   'seed',
   'firstPlayer',
   'firstPlayerFromSeed',
+  'mode',
   'humanPlayer',
   'manualFor',
   'decks',
@@ -1125,6 +1148,15 @@ export function g1NpcBattleInput(seed: number): CreateNpcBattleInput {
 }
 
 /**
+ * OLG-301: PvP起動時にMatchDO側(RoomCoordinatorDO想定の呼び出し元)で使うversion情報。
+ * g1NpcBattleInputと同じDEFAULT_FORMAT/engine/content versionを使うため、npc/pvpどちらの
+ * lifecycle行もlifecycleVersionsMatchで同じ形式のversion列として扱える。
+ */
+export function currentEngineBattleVersions(): EngineBattleVersions {
+  return currentVersions(formatVersionId(DEFAULT_FORMAT));
+}
+
+/**
  * engine公開APIだけを使うMatchDO内部runtime。
  * 毎actionをcloneへ適用し、NPC pump全体が成功した時だけ権威stateを差し替える。
  */
@@ -1138,6 +1170,10 @@ export class EngineBattleAdapter {
     private battleCardsValue: BattleCardLedger,
     private readonly battleCardCatalogValue: readonly BattleCardIdentity[],
     private stepsValue: AppliedBattleStep[],
+    // OLG-301: 既定'npc'。既存呼び出し（create/restoreFromHistory/prepareHumanAction内部の
+    // fork）は本引数を渡さないため挙動は一切変わらない。'pvp'はcreatePvp/prepareActorAction
+    // だけが明示的に渡す。
+    private readonly modeValue: 'npc' | 'pvp' = 'npc',
   ) {}
 
   static create(
@@ -1184,6 +1220,7 @@ export class EngineBattleAdapter {
       seed: input.seed,
       firstPlayer: state.firstPlayer,
       firstPlayerFromSeed: true,
+      mode: 'npc',
       humanPlayer: HUMAN_PLAYER,
       manualFor: HUMAN_PLAYER,
       decks: cloneDecks(decks),
@@ -1208,8 +1245,82 @@ export class EngineBattleAdapter {
   }
 
   /**
+   * OLG-301: PvP戦専用の起動経路。NPC専用の`create`は無改修のまま残し、こちらは
+   * 両player-1/player-2とも実プレイヤーのdeckを受け取り、NPC pumpを一切行わずに
+   * 「両者とも実コマンド待ち」のruntimeを返す。
+   */
+  static createPvp(
+    input: CreatePvpBattleInput,
+    generateBattleCardId: BattleCardIdGenerator = randomBattleCardId,
+  ): EngineBattleAdapter {
+    if (
+      !plainObject(input) ||
+      !exactKeys(input, ['seed', 'versions', 'decks'], ['seed', 'versions', 'decks']) ||
+      !validSeed(input.seed) ||
+      !validDeckPair(input.decks)
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_SETUP_INVALID');
+    }
+    validateCreateVersions(input.versions);
+    const format = formatByVersionId(input.versions.formatVersionId);
+    if (!format) throw new EngineBattleAdapterError('BATTLE_FORMAT_UNKNOWN');
+    if (formatVersionId(format) !== input.versions.formatVersionId) {
+      throw new EngineBattleAdapterError('BATTLE_VERSION_MISMATCH');
+    }
+
+    const decks = cloneDecks(input.decks);
+    let decksAreLegal = false;
+    try {
+      decksAreLegal = decks.every((deck) => checkDeckForMatchStart(deck, format).legal);
+    } catch {
+      decksAreLegal = false;
+    }
+    if (!decksAreLegal) {
+      throw new EngineBattleAdapterError('BATTLE_DECK_INVALID');
+    }
+
+    let state: BattleState;
+    try {
+      // PvPは両者とも実プレイヤーのため、NPC戦のmanualFor: HUMAN_PLAYER
+      // （player-1だけがターン開始能力を手動選択できる）を適用しない。両者とも
+      // ターン開始能力は自動解決する（v1の既知の簡略化。手動選択UIはOLG-303以降）。
+      state = createBattle(decks, input.seed, { format });
+    } catch {
+      throw new EngineBattleAdapterError('BATTLE_ENGINE_FAILURE');
+    }
+    const header: AuthoritativeBattleHeader = {
+      ...input.versions,
+      seed: input.seed,
+      firstPlayer: state.firstPlayer,
+      firstPlayerFromSeed: true,
+      mode: 'pvp',
+      humanPlayer: HUMAN_PLAYER,
+      manualFor: null,
+      decks: cloneDecks(decks),
+    };
+    const initialEvents = completeInitialEvents(state);
+    const { ledger, catalog } = createBattleCardLedger(state, generateBattleCardId);
+    assertBattleCardLedger(state, ledger, catalog);
+    const initialBattleCards = structuredClone(ledger);
+    const initialIdentityHash = battleCardIdentityHash(initialBattleCards);
+    // NPC pump不要: 両player-1/player-2とも実コマンド待ちのままruntimeを返す。
+    return new EngineBattleAdapter(
+      header,
+      initialEvents,
+      initialBattleCards,
+      initialIdentityHash,
+      state,
+      ledger,
+      catalog,
+      [],
+      'pvp',
+    );
+  }
+
+  /**
    * 初期ID配置とstable stepからruntimeを再演する。CSPRNG再採番と自動NPC pumpは行わない。
    * OLG-125ではこの結果を同一transactionのcurrent snapshot/hashと照合してから復旧する。
+   * NPC戦専用（mode==='npc'固定）。PvPの復旧はOLG-303以降のスコープ。
    */
   static restoreFromHistory(rawInput: unknown): EngineBattleAdapter {
     let input: RestoreNpcBattleHistoryInput;
@@ -1236,6 +1347,7 @@ export class EngineBattleAdapter {
     if (
       !validSeed(input.header.seed) ||
       !validDeckPair(input.header.decks) ||
+      input.header.mode !== 'npc' ||
       input.header.humanPlayer !== HUMAN_PLAYER ||
       input.header.manualFor !== HUMAN_PLAYER ||
       input.header.firstPlayerFromSeed !== true
@@ -1323,6 +1435,11 @@ export class EngineBattleAdapter {
 
   applyHumanAction(rawAction: unknown): AppliedBattleTransition {
     this.assertRuntime();
+    // OLG-301: NPC戦専用。pvp runtimeへ誤って呼ぶとNPC自動pumpがplayer-2の手番を
+    // 代打ちしてしまうため、ここでfail closedにする（PvPはapplyActorActionを使う）。
+    if (this.modeValue !== 'npc') {
+      throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+    }
     if (this.stateValue.phase === 'finished') {
       throw new EngineBattleAdapterError('BATTLE_ALREADY_FINISHED');
     }
@@ -1390,6 +1507,85 @@ export class EngineBattleAdapter {
     };
   }
 
+  /**
+   * OLG-301: PvP専用。NPC pumpを行わず、actingSeatPlayerが現在の手番と一致する場合だけ
+   * commandを適用する。mode!=='pvp'のruntimeへ呼ぶとBATTLE_NOT_PVP_RUNTIMEでfail closedする。
+   */
+  applyActorAction(actingSeatPlayer: PlayerIndex, rawAction: unknown): AppliedBattleTransition {
+    this.assertRuntime();
+    if (this.modeValue !== 'pvp') {
+      throw new EngineBattleAdapterError('BATTLE_NOT_PVP_RUNTIME');
+    }
+    if (this.stateValue.phase === 'finished') {
+      throw new EngineBattleAdapterError('BATTLE_ALREADY_FINISHED');
+    }
+    if (!playerValue(actingSeatPlayer) || actingPlayer(this.stateValue) !== actingSeatPlayer) {
+      throw new EngineBattleAdapterError('BATTLE_NOT_ACTING_PLAYER_TURN');
+    }
+    const action = exactLegalMatchAction(
+      this.stateValue,
+      this.battleCardsValue,
+      actingSeatPlayer,
+      rawAction,
+    );
+    if (!action) throw new EngineBattleAdapterError('BATTLE_ACTION_INVALID');
+
+    const trialState = structuredClone(this.stateValue);
+    const trialBattleCards = structuredClone(this.battleCardsValue);
+    // 過去stepはappend-onlyで再変更しないため、配列だけをforkする。
+    const trialSteps = this.stepsValue.slice();
+    const firstNewStep = trialSteps.length;
+    let preparedTransition: AppliedBattleTransition;
+    try {
+      // PvPは両者とも実プレイヤーのためNPC pumpを行わない。相手の手番はそのまま
+      // 「相手のcommand待ち」の状態でruntimeを返す。
+      this.applyStep(
+        trialState,
+        trialBattleCards,
+        trialSteps,
+        actingSeatPlayer,
+        'human',
+        action.matchAction,
+        action.engineAction,
+      );
+      preparedTransition = {
+        steps: structuredClone(trialSteps.slice(firstNewStep)),
+        status: statusOf(trialState, trialBattleCards, trialSteps),
+      };
+    } catch (error) {
+      if (error instanceof EngineBattleAdapterError) throw error;
+      throw new EngineBattleAdapterError('BATTLE_ENGINE_FAILURE');
+    }
+
+    this.stateValue = trialState;
+    this.battleCardsValue = trialBattleCards;
+    this.stepsValue = trialSteps;
+    return preparedTransition;
+  }
+
+  /** SQLite commit前の試行用。返したruntimeだけを変更し、thisは完全に不変に保つ（PvP版）。 */
+  prepareActorAction(
+    actingSeatPlayer: PlayerIndex,
+    rawAction: unknown,
+  ): PreparedBattleTransition {
+    this.assertRuntime();
+    const nextRuntime = new EngineBattleAdapter(
+      this.headerValue,
+      this.initialEventsValue,
+      this.initialBattleCardsValue,
+      this.initialIdentityHashValue,
+      this.stateValue,
+      this.battleCardsValue,
+      this.battleCardCatalogValue,
+      this.stepsValue,
+      this.modeValue,
+    );
+    return {
+      nextRuntime,
+      transition: nextRuntime.applyActorAction(actingSeatPlayer, rawAction),
+    };
+  }
+
   authoritativeCheckpoint(): AuthoritativeBattleCheckpoint {
     this.assertRuntime();
     return structuredClone({
@@ -1454,14 +1650,28 @@ export class EngineBattleAdapter {
       !exactKeys(this.headerValue, HEADER_KEYS, HEADER_KEYS) ||
       !validSeed(this.headerValue.seed) ||
       !validDeckPair(this.headerValue.decks) ||
-      this.headerValue.humanPlayer !== HUMAN_PLAYER ||
-      this.headerValue.manualFor !== HUMAN_PLAYER ||
       this.headerValue.firstPlayerFromSeed !== true ||
       this.stateValue.firstPlayer !== this.headerValue.firstPlayer ||
-      this.stateValue.manualFor !== HUMAN_PLAYER ||
       !Array.isArray(this.initialEventsValue) ||
       !Array.isArray(this.stepsValue) ||
       battleCardIdentityHash(this.initialBattleCardsValue) !== this.initialIdentityHashValue
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+    }
+    // OLG-301: mode別の追加検査。NPC戦(既定'npc')の検査条件は従来と一切変えていない。
+    if (this.modeValue === 'pvp') {
+      if (
+        this.headerValue.mode !== 'pvp' ||
+        this.headerValue.manualFor !== null ||
+        this.stateValue.manualFor !== null
+      ) {
+        throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+      }
+    } else if (
+      this.headerValue.mode !== 'npc' ||
+      this.headerValue.humanPlayer !== HUMAN_PLAYER ||
+      this.headerValue.manualFor !== HUMAN_PLAYER ||
+      this.stateValue.manualFor !== HUMAN_PLAYER
     ) {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
     }
