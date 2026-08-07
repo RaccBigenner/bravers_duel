@@ -3293,8 +3293,12 @@ export class MatchDO extends DurableObject<Env> {
       return;
     }
     this.lifecycleFromRow(lifecycle);
+    // OLG-301: match_kind==='pvp'は最大2件（player-1/player-2）のterminal releaseが並存しうる。
+    // NPC戦（既定）は従来通り最大1件のまま無改修。
+    const isPvpLifecycle = lifecycle.match_kind === 'pvp';
+    const maxTerminalReleases = isPvpLifecycle ? 2 : 1;
     if (
-      terminalReleases.length > 1 ||
+      terminalReleases.length > maxTerminalReleases ||
       terminalDeadlines.length !== terminalReleases.length
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -3309,11 +3313,16 @@ export class MatchDO extends DurableObject<Env> {
     );
     for (const release of terminalReleases) {
       this.validateTerminalRelease(release);
+      const isPlayer2Release = isPvpLifecycle && release.seat_id === 'player-2';
       if (
-        release.seat_id !== 'player-1' ||
-        release.account_id !== lifecycle.account_id ||
-        release.session_id !== lifecycle.session_id ||
-        release.session_version !== lifecycle.session_version ||
+        (release.seat_id !== 'player-1' && !isPlayer2Release) ||
+        (isPlayer2Release
+          ? release.account_id !== lifecycle.account_id_p2 ||
+            release.session_id !== lifecycle.session_id_p2 ||
+            release.session_version !== lifecycle.session_version_p2
+          : release.account_id !== lifecycle.account_id ||
+            release.session_id !== lifecycle.session_id ||
+            release.session_version !== lifecycle.session_version) ||
         release.match_id !== lifecycle.match_id ||
         release.seed !== lifecycle.seed ||
         !terminalDeadlineKeys.has(terminalReleaseDeadlineKey(release.registration_id))
@@ -3598,7 +3607,9 @@ export class MatchDO extends DurableObject<Env> {
         expectedRevision === null ||
         resultRevision === null ||
         row.match_id !== lifecycle.match_id ||
-        row.seat_id !== 'player-1' ||
+        // OLG-301: match_kind==='pvp'の行はplayer-2発のcommand行も許す。NPC戦は従来通り
+        // player-1固定のまま無改修。
+        (row.seat_id !== 'player-1' && !(isPvpLifecycle && row.seat_id === 'player-2')) ||
         !positiveInteger(row.created_at_ms) ||
         (row.result_state !== 'accepted' && row.result_state !== 'rejected') ||
         (row.terminal_flag !== 0 && row.terminal_flag !== 1) ||
@@ -3679,9 +3690,14 @@ export class MatchDO extends DurableObject<Env> {
     const runtimeResult = runtime.result();
     const runtimeStatus = runtime.status();
     if (lifecycle.lifecycle_state === 'active') {
-      const assignment = assignments[0];
+      // OLG-301: match_kind==='pvp'はplayer-1/player-2両方のseat assignmentが揃っている
+      // ことを要求する。NPC戦（既定）は従来通りplayer-1 1件だけの検査のまま無改修。
+      const assignment = assignments.find((a) => a.seat_id === 'player-1');
+      const assignmentP2 = isPvpLifecycle
+        ? assignments.find((a) => a.seat_id === 'player-2')
+        : undefined;
       if (
-        assignments.length !== 1 ||
+        assignments.length !== (isPvpLifecycle ? 2 : 1) ||
         !assignment ||
         assignment.seat_id !== 'player-1' ||
         assignment.account_id !== lifecycle.account_id ||
@@ -3691,6 +3707,15 @@ export class MatchDO extends DurableObject<Env> {
         typeof assignment.coordinator_registration_id !== 'string' ||
         !UUID_PATTERN.test(assignment.coordinator_registration_id) ||
         !positiveInteger(assignment.coordinator_registration_epoch_ms) ||
+        (isPvpLifecycle &&
+          (!assignmentP2 ||
+            assignmentP2.account_id !== lifecycle.account_id_p2 ||
+            assignmentP2.session_id !== lifecycle.session_id_p2 ||
+            assignmentP2.session_version !== lifecycle.session_version_p2 ||
+            assignmentP2.assignment_version !== lifecycle.assignment_version_p2 ||
+            typeof assignmentP2.coordinator_registration_id !== 'string' ||
+            !UUID_PATTERN.test(assignmentP2.coordinator_registration_id) ||
+            !positiveInteger(assignmentP2.coordinator_registration_epoch_ms))) ||
         runtimeResult !== null ||
         terminalCommandCount !== 0
       ) {
