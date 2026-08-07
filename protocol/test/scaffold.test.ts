@@ -8,6 +8,7 @@ import {
   MATCH_AUTH_OK,
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_SEAT_TOKEN_PATTERN,
+  MATCH_SPECTATOR_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,
   MAX_MATCH_VIEWER_DELTA_BATCHES,
   MAX_MATCH_REVISION,
@@ -30,6 +31,7 @@ import {
   parseMatchSeatToken,
   parseMatchSeatTokenResponse,
   parseMatchServerFrame,
+  parseMatchSpectatorProjection,
   parseMatchViewerEvent,
   parseMatchViewerEventBatch,
   parseMatchViewerSync,
@@ -38,6 +40,7 @@ import {
   type MatchCommandEnvelope,
   type MatchCommandResult,
   type MatchPlayerProjection,
+  type MatchSpectatorProjection,
   type MatchViewerEvent,
   type MatchViewerEventBatch,
   type MatchViewerSync,
@@ -803,6 +806,132 @@ describe('@bravers/protocol scaffold', () => {
       terminal: { state: 'abandoned', winner: 1, reason: 'player_abandoned' },
       legalActions: [],
     })).toBeNull();
+  });
+
+  it('OLG-305 観戦者projectionはbattleCardId/viewerSeat/legalActionsを持てずnested exact decodeする', () => {
+    const matchId = parseMatchId('match_spectator');
+    const revision = parseMatchRevision(1);
+    if (!matchId || revision === null) throw new Error('Expected valid projection fixtures');
+    const spectatorProjection = {
+      type: 'matchSpectatorProjection',
+      projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+      matchId,
+      revision,
+      viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+      eventSequence: 3,
+      contentVersion: 'content-test',
+      formatVersionId: 'standard@1',
+      turn: 1,
+      activePlayer: 0,
+      phase: 'play',
+      firstPlayer: 0,
+      pendingAttack: null,
+      field: null,
+      players: [
+        {
+          player: 0,
+          deckCount: 34,
+          hand: { visibility: 'hidden', count: 3 },
+          trash: [],
+          apCount: 1,
+          characters: [{
+            card: { printingId: 'C-001' },
+            damage: 0,
+            addedAttributes: [],
+            equipment: null,
+          }],
+          actorSlot: 0,
+          skillsUsedThisTurn: 0,
+          nextSkillCostDelta: 0,
+          nextDrawDelta: 0,
+          actorLockUntilTurn: 0,
+          incomingDamageReduction: null,
+          chargedThisTurn: 0,
+        },
+        {
+          player: 1,
+          deckCount: 35,
+          hand: { visibility: 'hidden', count: 4 },
+          trash: [],
+          apCount: 0,
+          characters: [{
+            card: { printingId: 'C-002' },
+            damage: 1,
+            addedAttributes: [],
+            equipment: null,
+          }],
+          actorSlot: 0,
+          skillsUsedThisTurn: 0,
+          nextSkillCostDelta: 0,
+          nextDrawDelta: 0,
+          actorLockUntilTurn: 0,
+          incomingDamageReduction: null,
+          chargedThisTurn: 0,
+        },
+      ],
+      winner: null,
+      endReason: null,
+      terminal: null,
+    } as const satisfies MatchSpectatorProjection;
+    expect(parseMatchSpectatorProjection(spectatorProjection)).toEqual(spectatorProjection);
+    const encoded = JSON.stringify(spectatorProjection);
+    expect(encoded).not.toContain('battleCardId');
+    expect(encoded).not.toContain('viewerSeat');
+    expect(encoded).not.toContain('legalActions');
+    expect(encoded).not.toContain('seed');
+    expect(encoded).not.toContain('rngState');
+
+    // player projection由来のkey（viewerSeat/legalActions/private hand）は一切受理しない。
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, viewerSeat: 'player-1' }))
+      .toBeNull();
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, legalActions: [] }))
+      .toBeNull();
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      players: [
+        {
+          ...spectatorProjection.players[0],
+          hand: { visibility: 'private', cards: [] },
+        },
+        spectatorProjection.players[1],
+      ],
+    })).toBeNull();
+    const foreignBattleCardId = 'bc_ffffffffffffffffffffffffffffffff';
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      players: [
+        {
+          ...spectatorProjection.players[0],
+          characters: [{
+            card: { battleCardId: foreignBattleCardId, printingId: 'C-001' },
+            damage: 0,
+            addedAttributes: [],
+            equipment: null,
+          }],
+        },
+        spectatorProjection.players[1],
+      ],
+    })).toBeNull();
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, seed: 123 })).toBeNull();
+    // terminalがnullのままwinner/endReasonだけ埋まるのは不整合として拒否する。
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      winner: 0,
+      endReason: 'wipeout',
+    })).toBeNull();
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      phase: 'finished',
+      winner: 1,
+      endReason: 'wipeout',
+      terminal: { state: 'finished', winner: 1, reason: 'wipeout' },
+    })).toEqual({
+      ...spectatorProjection,
+      phase: 'finished',
+      winner: 1,
+      endReason: 'wipeout',
+      terminal: { state: 'finished', winner: 1, reason: 'wipeout' },
+    });
   });
 
   it('active-match/receipt/result HTTP DTOをnested exact decodeする', () => {

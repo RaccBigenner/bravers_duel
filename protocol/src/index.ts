@@ -758,6 +758,72 @@ export interface MatchPlayerProjection {
   legalActions: MatchAction[];
 }
 
+/** OLG-305 招待観戦用projectionの版。player projectionとは独立に進める。 */
+export const MATCH_SPECTATOR_PROJECTION_VERSION = 1 as const;
+
+/**
+ * 観戦者はどちらのseatでもないため、battleCardId（hidden zoneの個体IDと紐づく
+ * targeting用wire ID）を一切持たせない。printingIdのみのallowlist card。
+ */
+export interface MatchSpectatorCardProjection {
+  printingId: string;
+}
+
+export interface MatchSpectatorCharacterProjection {
+  card: MatchSpectatorCardProjection;
+  damage: number;
+  addedAttributes: string[];
+  equipment: MatchSpectatorCardProjection | null;
+}
+
+export interface MatchSpectatorPlayerBoardProjection {
+  player: MatchProjectionPlayerIndex;
+  deckCount: number;
+  /** 観戦者には常にhidden。両playerとも同じ形で、visibilityで揺れないよう固定する。 */
+  hand: MatchHiddenHandProjection;
+  trash: MatchSpectatorCardProjection[];
+  apCount: number;
+  characters: MatchSpectatorCharacterProjection[];
+  actorSlot: number;
+  skillsUsedThisTurn: number;
+  nextSkillCostDelta: number;
+  nextDrawDelta: number;
+  actorLockUntilTurn: number;
+  incomingDamageReduction: { value: number; untilTurn: number } | null;
+  chargedThisTurn: number;
+}
+
+export interface MatchSpectatorFieldProjection {
+  printingId: string;
+  owner: MatchProjectionPlayerIndex;
+}
+
+/**
+ * allowlistだけで組み立てる観戦者専用盤面。
+ * MatchPlayerProjectionと違いviewerSeat/legalActionsを持たない（観戦者は操作しない）。
+ * card個体を指すbattleCardIdはfield/characters/equipment/trashのどこにも出さない。
+ */
+export interface MatchSpectatorProjection {
+  type: 'matchSpectatorProjection';
+  projectionVersion: typeof MATCH_SPECTATOR_PROJECTION_VERSION;
+  matchId: MatchId;
+  revision: MatchRevision;
+  viewerEventVersion: typeof MATCH_VIEWER_EVENT_VERSION;
+  eventSequence: number;
+  contentVersion: string;
+  formatVersionId: string;
+  turn: number;
+  activePlayer: MatchProjectionPlayerIndex;
+  phase: MatchProjectionPhase;
+  firstPlayer: MatchProjectionPlayerIndex;
+  pendingAttack: MatchPendingAttackProjection | null;
+  field: MatchSpectatorFieldProjection | null;
+  players: [MatchSpectatorPlayerBoardProjection, MatchSpectatorPlayerBoardProjection];
+  winner: MatchProjectionPlayerIndex | null;
+  endReason: 'wipeout' | 'deckout' | 'turnLimit' | null;
+  terminal: MatchTerminalProjection | null;
+}
+
 export interface MatchCommandClientFrame {
   type: 'matchCommand';
   command: MatchCommandCandidate;
@@ -857,6 +923,44 @@ const PLAYER_PROJECTION_KEYS = [
   'endReason',
   'terminal',
   'legalActions',
+] as const;
+
+const SPECTATOR_CARD_KEYS = ['printingId'] as const;
+const SPECTATOR_CHARACTER_PROJECTION_KEYS = ['card', 'damage', 'addedAttributes', 'equipment'] as const;
+const SPECTATOR_PLAYER_BOARD_KEYS = [
+  'player',
+  'deckCount',
+  'hand',
+  'trash',
+  'apCount',
+  'characters',
+  'actorSlot',
+  'skillsUsedThisTurn',
+  'nextSkillCostDelta',
+  'nextDrawDelta',
+  'actorLockUntilTurn',
+  'incomingDamageReduction',
+  'chargedThisTurn',
+] as const;
+const SPECTATOR_PROJECTION_KEYS = [
+  'type',
+  'projectionVersion',
+  'matchId',
+  'revision',
+  'viewerEventVersion',
+  'eventSequence',
+  'contentVersion',
+  'formatVersionId',
+  'turn',
+  'activePlayer',
+  'phase',
+  'firstPlayer',
+  'pendingAttack',
+  'field',
+  'players',
+  'winner',
+  'endReason',
+  'terminal',
 ] as const;
 
 function safeInteger(value: unknown): value is number {
@@ -1524,6 +1628,207 @@ export function parseMatchPlayerProjection(value: unknown): MatchPlayerProjectio
     endReason: value.endReason as MatchPlayerProjection['endReason'],
     terminal,
     legalActions,
+  };
+}
+
+function parseSpectatorCardProjection(value: unknown): MatchSpectatorCardProjection | null {
+  if (!plainObject(value) || !exactKeys(value, SPECTATOR_CARD_KEYS, SPECTATOR_CARD_KEYS)) return null;
+  return boundedProjectionString(value.printingId) ? { printingId: value.printingId } : null;
+}
+
+function parseSpectatorCardList(
+  value: unknown,
+  maxLength = 128,
+): MatchSpectatorCardProjection[] | null {
+  if (!Array.isArray(value) || value.length > maxLength) return null;
+  const cards: MatchSpectatorCardProjection[] = [];
+  for (const raw of value) {
+    const card = parseSpectatorCardProjection(raw);
+    if (!card) return null;
+    cards.push(card);
+  }
+  return cards;
+}
+
+function parseSpectatorCharacterProjection(value: unknown): MatchSpectatorCharacterProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      SPECTATOR_CHARACTER_PROJECTION_KEYS,
+      SPECTATOR_CHARACTER_PROJECTION_KEYS,
+    ) ||
+    !nonNegativeSafeInteger(value.damage)
+  ) {
+    return null;
+  }
+  const card = parseSpectatorCardProjection(value.card);
+  const addedAttributes = parseProjectionStringList(value.addedAttributes);
+  const equipment = value.equipment === null ? null : parseSpectatorCardProjection(value.equipment);
+  return card && addedAttributes && (value.equipment === null || equipment)
+    ? { card, damage: value.damage, addedAttributes, equipment }
+    : null;
+}
+
+/** 観戦者のhandは常にhidden固定。player projectionのMatchHiddenHandProjectionをそのまま使う。 */
+function parseSpectatorHandProjection(value: unknown): MatchHiddenHandProjection | null {
+  return plainObject(value) &&
+    exactKeys(value, ['visibility', 'count'], ['visibility', 'count']) &&
+    value.visibility === 'hidden' &&
+    nonNegativeSafeInteger(value.count)
+    ? { visibility: 'hidden', count: value.count }
+    : null;
+}
+
+function parseSpectatorPlayerBoardProjection(
+  value: unknown,
+  expectedPlayer: MatchProjectionPlayerIndex,
+): MatchSpectatorPlayerBoardProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SPECTATOR_PLAYER_BOARD_KEYS, SPECTATOR_PLAYER_BOARD_KEYS) ||
+    value.player !== expectedPlayer ||
+    !nonNegativeSafeInteger(value.deckCount) ||
+    !nonNegativeSafeInteger(value.apCount) ||
+    !nonNegativeSafeInteger(value.actorSlot) ||
+    !nonNegativeSafeInteger(value.skillsUsedThisTurn) ||
+    !safeInteger(value.nextSkillCostDelta) ||
+    !safeInteger(value.nextDrawDelta) ||
+    !nonNegativeSafeInteger(value.actorLockUntilTurn) ||
+    !nonNegativeSafeInteger(value.chargedThisTurn) ||
+    !Array.isArray(value.characters) ||
+    value.characters.length > 4
+  ) {
+    return null;
+  }
+  const hand = parseSpectatorHandProjection(value.hand);
+  const trash = parseSpectatorCardList(value.trash);
+  if (!hand || !trash) return null;
+  const characters: MatchSpectatorCharacterProjection[] = [];
+  for (const raw of value.characters) {
+    const character = parseSpectatorCharacterProjection(raw);
+    if (!character) return null;
+    characters.push(character);
+  }
+  let incomingDamageReduction: MatchSpectatorPlayerBoardProjection['incomingDamageReduction'] = null;
+  if (value.incomingDamageReduction !== null) {
+    if (
+      !plainObject(value.incomingDamageReduction) ||
+      !exactKeys(
+        value.incomingDamageReduction,
+        ['value', 'untilTurn'],
+        ['value', 'untilTurn'],
+      ) ||
+      !nonNegativeSafeInteger(value.incomingDamageReduction.value) ||
+      !nonNegativeSafeInteger(value.incomingDamageReduction.untilTurn)
+    ) {
+      return null;
+    }
+    incomingDamageReduction = {
+      value: value.incomingDamageReduction.value,
+      untilTurn: value.incomingDamageReduction.untilTurn,
+    };
+  }
+  return {
+    player: expectedPlayer,
+    deckCount: value.deckCount,
+    hand,
+    trash,
+    apCount: value.apCount,
+    characters,
+    actorSlot: value.actorSlot,
+    skillsUsedThisTurn: value.skillsUsedThisTurn,
+    nextSkillCostDelta: value.nextSkillCostDelta,
+    nextDrawDelta: value.nextDrawDelta,
+    actorLockUntilTurn: value.actorLockUntilTurn,
+    incomingDamageReduction,
+    chargedThisTurn: value.chargedThisTurn,
+  };
+}
+
+/**
+ * browserが受け取る観戦者projection用のnested exact decoder。
+ * player版と違いviewerSeat/viewerPlayer/legalActionsを持たない（観戦者は操作しない）。
+ */
+export function parseMatchSpectatorProjection(value: unknown): MatchSpectatorProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SPECTATOR_PROJECTION_KEYS, SPECTATOR_PROJECTION_KEYS) ||
+    value.type !== 'matchSpectatorProjection' ||
+    value.projectionVersion !== MATCH_SPECTATOR_PROJECTION_VERSION ||
+    value.viewerEventVersion !== MATCH_VIEWER_EVENT_VERSION ||
+    !nonNegativeSafeInteger(value.eventSequence) ||
+    !boundedProjectionString(value.contentVersion) ||
+    !boundedProjectionString(value.formatVersionId) ||
+    !nonNegativeSafeInteger(value.turn) ||
+    !projectionPlayer(value.activePlayer) ||
+    !['choice', 'play', 'guard', 'charge', 'finished'].includes(String(value.phase)) ||
+    !projectionPlayer(value.firstPlayer) ||
+    (value.winner !== null && !projectionPlayer(value.winner)) ||
+    ![null, 'wipeout', 'deckout', 'turnLimit'].includes(value.endReason as null | string) ||
+    !Array.isArray(value.players) ||
+    value.players.length !== 2
+  ) {
+    return null;
+  }
+  const matchId = parseMatchId(value.matchId);
+  const revision = parseMatchRevision(value.revision);
+  const first = parseSpectatorPlayerBoardProjection(value.players[0], 0);
+  const second = parseSpectatorPlayerBoardProjection(value.players[1], 1);
+  const pendingAttack = value.pendingAttack === null
+    ? null
+    : parsePendingAttackProjection(value.pendingAttack);
+  let field: MatchSpectatorFieldProjection | null = null;
+  if (value.field !== null) {
+    if (
+      !plainObject(value.field) ||
+      !exactKeys(value.field, ['printingId', 'owner'], ['printingId', 'owner']) ||
+      !projectionPlayer(value.field.owner) ||
+      !boundedProjectionString(value.field.printingId)
+    ) {
+      return null;
+    }
+    field = { printingId: value.field.printingId, owner: value.field.owner };
+  }
+  const terminal = value.terminal === null ? null : parseMatchTerminalProjection(value.terminal);
+  if (
+    !matchId ||
+    revision === null ||
+    !first ||
+    !second ||
+    (value.pendingAttack !== null && !pendingAttack) ||
+    (value.terminal !== null && !terminal) ||
+    (terminal === null && (value.winner !== null || value.endReason !== null)) ||
+    (terminal?.state === 'finished' &&
+      (value.phase !== 'finished' ||
+        value.winner !== terminal.winner ||
+        value.endReason !== terminal.reason)) ||
+    (terminal !== null &&
+      terminal.state !== 'finished' &&
+      (value.phase === 'finished' || value.winner !== null || value.endReason !== null)) ||
+    (terminal === null && value.phase === 'finished')
+  ) {
+    return null;
+  }
+  return {
+    type: 'matchSpectatorProjection',
+    projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+    matchId,
+    revision,
+    viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+    eventSequence: value.eventSequence,
+    contentVersion: value.contentVersion,
+    formatVersionId: value.formatVersionId,
+    turn: value.turn,
+    activePlayer: value.activePlayer,
+    phase: value.phase as MatchProjectionPhase,
+    firstPlayer: value.firstPlayer,
+    pendingAttack,
+    field,
+    players: [first, second],
+    winner: value.winner,
+    endReason: value.endReason as MatchSpectatorProjection['endReason'],
+    terminal,
   };
 }
 

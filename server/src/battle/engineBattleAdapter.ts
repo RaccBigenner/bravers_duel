@@ -25,10 +25,12 @@ import {
 } from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
+  MATCH_SPECTATOR_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,
   parseBattleCardId,
   parseMatchAction,
   parseMatchPlayerProjection,
+  parseMatchSpectatorProjection,
   type BattleCardId,
   type MatchAction,
   type MatchCharacterProjection,
@@ -38,6 +40,9 @@ import {
   type MatchProjectionPlayerIndex,
   type MatchPublicCardProjection,
   type MatchRevision,
+  type MatchSpectatorCharacterProjection,
+  type MatchSpectatorPlayerBoardProjection,
+  type MatchSpectatorProjection,
   type MatchTerminalProjection,
   type MatchViewerSeat,
 } from '@bravers/protocol';
@@ -158,6 +163,16 @@ export interface PlayerBattleProjectionInput {
   viewerSeat: MatchViewerSeat;
   revision: MatchRevision;
   /** OLG-126のviewer-visible batch cursor。raw BattleState.eventSeqをwireへ出さない。 */
+  eventSequence: number;
+  contentVersion: string;
+  formatVersionId: string;
+  terminal: MatchTerminalProjection | null;
+}
+
+/** OLG-305 観戦者はseatを持たないため、viewerSeatを含まない。 */
+export interface SpectatorBattleProjectionInput {
+  matchId: MatchId;
+  revision: MatchRevision;
   eventSequence: number;
   contentVersion: string;
   formatVersionId: string;
@@ -358,6 +373,143 @@ export function createPlayerBattleProjection(
     legalActions: viewerLegalActions,
   };
   const decoded = parseMatchPlayerProjection(candidate);
+  if (!decoded) throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+  return decoded;
+}
+
+function spectatorCardProjection(card: BattleCardIdentity): { printingId: string } {
+  return { printingId: card.printingId };
+}
+
+function spectatorPlayerBoardProjection(
+  checkpoint: AuthoritativeBattleCheckpoint,
+  player: PlayerIndex,
+): MatchSpectatorPlayerBoardProjection {
+  const state = checkpoint.state.players[player];
+  const cards = checkpoint.battleCards.players[player];
+  if (
+    !state ||
+    !cards ||
+    cards.hand.length !== state.hand.length ||
+    cards.deck.length !== state.deck.length ||
+    cards.trash.length !== state.trash.length ||
+    cards.ap.length !== state.ap.length ||
+    cards.characters.length !== state.characters.length ||
+    cards.equipment.length !== state.characters.length
+  ) {
+    throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+  }
+  const characters: MatchSpectatorCharacterProjection[] = state.characters.map(
+    (character, slot) => {
+      const card = cards.characters[slot];
+      const equipment = cards.equipment[slot] ?? null;
+      if (
+        !card ||
+        card.printingId !== character.cardId ||
+        equipment?.printingId !== (character.equipmentCardId ?? undefined)
+      ) {
+        throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+      }
+      return {
+        card: spectatorCardProjection(card),
+        damage: character.damage,
+        addedAttributes: [...character.addedAttributes],
+        equipment: equipment ? spectatorCardProjection(equipment) : null,
+      };
+    },
+  );
+  return {
+    player,
+    deckCount: cards.deck.length,
+    // 観戦者はどちらのhandも常にhidden。相手/自分の区別が無いため一律count止まり。
+    hand: { visibility: 'hidden', count: cards.hand.length },
+    trash: cards.trash.map(spectatorCardProjection),
+    apCount: cards.ap.length,
+    characters,
+    actorSlot: state.actorIndex,
+    skillsUsedThisTurn: state.skillsUsedThisTurn,
+    nextSkillCostDelta: state.nextSkillCostDelta,
+    nextDrawDelta: state.nextDrawDelta,
+    actorLockUntilTurn: state.actorLockUntilTurn,
+    incomingDamageReduction: state.incomingDamageReduction
+      ? { ...state.incomingDamageReduction }
+      : null,
+    chargedThisTurn: state.chargedThisTurn,
+  };
+}
+
+/**
+ * OLG-305 招待観戦専用allowlist。createPlayerBattleProjectionのredactionを流用せず、
+ * battleCardId・hand内容・deck順をそもそも型として持たない別経路で組み立てる。
+ * 観戦者はどちらのseatでもないため、viewerSeat/legalActionsを持たない。
+ */
+export function createSpectatorBattleProjection(
+  checkpoint: AuthoritativeBattleCheckpoint,
+  input: SpectatorBattleProjectionInput,
+): MatchSpectatorProjection {
+  // player projectionと同じtrust boundary検査。全zone/owner/printing/ID一意性のdriftを
+  // 先にfail closedしてから、観戦者向けallowlistへ写す。
+  immutableCatalogFromLedger(checkpoint.state, checkpoint.battleCards);
+  const state = checkpoint.state;
+  const cards = checkpoint.battleCards;
+  let field: MatchSpectatorProjection['field'] = null;
+  if (state.field !== null || cards.field !== null) {
+    if (
+      !state.field ||
+      !cards.field ||
+      state.field.cardId !== cards.field.printingId ||
+      state.field.owner !== cards.field.owner
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+    }
+    field = {
+      printingId: cards.field.printingId,
+      owner: cards.field.owner,
+    };
+  }
+  const pendingAttack = state.pendingAttack
+    ? {
+        skillPrintingId: state.pendingAttack.skillId,
+        value: state.pendingAttack.value,
+        targeting: state.pendingAttack.targeting,
+        ...(state.pendingAttack.chosenIndex === undefined
+          ? {}
+          : { chosenSlot: state.pendingAttack.chosenIndex }),
+        noGuard: state.pendingAttack.noGuard,
+        attackerSlot: state.pendingAttack.attackerChar,
+        suppressRotate: state.pendingAttack.suppressRotate,
+        guard: state.pendingAttack.guard
+          ? {
+              characterSlot: state.pendingAttack.guard.charIndex,
+              value: state.pendingAttack.guard.value,
+            }
+          : null,
+      }
+    : null;
+  const candidate: MatchSpectatorProjection = {
+    type: 'matchSpectatorProjection',
+    projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+    matchId: input.matchId,
+    revision: input.revision,
+    viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+    eventSequence: input.eventSequence,
+    contentVersion: input.contentVersion,
+    formatVersionId: input.formatVersionId,
+    turn: state.turn,
+    activePlayer: state.active,
+    phase: state.phase,
+    firstPlayer: state.firstPlayer,
+    pendingAttack,
+    field,
+    players: [
+      spectatorPlayerBoardProjection(checkpoint, 0),
+      spectatorPlayerBoardProjection(checkpoint, 1),
+    ],
+    winner: state.winner,
+    endReason: state.endReason,
+    terminal: input.terminal,
+  };
+  const decoded = parseMatchSpectatorProjection(candidate);
   if (!decoded) throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
   return decoded;
 }
