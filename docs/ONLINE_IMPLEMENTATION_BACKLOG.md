@@ -647,7 +647,47 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - **残り**: Docker互換ランタイム上で上記migration・pgTAP・GoTrue live smokeを実行する。
   ここを通すまでOLG-111をdoneにしない
 
-- OLG-112 LINE/Google linking
+#### OLG-112 LINE/Google linking
+
+状態: **一部実装済み（OIDC/PKCE純粋層）・DB/controller未着手**（2026-08-07）
+
+設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
+一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
+Google providerやSupabase側`auth.identities`には委譲せず、Workerが自前でAuthorization Code +
+PKCEを終端し、`public.external_identity`をこのゲームの正本にする（Supabase Authはanonymous
+signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない。tokenをbrowserへ渡さない
+既存方針8.4と矛盾するため）。
+
+- **完了**: `server/src/auth/externalIdentityLinking.ts`（network/DB非依存の純粋層）
+  - PKCE `code_verifier`（32byte CSPRNGのbase64url、43文字）と`code_challenge`（S256、
+    RFC 7636 Appendix Bのknown-answerで固定）
+  - OAuth `state`とOIDC `nonce`用の32byte opaque token生成
+  - `verifyOidcIdToken`: alg allowlist（RS256/ES256のみ、`none`・HS256等の対称鍵claimは
+    署名検証前にfail closed）、issuer完全一致、audience（複数audなら`azp`必須）、nonce
+    一致、exp/iatの期限・鮮度（±60秒skew、iatは発行から600秒以内）、subject形式を検証し
+    `{issuer, subject, email, emailVerified}`を返す。emailは表示用途のみで一致判定に使わない
+  - vitest 18件（RS256/ES256往復、alg拒否、署名改ざん、issuer/audience/nonce不一致、
+    期限切れ/未来すぎるiat、malformed token、email欠落時のnull/false）が`server`ワークスペース
+    テストでgreen
+- **未着手（次のセッションで着手）**:
+  - migration: `public.external_identity`（`account_id`外部key、`(issuer, subject)` unique、
+    `unique (account_id, issuer)`で同一providerの二重linkも拒否）と、`guest_bootstrap_attempt`と
+    同型の短命`identity_link_attempt`（state digest・PKCE verifierをAES-GCM暗号化保存・
+    10分TTL・claim/lease）。RPCは`create_identity_link_attempt` /
+    `claim_identity_link_attempt` / `complete_identity_link`（(issuer,subject)を同一
+    transactionで再検査し、他accountへ既にlink済みなら`LINK_ALREADY_CLAIMED`でreject、
+    同一accountへの再linkは冪等成功にする）
+  - controller: `POST /auth/link/{provider}/start`（直近再認証必須、redirect URL+
+    state/PKCE cookieを発行）と`GET /auth/link/{provider}/callback`（code→provider token
+    exchange→`verifyOidcIdToken`→`complete_identity_link`）。stateはHttpOnly cookieの
+    HMAC digestで照合し、cookie生値はDBへ保存しない（bootstrap cookieと同じ形）
+  - 新規link直後の高価値操作クールダウン（設計8.4）と、最後の1つの回復可能な認証手段は
+    削除不可にする制約
+  - Google/LINEの実OAuth client（client_id/secret、redirect URI許可リスト）は実資源作成
+    なので、Docker/Colima判断と同じく社長のアカウント・課金判断が要る（OLG-103と同種）。
+    ここが揃うまでlive smokeはできないが、DB/controllerのunit/pgTAPは決裁を待たず進められる
+- 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
+  連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
 
 #### OLG-113 secure session/seat token
 
