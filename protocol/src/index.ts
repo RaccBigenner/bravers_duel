@@ -589,7 +589,11 @@ export type MatchTerminalProjection =
     }
   | {
       state: 'abandoned';
-      winner: 1;
+      /**
+       * OLG-301: NPC戦は常に1（NPC固定）。PvPは離脱していない側のMatchProjectionPlayerIndex
+       * になる（0=player-1, 1=player-2）。
+       */
+      winner: MatchProjectionPlayerIndex;
       reason: 'player_abandoned';
     };
 
@@ -1413,9 +1417,9 @@ export function parseMatchTerminalProjection(value: unknown): MatchTerminalProje
     return { state: 'cancelled', winner: null, reason: value.reason };
   }
   return value.state === 'abandoned' &&
-    value.winner === 1 &&
+    projectionPlayer(value.winner) &&
     value.reason === 'player_abandoned'
-    ? { state: 'abandoned', winner: 1, reason: 'player_abandoned' }
+    ? { state: 'abandoned', winner: value.winner, reason: 'player_abandoned' }
     : null;
 }
 
