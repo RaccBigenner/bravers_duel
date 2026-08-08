@@ -235,6 +235,17 @@
   （server 305 test）。instance発行/lockの業務ロジック（starter/pack/NPC買取からどう呼ぶか）はOLG-201以降、
   BP報酬・pack抽選・NPC固定買取・atomic quote/orderはOLG-202〜210が続く（`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
   6章）。
+  **OLG-202（初回無償starter発行）を2026-08-08にコード実装済み（racc承認済みOLG-200正本ae6c910の上、
+  第三者レビューok）**。`server/migrations/20260808090000_starter_claim.sql`の`starter_claim`
+  （account_idを主キーにした1行専有請求記録）＋`claim_free_starter` RPCで1アカウント1回を保証し、
+  `server/src/ledger/starterIssuance.ts`がengineの`starterContents()`と`deterministicCardInstanceId`
+  （account×starter×printingId×出現順のSHA-256由来疑似UUIDv5）で`issue_card_instance`を繰り返し呼ぶ。
+  途中失敗からの再送でも同じinstanceへ収束するため二重発行にならない。
+  **HTTP route（`GET /collection/starters`カタログ・`POST /me/starter/claim`）を2026-08-08に配線**
+  （`server/src/http/collectionController.ts`）。catalogはsession解決なしでFetch Metadataだけ、
+  claimはOLG-113と同じsession cookie解決を経てledger storeへ委譲する。vitest 9件
+  （`server/test/collectionController.test.ts`）を追加、root `npm test`緑（server 326 test）。
+  Web UI（starter選択画面）とOLG-203以降（追加starter・booster・NPC買取）はまだ未着手。
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）
