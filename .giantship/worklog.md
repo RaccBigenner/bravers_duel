@@ -4,3 +4,6 @@
 
 ## 2026-08-08 10:58 — admin/package.jsonにdeploy:prod系npmスクリプトを反映させる
 - 066ae78 統合: admin/package.jsonにdeploy:prod系npmスクリプトを反映させる
+
+## 2026-08-08 11:01 — この環境でwranglerコマンドが実行できることを確かめる
+- a2e6b13 資産更新: 品質基準書/ゴールデン
