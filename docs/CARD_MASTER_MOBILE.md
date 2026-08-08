@@ -165,8 +165,20 @@ networkなしのcontainerへmountする。WIP checkout全体や資格情報はmo
 
 1. GitHub → Settings → Developer settings → Fine-grained tokens で、
    上表どおり対象リポ・権限・90日の有効期限を指定して3本を発行する
-2. Cloudflare Pages → bravers-admin → Settings → Variables and Secrets で
-   `GITHUB_PRIVATE_TOKEN` と `GITHUB_PUBLIC_TOKEN` をSecretとして設定する
+2. `GITHUB_PRIVATE_TOKEN` と `GITHUB_PUBLIC_TOKEN` は **Cloudflare Pages Secret
+   （プロジェクト`bravers-admin`）に、wrangler CLIの`pages secret put`で設定する**
+   （Cloudflare PagesのダッシュボードWeb UIではなくCLIをこの保管先の正規手順とする。
+   理由は下の「保管先をCLIに決めた理由」）。
+
+   ```
+   cd admin
+   npm run secrets:set:private   # プロンプトが出たら GITHUB_PRIVATE_TOKEN の値を貼り付けてEnter
+   npm run secrets:set:public    # プロンプトが出たら GITHUB_PUBLIC_TOKEN の値を貼り付けてEnter
+   ```
+
+   （中身は `wrangler pages secret put <NAME> --project-name bravers-admin`。
+   値はプロンプト入力のみで受け取り、コマンドの引数には書かない
+   — 引数に書くとシェル履歴に平文が残るため）
 3. 非公開リポ → Settings → Secrets and variables → Actionsで
    `PUBLIC_PUBLISH_TOKEN`を設定する
 4. **管理画面を再デプロイする**（環境変数を変えただけでは反映されない）
@@ -185,6 +197,25 @@ npm run deploy:prod
 Actions tokenならそのまま同じ公開ボタンから再開する。
 
 現在設定されているSecretsは `npm run secrets:list`（admin配下）で確認できる。
+
+### 保管先をCLIに決めた理由
+
+`GITHUB_PRIVATE_TOKEN` / `GITHUB_PUBLIC_TOKEN` の保管先候補は
+「Cloudflare Pagesダッシュボード（Web UI手入力）」と
+「wrangler CLIの`pages secret put`」の2つだった。**CLIを正規手順に決める**。
+
+- このリポのwrangler OAuthトークンは`secrets:list`・`deploy:prod`で
+  Cloudflare Pagesへの読み書き実績が既にあり、`pages secret put`も
+  同じ`Pages`権限で動く（別途Cloudflare Access API相当の権限は不要、
+  ダッシュボード操作待ちを1つ減らせる）
+- `put`はプロンプト入力方式（`echo 値 | wrangler ... put`のような
+  引数渡しはしない）なので、値がシェル履歴・プロセス一覧に残らない。
+  Web UIのコピペより「表示は一度きり」の値を扱う場面と相性が良い
+- 3本目の`PUBLIC_PUBLISH_TOKEN`（非公開リポのGitHub Actions secret）は
+  対象がCloudflareでないため対象外。GitHub側は`gh secret set`が同種のCLI手順にあたる
+
+Web UIでの設定（上記手順2の旧版）は、CLIが何らかの理由で失敗した場合の
+代替手段として残す。ダミー値での書き込み確認は次のタスクで行う。
 
 ## 管理画面のプログラムを直したときも同じ
 

@@ -10,7 +10,9 @@
     "test": "vitest run --config vitest.config.ts test",
     "deploy:prod": "vite build && npx wrangler pages deploy dist --project-name bravers-admin --branch main",
     "deploy:verify": "npx wrangler pages deployment list --project-name bravers-admin",
-    "secrets:list": "npx wrangler pages secret list --project-name bravers-admin"
+    "secrets:list": "npx wrangler pages secret list --project-name bravers-admin",
+    "secrets:set:private": "npx wrangler pages secret put GITHUB_PRIVATE_TOKEN --project-name bravers-admin",
+    "secrets:set:public": "npx wrangler pages secret put GITHUB_PUBLIC_TOKEN --project-name bravers-admin"
   },
   "dependencies": {
     "@bravers/engine": "*",
