@@ -7,10 +7,12 @@ import { RulesModal } from './RulesModal';
 export function Home({
   onBattle,
   onGallery,
+  onStarterSelect,
   recovery,
 }: {
   onBattle: () => void;
   onGallery: () => void;
+  onStarterSelect?: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -47,6 +49,12 @@ export function Home({
           <button className="big-btn secondary" onClick={onGallery}>
             カード一覧
           </button>
+          {onStarterSelect && (
+            <button className="big-btn secondary" onClick={onStarterSelect}>
+              スターターを選ぶ
+              <span className="btn-note">オンライン版・準備中</span>
+            </button>
+          )}
         </div>
         <p className="home-note">
           プロトタイプ版 — まずはCPU対戦をお試しください。
