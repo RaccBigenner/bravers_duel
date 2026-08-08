@@ -145,19 +145,26 @@ networkなしのcontainerへmountする。WIP checkout全体や資格情報はmo
 
 権限を1本へ集めない。次の3つを別々のfine-grained PAT / Secretにする。
 
-| Secret名 | 置き場所 | 対象と最小権限 |
-| --- | --- | --- |
-| `GITHUB_PRIVATE_TOKEN` | Cloudflare Pages | `bravers_duel_wip`: Contents read/write、Actions read/write |
-| `GITHUB_PUBLIC_TOKEN` | Cloudflare Pages | `bravers_duel`: Contents read-only |
-| `PUBLIC_PUBLISH_TOKEN` | 非公開リポActions | `bravers_duel`: Contents read/write |
+| Secret名 | 置き場所 | 対象と最小権限 | 有効期限 | Resource owner |
+| --- | --- | --- | --- | --- |
+| `GITHUB_PRIVATE_TOKEN` | Cloudflare Pages | `bravers_duel_wip`のみ（`bravers_duel`は選ばない）: Contents read/write、Actions read/write、他は全てNo access | 90日 | `RaccBigenner` |
+| `GITHUB_PUBLIC_TOKEN` | Cloudflare Pages | `bravers_duel`のみ: Contents read-only、他は全てNo access | 90日 | `RaccBigenner` |
+| `PUBLIC_PUBLISH_TOKEN` | 非公開リポActions | `bravers_duel`のみ: Contents read/write、他は全てNo access | 90日 | `RaccBigenner` |
+
+**有効期限は90日（四半期ローテーション）に統一する。** 発行時はGitHubのプリセットに90日が
+無ければカレンダーで発行日+90日を指定する。無期限は選ばない（漏えい時の露出期間を無限にしないため）。
+30日だと本節冒頭の通りWeb UI本人操作が必須で再発行のたび手が止まるため短すぎ、
+1年は漏えい時の露出期間が長すぎる。90日は両者の折衷で、
+下の「3本とも有効期限つき」の運用（切れてもWIPを保全し同じ最小権限で差し替えるだけ）と両立する。
+次回ローテーション目安は発行日+90日（今回発行なら2026-11月上旬ごろ）。
 
 旧 `GITHUB_TOKEN` は2026-07-25発行・30日期限（2026-08-24ごろ）だが、
-両リポwrite権限を1本に持つ旧構成なので、新しい2本へ移行後にrevokeする。
+両リポwrite権限を1本に持つ旧構成なので、新しい3本へ移行後にrevokeする。
 
 ### 更新のしかた
 
 1. GitHub → Settings → Developer settings → Fine-grained tokens で、
-   上表どおり対象リポと権限を分けて3本を発行する
+   上表どおり対象リポ・権限・90日の有効期限を指定して3本を発行する
 2. Cloudflare Pages → bravers-admin → Settings → Variables and Secrets で
    `GITHUB_PRIVATE_TOKEN` と `GITHUB_PUBLIC_TOKEN` をSecretとして設定する
 3. 非公開リポ → Settings → Secrets and variables → Actionsで
