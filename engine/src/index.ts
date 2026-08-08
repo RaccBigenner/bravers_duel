@@ -7,6 +7,7 @@ export * from './formats';
 export * from './decks';
 export * from './deckLegality';
 export * from './starters';
+export * from './bpReward';
 export * from './battle';
 export * from './battleCardTrace';
 export * from './replay';
