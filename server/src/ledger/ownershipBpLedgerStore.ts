@@ -86,10 +86,28 @@ export type RecordBpTransactionResult =
   | { outcome: 'recorded' | 'replay'; transactionId: number; balanceAfter: number }
   | { outcome: 'insufficient_balance'; balance: number };
 
+// OLG-202: 初回無償starterの請求権をaccount単位で1回だけ確定する。
+// 実際のcard_instance発行はこの外(server/src/ledger/starterIssuance.ts)でissueCardInstanceを
+// starterの中身の枚数分だけ呼ぶ。ここではその一連の発行が初回無償の1回であることだけを保証する。
+export interface ClaimFreeStarterInput {
+  accountId: string;
+  starterId: string;
+  starterVersion: number;
+  referenceId: string;
+}
+
+export interface ClaimFreeStarterResult {
+  outcome: 'claimed' | 'replay' | 'already_claimed';
+  starterId: string;
+  starterVersion: number;
+  referenceId: string;
+}
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
   recordBpTransaction(input: RecordBpTransactionInput): Promise<RecordBpTransactionResult>;
+  claimFreeStarter(input: ClaimFreeStarterInput): Promise<ClaimFreeStarterResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -158,6 +176,13 @@ function safeDelta(value: number): number {
   return value;
 }
 
+function positiveInteger(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
+  }
+  return value;
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
@@ -212,6 +237,20 @@ function responseInstanceState(value: unknown): CardInstanceState {
 function responseNullableAccountId(value: unknown): string | null {
   if (value === null) return null;
   return responseUuid(value);
+}
+
+function responseCode(value: unknown): string {
+  if (typeof value !== 'string' || !CODE_PATTERN.test(value)) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return value;
+}
+
+function responseBoundedText(value: unknown, max: number): string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > max) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return value;
 }
 
 export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
@@ -377,6 +416,26 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
       outcome: value.state,
       transactionId: responsePositiveInteger(value.transaction_id),
       balanceAfter: responseNonNegativeInteger(value.balance_after),
+    };
+  }
+
+  async claimFreeStarter(input: ClaimFreeStarterInput): Promise<ClaimFreeStarterResult> {
+    const value = object(
+      await this.#rpc('claim_free_starter', {
+        p_account_id: uuid(input.accountId),
+        p_starter_id: code(input.starterId),
+        p_starter_version: positiveInteger(input.starterVersion),
+        p_reference_id: boundedText(input.referenceId, 128),
+      }),
+    );
+    if (value.state !== 'claimed' && value.state !== 'replay' && value.state !== 'already_claimed') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return {
+      outcome: value.state,
+      starterId: responseCode(value.starter_id),
+      starterVersion: responsePositiveInteger(value.starter_version),
+      referenceId: responseBoundedText(value.reference_id, 128),
     };
   }
 }
