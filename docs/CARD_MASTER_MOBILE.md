@@ -164,7 +164,10 @@ networkなしのcontainerへmountする。WIP checkout全体や資格情報はmo
 ### 更新のしかた
 
 1. GitHub → Settings → Developer settings → Fine-grained tokens で、
-   上表どおり対象リポ・権限・90日の有効期限を指定して3本を発行する
+   上表どおり対象リポ・権限・90日の有効期限を指定して3本を発行する。
+   **値は生成直後の1画面にしか表示されない（表示は一度きり）ので、
+   発行は1本ずつ行い、コピーしてすぐ保管先へ貼り付ける。詳しい手順は
+   下の「表示は一度きり：発行してから貼り付けるまでの手順」を見る**
 2. `GITHUB_PRIVATE_TOKEN` と `GITHUB_PUBLIC_TOKEN` は **Cloudflare Pages Secret
    （プロジェクト`bravers-admin`）に、wrangler CLIの`pages secret put`で設定する**
    （Cloudflare PagesのダッシュボードWeb UIではなくCLIをこの保管先の正規手順とする。
@@ -197,6 +200,37 @@ npm run deploy:prod
 Actions tokenならそのまま同じ公開ボタンから再開する。
 
 現在設定されているSecretsは `npm run secrets:list`（admin配下）で確認できる。
+
+### 表示は一度きり：発行してから貼り付けるまでの手順
+
+GitHubのfine-grained PATは、生成直後の1画面にしか値が表示されない
+（ページを離れる・再読み込みすると二度と見られず、権限を変えずに再発行するしかない）。
+**3本まとめて発行してから保管先へ回す、という順序は避ける。1本ごとに
+「発行→即コピー→即貼り付け→書き込み成功確認」を完結させてから次の1本へ進む。**
+
+1. 上表の対象・権限・90日の有効期限どおりに設定し、「Generate token」を押す
+2. 生成直後の画面が出たら、**他のタブ操作やページ遷移を挟まず**すぐに
+   値の右にあるコピーアイコン（またはトークン文字列を選択してCmd+C）で
+   クリップボードへコピーする
+3. コピーしたら**そのままターミナルへ切り替え**、対応するコマンドを
+   admin配下で実行する
+   - `GITHUB_PRIVATE_TOKEN` → `npm run secrets:set:private`
+   - `GITHUB_PUBLIC_TOKEN` → `npm run secrets:set:public`
+   - `PUBLIC_PUBLISH_TOKEN` → 非公開リポの Settings → Secrets and
+     variables → Actions で該当欄を開いておき、そこへ貼る
+     （`gh` CLIがあれば `gh secret set PUBLIC_PUBLISH_TOKEN --repo <owner>/bravers_duel_wip`
+     でも同様にプロンプト入力で貼れる）
+4. プロンプトが出たらCmd+Vで貼り付けてEnter。`✨ Success!` の表示で
+   書き込み成功を確認する（Cloudflare側は `npm run secrets:list` でも
+   Secret名の出現を確認できる）
+5. 書き込み成功を確認できてから、GitHubのトークン発行画面タブを閉じる
+   （値はこの後二度と表示されない。閉じる前に確認を済ませておけば、
+   万一貼り付けを失敗していても同じ画面からもう一度コピーし直せる）
+6. 残りの本数ぶん、1〜5を1本ずつ繰り返す。前の1本の書き込み成功確認（4）
+   が終わるまで、次の1本の「Generate token」は押さない
+7. 3本すべて格納できたら、クリップボードに値が残っていないか気になる場合は
+   別の適当な文字列を一度コピーして上書きしておく（クリップボード履歴アプリを
+   使っている場合はそちらの履歴からも該当項目を削除する）
 
 ### 保管先をCLIに決めた理由
 
