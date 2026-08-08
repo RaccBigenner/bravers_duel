@@ -319,18 +319,31 @@ P5のコミュニティガイドライン、通報画面、管理設計は早く
   - 2026-07-30追記: 上記の型検査は`c89ece9`（効果API追加7メソッド）以後は落ちる状態だった
     （testのmock EffectApiが7メソッド未網羅）。`46fb3b6`でmockを補完し、
     公開エンジンへ再配置してengine 229 tests＋型検査greenを再確認済み
-- [ ] **GitHub Actionsの課金を修理（社長）**: 2026-07-30の失敗注入smoke 2本
-  （run `30505556395` / `30505576941`）が、job起動前に
-  「recent account payments have failed or your spending limit needs to be increased」で
-  停止した。GitHubのBilling & plansで支払いとspending limitを直すまで、
-  非公開リポのActionsは一切動かない（本パイプライン全体のblocker）
-- [ ] `GITHUB_PRIVATE_TOKEN`、`GITHUB_PUBLIC_TOKEN`を設定（社長のCloudflare作業）
-- [ ] Cloudflare Access cookieをSameSite=Laxへ設定し、管理画面をproduction branchへ再デプロイ
+- [x] **GitHub Actionsの課金を修理（社長）**: 2026-07-30の失敗注入smoke 2本
+  （run `30505556395` / `30505576941`）は課金blockで停止したが、2026-08-07 09:33 JSTに
+  `vol=volabc`（不正入力）と`vol=2`（prepare安全失敗）を再dispatchしたところ、
+  どちらも実runnerで実行された（run `31166374721` / `31166472768`）。不正入力は
+  入力ゲートで即failure、vol=2は「Validate snapshot and build public candidate」で
+  安全にfailureし、公開リポへのcommitへは到達せずWIPも正常にunlockされた。
+  失敗ログにカード効果・画像等の未公開値は出ていない。課金blockは解消済みで、
+  この項目は下の失敗系smoke2本の受入も同時に満たしている
+- [ ] `GITHUB_PRIVATE_TOKEN`、`GITHUB_PUBLIC_TOKEN`を設定（社長のCloudflare作業）。
+  2026-08-07時点で`wrangler pages secret list --project-name bravers-admin`
+  （または`admin`配下の`npm run secrets:list`）で確認すると、旧`GITHUB_TOKEN`のみが
+  残っており未設定。fine-grained PAT発行はGitHub Web UIでしか行えずAPI代行不可
+  （エージェントのCloudflare token・gh CLIどちらでも403でscope外と実測確認済み）。
+  手順はdocs/CARD_MASTER_MOBILE.md「運用で注意する3つのGitHubトークン」節、
+  質問箱に【準備依頼】登録済み（2026-08-07T10:38:02、未回答時点では重複登録しない）
+- [ ] Cloudflare Access cookieをSameSite=Laxへ設定し、管理画面をproduction branchへ再デプロイ。
+  再デプロイは`admin`配下で`npm run deploy:prod`（`vite build`＋
+  `wrangler pages deploy dist --branch main`をまとめたnpm script。2026-08-07追加、
+  `--branch main`付け忘れ事故を防ぐ）→`npm run deploy:verify`で
+  先頭行がProduction/mainになっているか確認
 - [ ] 管理画面からのpublish、Actions status表示、公開commit、WIP cleanupを実対象で確認
-- [ ] 失敗を注入し、再試行時に公開二重commit、WIP消失、資格情報/未公開値のログ漏洩がないことを確認
-  （2026-07-30に不正入力／lock無しの2本をdispatch済みだが課金blockでjob未起動。
-  課金修理後に再実行し、入力ゲート即失敗・prepare安全失敗・公開リポ無変更・
-  ログに未公開値が出ないことを確認する）
+- [x] 失敗を注入し、再試行時に公開二重commit、WIP消失、資格情報/未公開値のログ漏洩がないことを確認
+  （2026-08-07 09:33 JSTに不正入力／lock無し相当の2本を上記run IDで実施し、
+  公開リポ無変更・WIP正常unlock・ログに未公開値なしを確認済み。**緑（成功）smokeは
+  下のGITHUB_PRIVATE_TOKEN/GITHUB_PUBLIC_TOKEN設定後に別途実施する**）
 - [ ] 旧`GITHUB_TOKEN`をrevokeし、設定値と復旧手順を運用台帳へ記録
 
 受入:
