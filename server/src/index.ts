@@ -1,5 +1,6 @@
 import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
+import { handleCollectionRequest } from './http/collectionController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
@@ -51,6 +52,9 @@ export default {
 
     const matchResponse = await handleMatchAccessRequest(request, env);
     if (matchResponse) return matchResponse;
+
+    const collectionResponse = await handleCollectionRequest(request, env);
+    if (collectionResponse) return collectionResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;
