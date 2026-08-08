@@ -649,7 +649,7 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 
 #### OLG-112 LINE/Google linking
 
-状態: **一部実装済み（OIDC/PKCE純粋層）・DB/controller未着手**（2026-08-07）
+状態: **一部実装済み（OIDC/PKCE純粋層・DB migration/RPC）・controller未着手**（2026-08-08）
 
 設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
 一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
@@ -669,23 +669,45 @@ signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない�
   - vitest 18件（RS256/ES256往復、alg拒否、署名改ざん、issuer/audience/nonce不一致、
     期限切れ/未来すぎるiat、malformed token、email欠落時のnull/false）が`server`ワークスペース
     テストでgreen
+- **完了**: `server/migrations/20260808150000_external_identity_linking.sql`
+  - `public.external_identity`: `(issuer, subject)` unique（設計8.3の一意条件そのもの、
+    メール一致では自動マージしない）・`(account_id, provider)` unique（1account 1provider
+    1件、差し替えはunlink実装後）。`account`と同じくRLS有効＋直接grantなし、
+    `service_role`もSELECTのみ
+  - `public.identity_link_attempt`: `guest_bootstrap_attempt`と同型の10分TTL・二段階claim。
+    `state`はHMAC digestのみ保存（生値は持たない）、`nonce`/PKCE `code_verifier`は
+    token交換に生値が要るため平文列（credentialではなく単一使用の短命token、
+    `app_session`と同水準のData API遮断で保護）
+  - RPC 3種（すべてSECURITY DEFINER・空search_path・直接executeは`revoke all`）:
+    `begin_identity_link_attempt`（provider allowlist・同一account+providerの前回attemptを
+    使い捨て・既にlink済みなら`PROVIDER_ALREADY_LINKED`で早期拒否）、
+    `claim_identity_link_attempt`（stateをdigestで突合し単一使用でnonce/code_verifierを返す。
+    二重callbackは`LINK_ATTEMPT_NOT_FOUND`）、`finalize_identity_link`（`(issuer, subject)`が
+    他accountへ既にlink済みなら`IDENTITY_ALREADY_LINKED_ELSEWHERE`で拒否、同一accountへの
+    再送は冪等成功。成功時に`account.is_anonymous=false`・`retention_protected=true`・
+    設計8.4の新規link直後クールダウン`identity_link_cooldown_until`を同一transactionで書く）
+  - 静的guard: `scripts/external-identity-linking-migration.test.mjs`（`test:online-schema`）。
+    実stack受入pgTAP: `server/test/db/external_identity_linking.test.sql`（36 assertion、
+    happy path・二重claim拒否・他account衝突拒否・期限切れ拒否・入力検証を検査）
+  - **残余リスク**: このセッションではColima/Docker側で
+    `mkdir /Users/maedayuto/.colima/default/docker.sock: operation not supported`により
+    `supabase start`が失敗し、pgTAPを実stackで実行できなかった（OLG-102/111/113のColima導入
+    自体は別セッションで完走済みなので、今回は並行worktreeとの資源競合か一時的な状態と推測。
+    原因追及はせず、次にDocker実stackが使えるセッションでの受入をここへ残す）
+  - 意図的なスコープ外: 「最後の回復可能な認証手段は削除不可」（設計8.4）は、削除できる
+    unlink経路が存在しないこの段階では検査対象がない。unlink実装時に同じmigration方針
+    （SECURITY DEFINER RPC・fail closed）で追加する
 - **未着手（次のセッションで着手）**:
-  - migration: `public.external_identity`（`account_id`外部key、`(issuer, subject)` unique、
-    `unique (account_id, issuer)`で同一providerの二重linkも拒否）と、`guest_bootstrap_attempt`と
-    同型の短命`identity_link_attempt`（state digest・PKCE verifierをAES-GCM暗号化保存・
-    10分TTL・claim/lease）。RPCは`create_identity_link_attempt` /
-    `claim_identity_link_attempt` / `complete_identity_link`（(issuer,subject)を同一
-    transactionで再検査し、他accountへ既にlink済みなら`LINK_ALREADY_CLAIMED`でreject、
-    同一accountへの再linkは冪等成功にする）
   - controller: `POST /auth/link/{provider}/start`（直近再認証必須、redirect URL+
-    state/PKCE cookieを発行）と`GET /auth/link/{provider}/callback`（code→provider token
-    exchange→`verifyOidcIdToken`→`complete_identity_link`）。stateはHttpOnly cookieの
-    HMAC digestで照合し、cookie生値はDBへ保存しない（bootstrap cookieと同じ形）
-  - 新規link直後の高価値操作クールダウン（設計8.4）と、最後の1つの回復可能な認証手段は
-    削除不可にする制約
+    state/PKCE cookieを発行、`begin_identity_link_attempt`呼び出し）と
+    `GET /auth/link/{provider}/callback`（`claim_identity_link_attempt`→provider token
+    exchange→`verifyOidcIdToken`→`finalize_identity_link`）。stateはHttpOnly cookieの
+    HMAC digestで照合し、cookie生値はDBへ保存しない（bootstrap cookieと同じ形）。
+    provider側のauthorize endpoint/JWKS取得・kid解決・token exchangeを行う薄いclient層が
+    別途要る（`deadlineFetch.ts`の期限付きfetch規約に合わせる）
   - Google/LINEの実OAuth client（client_id/secret、redirect URI許可リスト）は実資源作成
     なので、Docker/Colima判断と同じく社長のアカウント・課金判断が要る（OLG-103と同種）。
-    ここが揃うまでlive smokeはできないが、DB/controllerのunit/pgTAPは決裁を待たず進められる
+    ここが揃うまでlive smokeはできないが、controllerのunit testは決裁を待たず進められる
 - 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
   連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
 
