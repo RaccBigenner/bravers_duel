@@ -8,8 +8,9 @@ select has_table('public', 'account', 'account root exists');
 select columns_are(
   'public',
   'account',
-  array['account_id', 'created_at']::name[],
-  'account columns stay minimal'
+  array['account_id', 'created_at', 'is_anonymous', 'last_active_at', 'retention_protected']::name[],
+  -- OLG-116がis_anonymous/last_active_at/retention_protectedを365日保持判定用に追加済み(20260803001000)。
+  'account columns stay minimal plus OLG-116 retention columns'
 );
 select col_type_is('public', 'account', 'account_id', 'uuid', 'account_id is uuid');
 select col_is_pk('public', 'account', 'account_id', 'account_id is the sole primary key');
