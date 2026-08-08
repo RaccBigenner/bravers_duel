@@ -215,7 +215,20 @@ Actions tokenならそのまま同じ公開ボタンから再開する。
   対象がCloudflareでないため対象外。GitHub側は`gh secret set`が同種のCLI手順にあたる
 
 Web UIでの設定（上記手順2の旧版）は、CLIが何らかの理由で失敗した場合の
-代替手段として残す。ダミー値での書き込み確認は次のタスクで行う。
+代替手段として残す。
+
+**ダミー値での書き込み確認（2026-08-08 実施・成功）**: 実際のトークン名を汚さないよう
+`DUMMY_WRITE_TEST`という別名で`echo ダミー値 | npx wrangler pages secret put DUMMY_WRITE_TEST
+--project-name bravers-admin`を実行し、`✨ Success! Uploaded secret DUMMY_WRITE_TEST`と
+`secrets:list`への出現を確認、その後`wrangler pages secret delete`で削除して原状復帰した
+（削除後の`secrets:list`が元の3件に戻ることも確認済み）。この保管先・CLI経路で書き込みが
+成功することを確認できたので、本番のトークン発行後は`secrets:set:private`/
+`secrets:set:public`をそのまま使ってよい。
+
+なお現在デプロイ済みのSecretは`GITHUB_TOKEN`（旧単一トークン方式の名残）のみで、
+コード（`admin/functions/_github.ts`）は既に`GITHUB_PRIVATE_TOKEN`/`GITHUB_PUBLIC_TOKEN`の
+2本体制を前提にしている。トークン発行後にこの2本を設定するまでは`GITHUB_TOKEN`は未使用のまま
+残る（削除は任意、上書き事故を避けるため今回は触っていない）。
 
 ## 管理画面のプログラムを直したときも同じ
 
