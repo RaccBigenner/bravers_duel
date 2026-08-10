@@ -33,10 +33,13 @@ import {
   NPC_PLAYER,
   canonicalBattlePersistenceJson,
   createPlayerBattleProjection,
+  currentEngineBattleVersions,
   g1NpcBattleInput,
   type AppliedBattleStep,
   type AuthoritativeBattleCheckpoint,
   type AuthoritativeBattleSnapshot,
+  type CreatePvpBattleInput,
+  type DeckList,
   type EngineBattleVersions,
   type NpcBattleResult,
 } from '../battle/engineBattleAdapter';
@@ -156,7 +159,12 @@ export type NpcBattleTerminalResult =
     }
   | {
       kind: 'abandoned';
-      winner: typeof NPC_PLAYER;
+      /**
+       * OLG-301: NPC戦(match_kind==='npc')は従来通り常にNPC_PLAYER固定。
+       * PvP(match_kind==='pvp')は離脱していない側のseatのengine PlayerIndex
+       * （HUMAN_PLAYER=player-1 or NPC_PLAYER=player-2の数値を転用）になる。
+       */
+      winner: 0 | 1;
       reason: NpcBattleAbandonReason;
       turns: number;
       finalStateHash: string;
@@ -185,6 +193,21 @@ export type StartNpcBattleResult =
   | { state: 'ready'; created: boolean }
   | { state: 'conflict' }
   | { state: 'unavailable' };
+
+/**
+ * OLG-301: PvP戦の起動入力。呼び出し元はRoomCoordinatorDO想定(両者Ready後にmatchId/seedを
+ * 予約して呼ぶ)。NPC戦と異なりserver内蔵fixtureではなく、両者のdeckを明示的に受け取る。
+ * decks[0]がplayer-1、decks[1]がplayer-2のデッキに対応する(EngineBattleAdapter.createPvpと
+ * 同じ並び)。
+ */
+export interface StartPvpBattleInput {
+  player1: MatchSessionPrincipal;
+  player2: MatchSessionPrincipal;
+  seed: number;
+  decks: [DeckList, DeckList];
+}
+
+export type StartPvpBattleResult = StartNpcBattleResult;
 
 export interface ApplyNpcBattleCommandInput {
   principal: MatchSessionPrincipal;
@@ -337,11 +360,16 @@ interface BattleLifecycleRow {
   [key: string]: string | number | null;
   match_id: string;
   lifecycle_state: string;
+  match_kind: string;
   account_id: string;
   session_id: string;
   session_version: number;
   seat_id: string;
   assignment_version: number | null;
+  account_id_p2: string | null;
+  session_id_p2: string | null;
+  session_version_p2: number | null;
+  assignment_version_p2: number | null;
   seed: number;
   adapter_version: number;
   engine_version: string;
@@ -457,6 +485,8 @@ interface PreparedBattleTerminal {
   terminal: NpcBattleTerminalResult;
   terminalAtEpochMs: number;
   assignmentVersion: number | null;
+  /** OLG-301: match_kind==='pvp'のときだけ意味を持つ。npcは常にlifecycle.assignment_version_p2(null)のまま。 */
+  assignmentVersionP2: number | null;
   dueAtEpochMs: number;
   releases: TerminalReleaseRow[];
 }
@@ -608,6 +638,41 @@ function validateStartNpcBattleInput(value: unknown): asserts value is StartNpcB
   }
 }
 
+/** 軽い構造検査だけをここで行い、deckの合法性判定自体はEngineBattleAdapter.createPvpへ委ねる。 */
+function isDeckListCandidate(value: unknown): value is DeckList {
+  return (
+    plainObject(value) &&
+    hasExactKeys(value, ['characterIds', 'cardIds']) &&
+    Array.isArray(value.characterIds) &&
+    value.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(value.cardIds) &&
+    value.cardIds.every((id) => typeof id === 'string')
+  );
+}
+
+function validateStartPvpBattleInput(value: unknown): asserts value is StartPvpBattleInput {
+  if (
+    !plainObject(value) ||
+    !hasExactKeys(value, ['player1', 'player2', 'seed', 'decks']) ||
+    !isExactPrincipal(value.player1) ||
+    !isExactPrincipal(value.player2) ||
+    !validBattleSeed(value.seed) ||
+    !Array.isArray(value.decks) ||
+    value.decks.length !== 2 ||
+    !isDeckListCandidate(value.decks[0]) ||
+    !isDeckListCandidate(value.decks[1])
+  ) {
+    throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+  }
+  // fail closed: 同一principal同士の自己対戦は許可しない（accountId/sessionIdどちらも別でなければならない）。
+  if (
+    value.player1.accountId === value.player2.accountId ||
+    value.player1.sessionId === value.player2.sessionId
+  ) {
+    throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+  }
+}
+
 function validateApplyNpcBattleCommandInput(
   value: unknown,
 ): asserts value is ApplyNpcBattleCommandInput {
@@ -633,11 +698,28 @@ function validateGetNpcBattleReceiptInput(
   }
 }
 
-function samePrincipal(row: BattleLifecycleRow, principal: MatchSessionPrincipal): boolean {
+/**
+ * OLG-301: seatIdは既定でplayer-1（NPC戦・従来呼び出し全て互換）。PvP戦のplayer-2を
+ * 検査する呼び出しだけが明示的に'player-2'を渡す。player-2はmatch_kind==='pvp'の行でのみ
+ * 一致しうる（NPC戦の行は常にaccount_id_p2 IS NULLなので機械的に不一致になる）。
+ */
+function samePrincipal(
+  row: BattleLifecycleRow,
+  principal: MatchSessionPrincipal,
+  seatId: MatchSeatId = 'player-1',
+): boolean {
+  if (seatId === 'player-1') {
+    return (
+      row.account_id === principal.accountId &&
+      row.session_id === principal.sessionId &&
+      row.session_version === principal.sessionVersion
+    );
+  }
   return (
-    row.account_id === principal.accountId &&
-    row.session_id === principal.sessionId &&
-    row.session_version === principal.sessionVersion
+    row.match_kind === 'pvp' &&
+    row.account_id_p2 === principal.accountId &&
+    row.session_id_p2 === principal.sessionId &&
+    row.session_version_p2 === principal.sessionVersion
   );
 }
 
@@ -665,6 +747,18 @@ function terminalReleaseDeadlineKey(registrationId: string): string {
 
 function isSeatId(value: unknown): value is MatchSeatId {
   return value === 'player-1' || value === 'player-2';
+}
+
+/** OLG-301: engine PlayerIndex(0|1)とMatchSeatIdの対応。既存のHUMAN_PLAYER/NPC_PLAYER定数を
+ * そのまま流用する（NPC戦のplayer-2=NPC_PLAYERという名前の意味は、PvPではplayer-2という
+ * 実プレイヤーのengine indexとして再利用しているだけで、NPC戦の挙動には影響しない）。 */
+function enginePlayerForSeat(seatId: MatchSeatId): typeof HUMAN_PLAYER | typeof NPC_PLAYER {
+  return seatId === 'player-1' ? HUMAN_PLAYER : NPC_PLAYER;
+}
+
+/** OLG-301: PvPの終局一般化（離脱していない側が勝ち）で使う対戦相手seatの解決。 */
+function otherSeat(seatId: MatchSeatId): MatchSeatId {
+  return seatId === 'player-1' ? 'player-2' : 'player-1';
 }
 
 function isExactAuthenticatedAttachment(value: unknown): value is AuthenticatedAttachment {
@@ -863,11 +957,16 @@ export class MatchDO extends DurableObject<Env> {
           lifecycle_key INTEGER PRIMARY KEY CHECK (lifecycle_key = 1),
           match_id TEXT NOT NULL UNIQUE,
           lifecycle_state TEXT NOT NULL,
+          match_kind TEXT NOT NULL DEFAULT 'npc',
           account_id TEXT NOT NULL,
           session_id TEXT NOT NULL,
           session_version INTEGER NOT NULL,
           seat_id TEXT NOT NULL,
           assignment_version INTEGER,
+          account_id_p2 TEXT,
+          session_id_p2 TEXT,
+          session_version_p2 INTEGER,
+          assignment_version_p2 INTEGER,
           seed INTEGER NOT NULL,
           adapter_version INTEGER NOT NULL,
           engine_version TEXT NOT NULL,
@@ -886,9 +985,16 @@ export class MatchDO extends DurableObject<Env> {
           CHECK (lifecycle_state IN (
             'provisioning', 'active', 'finished', 'cancelled', 'abandoned'
           )),
+          CHECK (match_kind IN ('npc', 'pvp')),
           CHECK (seat_id = 'player-1'),
           CHECK (session_version >= 1),
           CHECK (assignment_version IS NULL OR assignment_version >= 1),
+          CHECK (
+            match_kind = 'npc'
+            OR (account_id_p2 IS NOT NULL AND session_id_p2 IS NOT NULL AND session_version_p2 IS NOT NULL)
+          ),
+          CHECK (session_version_p2 IS NULL OR session_version_p2 >= 1),
+          CHECK (assignment_version_p2 IS NULL OR assignment_version_p2 >= 1),
           CHECK (seed BETWEEN 0 AND 4294967295),
           CHECK (adapter_version >= 1),
           CHECK (started_at_ms >= 1),
@@ -974,7 +1080,9 @@ export class MatchDO extends DurableObject<Env> {
           event_start_sequence INTEGER NOT NULL,
           event_count INTEGER NOT NULL,
           CHECK (command_revision BETWEEN 0 AND 9007199254740990),
-          CHECK ((source = 'human' AND player = 0) OR (source = 'npc' AND player = 1)),
+          -- OLG-301: NPC戦はhuman=player0/npc=player1のまま(無改修)。PvPは両者とも
+          -- source='human'（player-1=0, player-2=1のどちらも取りうる）で書き込む。
+          CHECK (source = 'human' OR (source = 'npc' AND player = 1)),
           CHECK (command_id IS NOT NULL OR (source = 'npc' AND command_revision = 0)),
           CHECK (length(CAST(step_json AS BLOB)) BETWEEN 1 AND 32768),
           CHECK (length(state_hash) = 16),
@@ -1042,6 +1150,34 @@ export class MatchDO extends DurableObject<Env> {
           `ALTER TABLE match_battle_lifecycle ADD COLUMN persistence_version INTEGER`,
         );
       }
+      // OLG-301: G3 PvP core化。既存(NPC専用)のDOにplayer-2用の列を追加する。
+      // match_kindはDEFAULT 'npc'なので、既存行・既存INSERT文（列を明示しない）は無改修のまま
+      // 'npc'として扱われ続ける（互換性維持）。
+      if (!lifecycleColumns.some((column) => column.name === 'match_kind')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN match_kind TEXT NOT NULL DEFAULT 'npc'`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'account_id_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN account_id_p2 TEXT`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'session_id_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN session_id_p2 TEXT`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'session_version_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN session_version_p2 INTEGER`,
+        );
+      }
+      if (!lifecycleColumns.some((column) => column.name === 'assignment_version_p2')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN assignment_version_p2 INTEGER`,
+        );
+      }
       await this.hydrateBattlePersistence();
     });
   }
@@ -1059,6 +1195,19 @@ export class MatchDO extends DurableObject<Env> {
     return this.withOperationLock(() => this.startNpcBattleExclusive(input));
   }
 
+  /**
+   * OLG-301: Worker内部専用（RoomCoordinatorDO想定）。matchIdは"npc-"接頭辞を持たない
+   * 汎用MATCH_ID_PATTERNのIDでなければならない（NPC戦との取り違えをfail closedで防ぐ）。
+   */
+  async startPvpBattle(input: StartPvpBattleInput): Promise<StartPvpBattleResult> {
+    validateStartPvpBattleInput(input);
+    const matchId = this.ctx.id.name;
+    if (!matchId || !MATCH_ID_PATTERN.test(matchId) || NPC_MATCH_ID_PATTERN.test(matchId)) {
+      throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
+    }
+    return this.withOperationLock(() => this.startPvpBattleExclusive(input));
+  }
+
   /** OLG-122 commandを内部RPCで扱う。browser wireはOLG-124まで開かない。 */
   async applyNpcBattleCommand(
     input: ApplyNpcBattleCommandInput,
@@ -1071,7 +1220,10 @@ export class MatchDO extends DurableObject<Env> {
   private async applyNpcBattleCommandExclusive(
     input: ApplyNpcBattleCommandInput,
   ): Promise<ApplyNpcBattleCommandResult> {
-    let lifecycle = this.requireBattleLifecycle(input.principal, true);
+    // OLG-301: principalがplayer-1/player-2のどちらのseatかを解決する。NPC戦
+    // （match_kind!=='pvp'の行）は常にplayer-1へ収束するため既存挙動は変わらない。
+    const actingSeat = this.resolveActingSeat(input.principal);
+    let lifecycle = this.requireBattleLifecycle(input.principal, true, actingSeat);
     const command = parseMatchCommandCandidate(input.command);
     if (!command) throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     const matchId = this.ctx.id.name;
@@ -1081,7 +1233,7 @@ export class MatchDO extends DurableObject<Env> {
     const revision = this.requireBattleRevision();
     let identity: MatchCommandPayloadIdentity;
     try {
-      identity = await identifyMatchCommandPayload(command, 'player-1');
+      identity = await identifyMatchCommandPayload(command, actingSeat);
     } catch (error) {
       if (error instanceof MatchCommandPayloadError) {
         throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
@@ -1120,6 +1272,7 @@ export class MatchDO extends DurableObject<Env> {
 
     if (command.expectedRevision !== revision) {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.revisionMismatchCommandResult(
@@ -1134,6 +1287,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     if (lifecycle.lifecycle_state !== 'active') {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
@@ -1150,6 +1304,7 @@ export class MatchDO extends DurableObject<Env> {
         this.finishedTerminalResult(alreadyFinished),
       );
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
@@ -1162,6 +1317,7 @@ export class MatchDO extends DurableObject<Env> {
     const action = parseMatchAction(command.action);
     if (!action) {
       return this.persistRejectedCommandResult(
+        actingSeat,
         command,
         identity,
         this.actionOrTerminalCommandResult(command, 'MATCH_ACTION_INVALID', revision),
@@ -1169,18 +1325,32 @@ export class MatchDO extends DurableObject<Env> {
     }
     let prepared: ReturnType<EngineBattleAdapter['prepareHumanAction']>;
     try {
-      prepared = runtime.prepareHumanAction(action);
+      // OLG-301: match_kind==='pvp'の行だけprepareActorAction（NPC pump無し・actingSeatの
+      // engine PlayerIndexで手番検査）を使う。NPC戦（既定）はprepareHumanActionのまま無改修。
+      prepared =
+        lifecycle.match_kind === 'pvp'
+          ? runtime.prepareActorAction(enginePlayerForSeat(actingSeat), action)
+          : runtime.prepareHumanAction(action);
     } catch (error) {
       if (error instanceof EngineBattleAdapterError) {
-        if (error.code === 'BATTLE_ACTION_INVALID') {
+        // OLG-301: NPC戦のBATTLE_NOT_HUMAN_TURNは「ここまでの事前チェックが保証しているはず
+        // の不変条件が崩れた場合のみ起こる」異常系だが、PvPのBATTLE_NOT_ACTING_PLAYER_TURNは
+        // 相手の手番にcommandを送る、という通常起こりうるclient入力である。どちらも
+        // browserからはactionが今は通らない、という同じ意味の応答にしてよいため
+        // MATCH_ACTION_INVALIDのrejectedへ丸める（fail closed。盤面は変更しない）。
+        if (
+          error.code === 'BATTLE_ACTION_INVALID' ||
+          error.code === 'BATTLE_NOT_ACTING_PLAYER_TURN'
+        ) {
           return this.persistRejectedCommandResult(
+            actingSeat,
             command,
             identity,
             this.actionOrTerminalCommandResult(command, 'MATCH_ACTION_INVALID', revision),
           );
         }
         // BATTLE_ENGINE_FAILURE/BATTLE_RUNTIME_INVALID/BATTLE_NPC_WATCHDOG_EXCEEDED/
-        // BATTLE_NOT_HUMAN_TURN/BATTLE_ALREADY_FINISHEDはここまでの事前チェックが
+        // BATTLE_NOT_HUMAN_TURN/BATTLE_NOT_PVP_RUNTIMEはここまでの事前チェックが
         // 保証しているはずの不変条件が崩れた場合のみ起こる。何も永続化する前なので
         // MatchBattleErrorCodeの契約内へfail closedする。
         throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -1197,6 +1367,7 @@ export class MatchDO extends DurableObject<Env> {
     }
     return this.persistAcceptedCommandResult(
       lifecycle,
+      actingSeat,
       runtime,
       prepared.nextRuntime,
       prepared.transition.steps,
@@ -1404,7 +1575,9 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
-      let lifecycle = this.requireBattleLifecycle(input.principal, true);
+      // OLG-301: NPC戦は常にplayer-1が離脱者（既存挙動）。PvPはprincipalがどちらのseatかを解決する。
+      const actingSeat = this.resolveActingSeat(input.principal);
+      let lifecycle = this.requireBattleLifecycle(input.principal, true, actingSeat);
       if (lifecycle.lifecycle_state === 'abandoned') {
         const stored = this.lifecycleFromRow(lifecycle);
         if (stored.terminalResult?.kind === 'abandoned' && stored.terminalResult.reason === input.reason) {
@@ -1427,9 +1600,15 @@ export class MatchDO extends DurableObject<Env> {
         throw new MatchBattleError('MATCH_BATTLE_ALREADY_TERMINAL');
       }
       const status = runtime.status();
+      // OLG-301: NPC戦(match_kind!=='pvp')は従来通りNPC固定勝ち。PvPは離脱していない側の
+      // seatが勝つ（=actingSeatの相手のengine PlayerIndex）。
+      const winner =
+        lifecycle.match_kind === 'pvp'
+          ? enginePlayerForSeat(otherSeat(actingSeat))
+          : NPC_PLAYER;
       lifecycle = await this.persistBattleTerminal(lifecycle, {
         kind: 'abandoned',
-        winner: NPC_PLAYER,
+        winner,
         reason: input.reason,
         turns: status.turn,
         finalStateHash: status.stateHash,
@@ -1463,8 +1642,7 @@ export class MatchDO extends DurableObject<Env> {
       (lifecycle.lifecycle_state === 'finished' ||
         lifecycle.lifecycle_state === 'cancelled' ||
         lifecycle.lifecycle_state === 'abandoned' ||
-        input.seatId !== 'player-1' ||
-        !samePrincipal(lifecycle, input))
+        !samePrincipal(lifecycle, input, input.seatId))
     ) {
       return { state: 'conflict' };
     }
@@ -2280,7 +2458,10 @@ export class MatchDO extends DurableObject<Env> {
     }
     return {
       state: 'abandoned',
-      winner: NPC_PLAYER,
+      // OLG-301: NPC戦はterminal.winner===NPC_PLAYER固定のまま(挙動不変)。PvPは離脱して
+      // いない側のseatになる。terminal.winnerは既にlifecycleFromRow/persistBattleTerminal
+      // 経由で正しい値へ一般化済み。
+      winner: terminal.winner,
       reason: terminal.reason,
     };
   }
@@ -3033,6 +3214,265 @@ export class MatchDO extends DurableObject<Env> {
     return { state: 'ready', created };
   }
 
+  /**
+   * OLG-301: PvP版のstartNpcBattleExclusive。「予約→SQLite初期化→エンジン起動」の形は
+   * 踏襲しつつ、pumpNpcIntoAuthoritativeStateを経由しない
+   * EngineBattleAdapter.createPvp（両者とも実コマンド待ち）で起動する。
+   * NPC専用のstartNpcBattleExclusiveは無改修のまま残し、これは別メソッドとして追加する。
+   */
+  private async startPvpBattleExclusive(
+    input: StartPvpBattleInput,
+  ): Promise<StartPvpBattleResult> {
+    const matchId = this.ctx.id.name!;
+    const versions = currentEngineBattleVersions();
+    const pvpInput: CreatePvpBattleInput = { seed: input.seed, versions, decks: input.decks };
+    let lifecycle = this.battleLifecycleRow();
+    const created = lifecycle === undefined;
+
+    if (lifecycle) {
+      if (
+        lifecycle.match_id !== matchId ||
+        lifecycle.match_kind !== 'pvp' ||
+        lifecycle.seed !== input.seed ||
+        !samePrincipal(lifecycle, input.player1, 'player-1') ||
+        !samePrincipal(lifecycle, input.player2, 'player-2')
+      ) {
+        return { state: 'conflict' };
+      }
+      if (
+        lifecycle.lifecycle_state === 'finished' ||
+        lifecycle.lifecycle_state === 'cancelled' ||
+        lifecycle.lifecycle_state === 'abandoned'
+      ) {
+        return { state: 'conflict' };
+      }
+      if (lifecycle.lifecycle_state === 'active') {
+        if (!this.lifecycleVersionsMatch(lifecycle, versions)) {
+          return { state: 'unavailable' };
+        }
+        let current: BattleLifecycleRow;
+        try {
+          current = this.requireBattleLifecycle(input.player1, true, 'player-1');
+        } catch (error) {
+          if (
+            error instanceof MatchBattleError &&
+            error.code === 'MATCH_BATTLE_ACCESS_DENIED'
+          ) {
+            return { state: 'conflict' };
+          }
+          throw error;
+        }
+        if (
+          !this.battleRuntime ||
+          !this.battleProjectionCheckpoint ||
+          this.battleRevision === null
+        ) {
+          return { state: 'unavailable' };
+        }
+        if (this.battleRuntime.commandRevision() !== this.battleRevision) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+        const finished = this.battleRuntime.result();
+        if (finished) {
+          await this.persistBattleTerminal(current, this.finishedTerminalResult(finished));
+          return { state: 'conflict' };
+        }
+        return { state: 'ready', created: false };
+      }
+      if (!this.lifecycleVersionsMatch(lifecycle, versions)) {
+        return { state: 'unavailable' };
+      }
+    } else {
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_lifecycle (
+           lifecycle_key, match_id, lifecycle_state, match_kind, account_id, session_id,
+           session_version, seat_id, assignment_version,
+           account_id_p2, session_id_p2, session_version_p2, assignment_version_p2,
+           seed, adapter_version, engine_version, content_version, format_version_id,
+           npc_policy_id, started_at_ms
+         ) VALUES (1, ?, 'provisioning', 'pvp', ?, ?, ?, 'player-1', NULL, ?, ?, ?, NULL,
+                   ?, ?, ?, ?, ?, ?, ?)`,
+        matchId,
+        input.player1.accountId,
+        input.player1.sessionId,
+        input.player1.sessionVersion,
+        input.player2.accountId,
+        input.player2.sessionId,
+        input.player2.sessionVersion,
+        input.seed,
+        versions.adapterVersion,
+        versions.engineVersion,
+        versions.contentVersion,
+        versions.formatVersionId,
+        versions.npcPolicyId,
+        now,
+      );
+      lifecycle = this.battleLifecycleRow();
+      if (!lifecycle) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+
+    let runtime: EngineBattleAdapter;
+    try {
+      runtime = EngineBattleAdapter.createPvp(pvpInput);
+    } catch {
+      return { state: 'unavailable' };
+    }
+
+    const assignment1 = await this.assignSeatExclusive({
+      ...input.player1,
+      seatId: 'player-1',
+    });
+    if (assignment1.state !== 'assigned') return { state: 'conflict' };
+    const assignment2 = await this.assignSeatExclusive({
+      ...input.player2,
+      seatId: 'player-2',
+    });
+    if (assignment2.state !== 'assigned') return { state: 'conflict' };
+
+    const installed = this.ctx.storage.sql.exec<AssignmentReferenceRow>(
+      `SELECT seat_id, account_id, session_id, session_version, assignment_version,
+              coordinator_registration_id, coordinator_registration_epoch_ms
+         FROM match_seat_assignment ORDER BY seat_id`,
+    ).toArray();
+    const installedP1 = installed.find((row) => row.seat_id === 'player-1');
+    const installedP2 = installed.find((row) => row.seat_id === 'player-2');
+    if (
+      installed.length !== 2 ||
+      !installedP1 ||
+      installedP1.account_id !== input.player1.accountId ||
+      installedP1.session_id !== input.player1.sessionId ||
+      installedP1.session_version !== input.player1.sessionVersion ||
+      installedP1.assignment_version !== assignment1.assignmentVersion ||
+      !installedP2 ||
+      installedP2.account_id !== input.player2.accountId ||
+      installedP2.session_id !== input.player2.sessionId ||
+      installedP2.session_version !== input.player2.sessionVersion ||
+      installedP2.assignment_version !== assignment2.assignmentVersion
+    ) {
+      return { state: 'conflict' };
+    }
+
+    const initialRevision = parseMatchRevision(0);
+    if (initialRevision === null || runtime.commandRevision() !== initialRevision) {
+      throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+    const immediateResult = runtime.result();
+    const snapshot = runtime.authoritativeSnapshot();
+    const headerJson = encodePersistedJson(snapshot.header, MAX_PERSISTED_HEADER_BYTES);
+    const initialBattleCardsJson = encodePersistedJson(
+      snapshot.initialBattleCards,
+      MAX_PERSISTED_INITIAL_CARDS_BYTES,
+    );
+    const initialEventJson = snapshot.initialEvents.map((event) =>
+      encodePersistedJson(event, MAX_PERSISTED_EVENT_BYTES));
+    const preparedRuntime = this.prepareBattleRuntimePersistence(
+      runtime,
+      snapshot.steps,
+      null,
+      initialRevision,
+      initialEventJson.length,
+    );
+    const initialBytes =
+      jsonBytes(headerJson) +
+      jsonBytes(initialBattleCardsJson) +
+      initialEventJson.reduce((sum, encoded) => sum + jsonBytes(encoded), 0) +
+      preparedRuntime.encodedBytes;
+    if (
+      initialEventJson.length > MAX_PERSISTED_BATTLE_EVENTS ||
+      !IDENTITY_HASH_PATTERN.test(snapshot.initialIdentityHash) ||
+      initialBytes > MAX_PERSISTED_BATTLE_HISTORY_BYTES
+    ) {
+      throw new MatchBattleError('MATCH_COMMAND_CAPACITY_EXCEEDED');
+    }
+    const terminal = immediateResult
+      ? this.prepareBattleTerminal(lifecycle, this.finishedTerminalResult(immediateResult))
+      : null;
+    const persistedAtEpochMs = Math.max(Date.now(), lifecycle.started_at_ms);
+    await this.ctx.storage.transaction(async (transaction) => {
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_manifest (
+           manifest_key, match_id, schema_version, header_json,
+           initial_battle_cards_json, initial_identity_hash, initial_event_count,
+           created_at_ms
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+        matchId,
+        BATTLE_PERSISTENCE_VERSION,
+        headerJson,
+        initialBattleCardsJson,
+        snapshot.initialIdentityHash,
+        initialEventJson.length,
+        persistedAtEpochMs,
+      );
+      for (const [sequence, eventJson] of initialEventJson.entries()) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO match_battle_event (
+             event_sequence, step_sequence, ordinal, event_json
+           ) VALUES (?, -1, ?, ?)`,
+          sequence,
+          sequence,
+          eventJson,
+        );
+      }
+      this.writePreparedBattleSteps(preparedRuntime.steps);
+      this.ctx.storage.sql.exec(
+        `INSERT INTO match_battle_state (
+           state_key, match_id, revision, step_count, event_count, command_count,
+           rejection_count, state_json, battle_cards_json, current_state_hash,
+           current_identity_hash, updated_at_ms
+         ) VALUES (1, ?, 0, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+        matchId,
+        snapshot.steps.length,
+        preparedRuntime.nextEventCount,
+        preparedRuntime.stateJson,
+        preparedRuntime.battleCardsJson,
+        snapshot.currentStateHash,
+        snapshot.currentIdentityHash,
+        persistedAtEpochMs,
+      );
+      if (terminal) {
+        this.writeBattleTerminal(terminal);
+        await this.ensureNextAlarmInTransaction(transaction);
+      } else {
+        const activated = this.ctx.storage.sql.exec<{ lifecycle_state: string }>(
+          `UPDATE match_battle_lifecycle
+              SET lifecycle_state = 'active', assignment_version = ?,
+                  assignment_version_p2 = ?, persistence_version = ?
+            WHERE lifecycle_key = 1 AND lifecycle_state = 'provisioning'
+              AND match_id = ? AND match_kind = 'pvp'
+              AND account_id = ? AND session_id = ? AND session_version = ?
+              AND account_id_p2 = ? AND session_id_p2 = ? AND session_version_p2 = ?
+              AND seed = ?
+            RETURNING lifecycle_state`,
+          assignment1.assignmentVersion,
+          assignment2.assignmentVersion,
+          BATTLE_PERSISTENCE_VERSION,
+          matchId,
+          input.player1.accountId,
+          input.player1.sessionId,
+          input.player1.sessionVersion,
+          input.player2.accountId,
+          input.player2.sessionId,
+          input.player2.sessionVersion,
+          input.seed,
+        ).toArray();
+        if (activated.length !== 1) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+      }
+    });
+    await this.runBattleCommandCutpoint(
+      () => this.afterBattleActivationCommit(),
+      'MATCH_BATTLE_POST_ACTIVATION_COMMIT_FAILED',
+    );
+    this.battleRuntime = terminal ? null : runtime;
+    this.battleProjectionCheckpoint = structuredClone(preparedRuntime.checkpoint);
+    this.battleRevision = initialRevision;
+    this.battleSteps = structuredClone(snapshot.steps);
+    this.battleCommands.clear();
+    return { state: 'ready', created };
+  }
+
   private battlePersistenceCounts(): BattlePersistenceCounts {
     return this.ctx.storage.sql.exec<BattlePersistenceCounts>(
       `SELECT
@@ -3114,8 +3554,12 @@ export class MatchDO extends DurableObject<Env> {
       return;
     }
     this.lifecycleFromRow(lifecycle);
+    // OLG-301: match_kind==='pvp'は最大2件（player-1/player-2）のterminal releaseが並存しうる。
+    // NPC戦（既定）は従来通り最大1件のまま無改修。
+    const isPvpLifecycle = lifecycle.match_kind === 'pvp';
+    const maxTerminalReleases = isPvpLifecycle ? 2 : 1;
     if (
-      terminalReleases.length > 1 ||
+      terminalReleases.length > maxTerminalReleases ||
       terminalDeadlines.length !== terminalReleases.length
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -3130,11 +3574,16 @@ export class MatchDO extends DurableObject<Env> {
     );
     for (const release of terminalReleases) {
       this.validateTerminalRelease(release);
+      const isPlayer2Release = isPvpLifecycle && release.seat_id === 'player-2';
       if (
-        release.seat_id !== 'player-1' ||
-        release.account_id !== lifecycle.account_id ||
-        release.session_id !== lifecycle.session_id ||
-        release.session_version !== lifecycle.session_version ||
+        (release.seat_id !== 'player-1' && !isPlayer2Release) ||
+        (isPlayer2Release
+          ? release.account_id !== lifecycle.account_id_p2 ||
+            release.session_id !== lifecycle.session_id_p2 ||
+            release.session_version !== lifecycle.session_version_p2
+          : release.account_id !== lifecycle.account_id ||
+            release.session_id !== lifecycle.session_id ||
+            release.session_version !== lifecycle.session_version) ||
         release.match_id !== lifecycle.match_id ||
         release.seed !== lifecycle.seed ||
         !terminalDeadlineKeys.has(terminalReleaseDeadlineKey(release.registration_id))
@@ -3419,7 +3868,9 @@ export class MatchDO extends DurableObject<Env> {
         expectedRevision === null ||
         resultRevision === null ||
         row.match_id !== lifecycle.match_id ||
-        row.seat_id !== 'player-1' ||
+        // OLG-301: match_kind==='pvp'の行はplayer-2発のcommand行も許す。NPC戦は従来通り
+        // player-1固定のまま無改修。
+        (row.seat_id !== 'player-1' && !(isPvpLifecycle && row.seat_id === 'player-2')) ||
         !positiveInteger(row.created_at_ms) ||
         (row.result_state !== 'accepted' && row.result_state !== 'rejected') ||
         (row.terminal_flag !== 0 && row.terminal_flag !== 1) ||
@@ -3500,9 +3951,14 @@ export class MatchDO extends DurableObject<Env> {
     const runtimeResult = runtime.result();
     const runtimeStatus = runtime.status();
     if (lifecycle.lifecycle_state === 'active') {
-      const assignment = assignments[0];
+      // OLG-301: match_kind==='pvp'はplayer-1/player-2両方のseat assignmentが揃っている
+      // ことを要求する。NPC戦（既定）は従来通りplayer-1 1件だけの検査のまま無改修。
+      const assignment = assignments.find((a) => a.seat_id === 'player-1');
+      const assignmentP2 = isPvpLifecycle
+        ? assignments.find((a) => a.seat_id === 'player-2')
+        : undefined;
       if (
-        assignments.length !== 1 ||
+        assignments.length !== (isPvpLifecycle ? 2 : 1) ||
         !assignment ||
         assignment.seat_id !== 'player-1' ||
         assignment.account_id !== lifecycle.account_id ||
@@ -3512,6 +3968,15 @@ export class MatchDO extends DurableObject<Env> {
         typeof assignment.coordinator_registration_id !== 'string' ||
         !UUID_PATTERN.test(assignment.coordinator_registration_id) ||
         !positiveInteger(assignment.coordinator_registration_epoch_ms) ||
+        (isPvpLifecycle &&
+          (!assignmentP2 ||
+            assignmentP2.account_id !== lifecycle.account_id_p2 ||
+            assignmentP2.session_id !== lifecycle.session_id_p2 ||
+            assignmentP2.session_version !== lifecycle.session_version_p2 ||
+            assignmentP2.assignment_version !== lifecycle.assignment_version_p2 ||
+            typeof assignmentP2.coordinator_registration_id !== 'string' ||
+            !UUID_PATTERN.test(assignmentP2.coordinator_registration_id) ||
+            !positiveInteger(assignmentP2.coordinator_registration_epoch_ms))) ||
         runtimeResult !== null ||
         terminalCommandCount !== 0
       ) {
@@ -3556,8 +4021,9 @@ export class MatchDO extends DurableObject<Env> {
 
   private battleLifecycleRow(): BattleLifecycleRow | undefined {
     return this.ctx.storage.sql.exec<BattleLifecycleRow>(
-      `SELECT match_id, lifecycle_state, account_id, session_id, session_version,
-              seat_id, assignment_version, seed, adapter_version, engine_version,
+      `SELECT match_id, lifecycle_state, match_kind, account_id, session_id, session_version,
+              seat_id, assignment_version, account_id_p2, session_id_p2, session_version_p2,
+              assignment_version_p2, seed, adapter_version, engine_version,
               content_version, format_version_id, npc_policy_id, started_at_ms,
               terminal_at_ms, terminal_reason, winner, engine_end_reason, turns,
               final_state_hash, applied_actions, persistence_version
@@ -3665,10 +4131,16 @@ export class MatchDO extends DurableObject<Env> {
         appliedActions: row.applied_actions,
       };
     } else if (row.lifecycle_state === 'abandoned') {
+      // OLG-301: NPC戦はwinner===NPC_PLAYER固定のまま(無改修)。PvPはHUMAN_PLAYER(player-1)/
+      // NPC_PLAYER(player-2のengine index)のどちらも離脱していない側の勝ちとして許す。
+      const winnerIsValid =
+        row.match_kind === 'pvp'
+          ? row.winner === HUMAN_PLAYER || row.winner === NPC_PLAYER
+          : row.winner === NPC_PLAYER;
       if (
         !positiveInteger(row.terminal_at_ms) ||
         !isAbandonReason(row.terminal_reason) ||
-        row.winner !== NPC_PLAYER ||
+        !winnerIsValid ||
         row.engine_end_reason !== null ||
         !Number.isSafeInteger(row.turns) ||
         Number(row.turns) < 0 ||
@@ -3681,7 +4153,7 @@ export class MatchDO extends DurableObject<Env> {
       }
       terminalResult = {
         kind: 'abandoned',
-        winner: NPC_PLAYER,
+        winner: row.winner as 0 | 1,
         reason: row.terminal_reason,
         turns: row.turns as number,
         finalStateHash: row.final_state_hash,
@@ -3723,14 +4195,30 @@ export class MatchDO extends DurableObject<Env> {
     };
   }
 
+  /**
+   * OLG-301: principalがこのmatchのどちらのseatに対応するか解決する。samePrincipalは
+   * match_kind!=='pvp'の行に対してplayer-2側を機械的に不一致にするため、NPC戦
+   * （既存の全既存呼び出し）は常にplayer-1へ収束し挙動を変えない。lifecycle行が無い/
+   * どちらのseatにも一致しない場合もplayer-1を返し、以降のrequireBattleLifecycle等の
+   * 既存fail-closedチェックへ判定を委ねる。
+   */
+  private resolveActingSeat(principal: MatchSessionPrincipal): MatchSeatId {
+    const lifecycle = this.battleLifecycleRow();
+    if (lifecycle && samePrincipal(lifecycle, principal, 'player-2')) {
+      return 'player-2';
+    }
+    return 'player-1';
+  }
+
   private requireBattleLifecycle(
     principal: MatchSessionPrincipal,
     requireCurrentSession: boolean,
+    seatId: MatchSeatId = 'player-1',
   ): BattleLifecycleRow {
     const lifecycle = this.battleLifecycleRow();
     if (!lifecycle) throw new MatchBattleError('MATCH_BATTLE_NOT_STARTED');
     this.lifecycleFromRow(lifecycle);
-    if (!samePrincipal(lifecycle, principal)) {
+    if (!samePrincipal(lifecycle, principal, seatId)) {
       throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
     }
     if (requireCurrentSession) {
@@ -3744,14 +4232,15 @@ export class MatchDO extends DurableObject<Env> {
       if (lifecycle.lifecycle_state === 'active') {
         const assignment = this.ctx.storage.sql.exec<{ found: number }>(
           `SELECT 1 AS found FROM match_seat_assignment
-            WHERE seat_id = 'player-1' AND account_id = ? AND session_id = ?
+            WHERE seat_id = ? AND account_id = ? AND session_id = ?
               AND session_version = ? AND assignment_version = ?
               AND coordinator_registration_id IS NOT NULL
               AND coordinator_registration_epoch_ms IS NOT NULL`,
+          seatId,
           principal.accountId,
           principal.sessionId,
           principal.sessionVersion,
-          lifecycle.assignment_version,
+          seatId === 'player-1' ? lifecycle.assignment_version : lifecycle.assignment_version_p2,
         ).toArray();
         if (assignment.length !== 1) {
           throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
@@ -3979,6 +4468,7 @@ export class MatchDO extends DurableObject<Env> {
 
   private writeCommandRecord(
     recordSequence: number,
+    seatId: MatchSeatId,
     command: MatchCommandCandidate,
     identity: MatchCommandPayloadIdentity,
     result: StoredMatchCommandResult,
@@ -3991,10 +4481,11 @@ export class MatchDO extends DurableObject<Env> {
          record_sequence, command_id, match_id, seat_id, expected_revision,
          canonical_payload, payload_digest, result_state, result_revision,
          receipt_json, terminal_flag, created_at_ms
-       ) VALUES (?, ?, ?, 'player-1', ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       recordSequence,
       command.commandId,
       command.matchId,
+      seatId,
       command.expectedRevision,
       identity.canonicalPayload,
       identity.payloadDigest,
@@ -4007,6 +4498,7 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   private async persistRejectedCommandResult(
+    seatId: MatchSeatId,
     command: MatchCommandCandidate,
     identity: MatchCommandPayloadIdentity,
     result: StoredMatchCommandResult & { state: 'rejected' },
@@ -4044,6 +4536,7 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       this.writeCommandRecord(
         state.command_count,
+        seatId,
         command,
         identity,
         result,
@@ -4083,6 +4576,7 @@ export class MatchDO extends DurableObject<Env> {
 
   private async persistAcceptedCommandResult(
     lifecycle: BattleLifecycleRow,
+    seatId: MatchSeatId,
     currentRuntime: EngineBattleAdapter,
     nextRuntime: EngineBattleAdapter,
     appendedSteps: readonly AppliedBattleStep[],
@@ -4117,6 +4611,7 @@ export class MatchDO extends DurableObject<Env> {
       state.battle_cards_json !== canonicalBattlePersistenceJson(currentSnapshot.battleCards) ||
       appendedSteps.length < 1 ||
       appendedSteps[0]?.source !== 'human' ||
+      appendedSteps[0]?.player !== enginePlayerForSeat(seatId) ||
       appendedSteps.filter((step) => step.source === 'human').length !== 1
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -4161,6 +4656,7 @@ export class MatchDO extends DurableObject<Env> {
     await this.ctx.storage.transaction(async (transaction) => {
       this.writeCommandRecord(
         state.command_count,
+        seatId,
         command,
         identity,
         result,
@@ -4299,18 +4795,37 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
     }
 
+    // OLG-301: match_kind==='pvp'のときだけplayer-2分のseat assignmentが並存する。NPC戦
+    // （既定）は従来通りplayer-1 1件だけを前提にした検査のまま無改修。
+    const isPvp = lifecycle.match_kind === 'pvp';
+    const expectedSeatCount = isPvp ? 2 : 1;
     const assignments = this.ctx.storage.sql.exec<AssignmentReferenceRow>(
       `SELECT seat_id, account_id, session_id, session_version, assignment_version,
               coordinator_registration_id, coordinator_registration_epoch_ms
          FROM match_seat_assignment ORDER BY seat_id`,
     ).toArray();
     if (
-      (lifecycle.lifecycle_state === 'active' && assignments.length !== 1) ||
-      assignments.length > 1
+      (lifecycle.lifecycle_state === 'active' && assignments.length !== expectedSeatCount) ||
+      assignments.length > expectedSeatCount
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
     }
     for (const assignment of assignments) {
+      if (isPvp && assignment.seat_id === 'player-2') {
+        if (
+          assignment.account_id !== lifecycle.account_id_p2 ||
+          assignment.session_id !== lifecycle.session_id_p2 ||
+          assignment.session_version !== lifecycle.session_version_p2 ||
+          (lifecycle.assignment_version_p2 !== null &&
+            assignment.assignment_version !== lifecycle.assignment_version_p2) ||
+          typeof assignment.coordinator_registration_id !== 'string' ||
+          !UUID_PATTERN.test(assignment.coordinator_registration_id) ||
+          !positiveInteger(assignment.coordinator_registration_epoch_ms)
+        ) {
+          throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+        }
+        continue;
+      }
       if (
         assignment.seat_id !== 'player-1' ||
         assignment.account_id !== lifecycle.account_id ||
@@ -4339,8 +4854,15 @@ export class MatchDO extends DurableObject<Env> {
     }
     const terminalAtEpochMs = Math.max(Date.now(), lifecycle.started_at_ms);
     const assignmentVersion = hasRuntimeState
-      ? assignments[0]?.assignment_version ?? lifecycle.assignment_version
+      ? assignments.find((a) => a.seat_id === 'player-1')?.assignment_version ??
+        lifecycle.assignment_version
       : lifecycle.assignment_version;
+    const assignmentVersionP2 = isPvp
+      ? hasRuntimeState
+        ? assignments.find((a) => a.seat_id === 'player-2')?.assignment_version ??
+          lifecycle.assignment_version_p2
+        : lifecycle.assignment_version_p2
+      : lifecycle.assignment_version_p2;
     const dueAtEpochMs = Date.now() + REFERENCE_CLEANUP_RETRY_BASE_MS;
     const releases: TerminalReleaseRow[] = assignments.map((assignment) => ({
       registration_id: assignment.coordinator_registration_id!,
@@ -4354,7 +4876,10 @@ export class MatchDO extends DurableObject<Env> {
       release_phase: TERMINAL_RELEASE_PHASE_UNREGISTER,
       retry_attempt: 0,
     }));
-    if (releases.length === 0) {
+    // OLG-301: player-1のfallback（reservation release）はNPC専用のSessionCoordinatorDO
+    // reserveNpcMatch/releaseNpcMatch機構向け。PvPはこの予約機構を使わないため、
+    // seat assignmentが1件も無い状態(=何も登録されていない)ならreleaseすべき対象も無い。
+    if (releases.length === 0 && !isPvp) {
       releases.push({
         registration_id: crypto.randomUUID(),
         registration_epoch_ms: this.nextReferenceEpoch(),
@@ -4374,6 +4899,7 @@ export class MatchDO extends DurableObject<Env> {
       terminal,
       terminalAtEpochMs,
       assignmentVersion,
+      assignmentVersionP2,
       dueAtEpochMs,
       releases,
     };
@@ -4388,15 +4914,16 @@ export class MatchDO extends DurableObject<Env> {
       : BATTLE_PERSISTENCE_VERSION;
     const updated = this.ctx.storage.sql.exec<{ lifecycle_state: string }>(
       `UPDATE match_battle_lifecycle
-          SET lifecycle_state = ?, assignment_version = ?, terminal_at_ms = ?,
-              terminal_reason = ?, winner = ?, engine_end_reason = ?, turns = ?,
-              final_state_hash = ?, applied_actions = ?, persistence_version = ?
+          SET lifecycle_state = ?, assignment_version = ?, assignment_version_p2 = ?,
+              terminal_at_ms = ?, terminal_reason = ?, winner = ?, engine_end_reason = ?,
+              turns = ?, final_state_hash = ?, applied_actions = ?, persistence_version = ?
         WHERE lifecycle_key = 1 AND lifecycle_state = ?
           AND match_id = ? AND account_id = ? AND session_id = ?
           AND session_version = ? AND seed = ?
         RETURNING lifecycle_state`,
       terminal.kind,
       prepared.assignmentVersion,
+      prepared.assignmentVersionP2,
       prepared.terminalAtEpochMs,
       terminalReason,
       terminal.winner,
@@ -4490,7 +5017,10 @@ export class MatchDO extends DurableObject<Env> {
       !UUID_PATTERN.test(row.account_id) ||
       !UUID_PATTERN.test(row.session_id) ||
       !positiveInteger(row.session_version) ||
-      !NPC_MATCH_ID_PATTERN.test(row.match_id) ||
+      // OLG-301: PvP matchId（"npc-"接頭辞を持たない）も許す。NPC専用の
+      // reserveNpcMatch/releaseNpcMatch予約解放へ進むかどうかはretryTerminalRelease側で
+      // NPC_MATCH_ID_PATTERNにより分岐するため、ここではmatchId自体の形式だけを検査する。
+      !MATCH_ID_PATTERN.test(row.match_id) ||
       !validBattleSeed(row.seed) ||
       (row.release_phase !== TERMINAL_RELEASE_PHASE_UNREGISTER &&
         row.release_phase !== TERMINAL_RELEASE_PHASE_RESERVATION) ||
@@ -4538,6 +5068,14 @@ export class MatchDO extends DurableObject<Env> {
       } catch {
         await this.scheduleTerminalReleaseRetry(release);
         return false;
+      }
+
+      // OLG-301: PvP matchはSessionCoordinatorDOのNPC専用予約(reserveNpcMatch/
+      // releaseNpcMatch)を使わない。UNREGISTER完了時点でこのseatのreleaseは完了とする
+      // （NPC戦は従来通りRESERVATION phaseへ進み、無改修のまま下のreleaseNpcMatch呼び出しへ続く）。
+      if (!NPC_MATCH_ID_PATTERN.test(release.match_id)) {
+        this.clearTerminalRelease(release.registration_id);
+        return true;
       }
 
       await this.ctx.storage.transaction(async (transaction) => {

@@ -716,3 +716,92 @@
     transition-duration: .01ms !important;
   }
 }
+
+/* OLG-300 Step G: 招待ルーム（作成/参加/Ready） */
+.room-lobby {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background: #14151c;
+  color: #e6e9f2;
+}
+
+.room-lobby-card {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: stretch;
+  text-align: center;
+}
+
+.room-lobby-card h1 { font-size: 18px; margin: 0 0 4px; }
+
+.room-lobby-note { color: #9aa3c0; font-size: 12.5px; line-height: 1.6; margin: 0 0 4px; }
+
+.room-lobby-error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+  text-align: left;
+}
+
+.room-lobby-code {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  margin: 0;
+  padding: 12px;
+  background: #1e2030;
+  border-radius: 10px;
+}
+
+.room-lobby-join {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.room-lobby-join label { font-size: 12px; color: #9aa3c0; text-align: left; }
+
+.room-lobby-join input {
+  font-size: 18px;
+  letter-spacing: 0.12em;
+  text-align: center;
+  text-transform: uppercase;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid #555;
+  background: #1e2030;
+  color: #e6e9f2;
+}
+
+.room-lobby-status {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  text-align: left;
+}
+
+.room-lobby-status > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #1e2030;
+  border-radius: 8px;
+  border-left: 3px solid #555;
+}
+
+.room-lobby-status > div.is-ready { border-left-color: #71c99c; }
+.room-lobby-status dt { font-weight: 600; }
+.room-lobby-status dd { margin: 0; color: #9aa3c0; }
+.room-lobby-status > div.is-ready dd { color: #71c99c; }
