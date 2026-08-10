@@ -76,3 +76,6 @@
 
 ## 2026-08-10 14:07 — [8/12] G1 Internal Alpha完了（ゲスト開始→サーバー権威NPC戦→reload
 - d04769b 統合: [8/12] G1 Internal Alpha完了（ゲスト開始→サーバー権威NPC戦→reload
+
+## 2026-08-10 14:32 — bravers-adminのSecretsに新トークン2本(GITHUB_PUBLIC_TOKEN/
+- 722707f 資産更新: 作業記録の自動保存
