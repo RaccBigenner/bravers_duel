@@ -1030,10 +1030,14 @@ P1 exit:
   Docker実stack受入待ち、Web UI未着手。
   既知の要判断事項: STARTER_SLASH/STARTER_FROSTは全売却額が600 BPを超える(質問箱2026-08-11登録、
   未回答。NPC買取(OLG-208)が未実装のため今は実害なし)）
-- OLG-205 order再送/開封復帰（starter購入・booster開封とも同じIdempotency-Keyの再送で
-  同じ結果へ収束することをOLG-203/204のtest(`starterPurchase.test.ts`/`boosterIssuance.test.ts`/
-  `shopController.test.ts`)で確認済み。「リロード後に開封演出を再表示する」等のWeb UI側の
-  復帰導線は未実装）
+- OLG-205 order再送/開封復帰（2026-08-11コード実装済み: サーバー側はOLG-203/204のtest
+  (`starterPurchase.test.ts`/`boosterIssuance.test.ts`/`shopController.test.ts`)で同じ
+  Idempotency-Keyの再送が同じ結果へ収束することを確認済み。クライアント側の残り半分
+  `web/src/online/shopOrderStorage.ts`(送信前にIdempotency-Keyを書く台帳、
+  `recoveryStorage.ts`と同じ流儀)+`shopTransport.ts`(`BrowserShopTransport`: 通信失敗/
+  `BOOSTER_ORDER_CONTENDED`では台帳を残して例外、残高不足/セッション切れ等の終端業務エラーでは
+  台帳を消す、`resumePendingOrder()`で同じキーのまま再送)を実装(test 14件緑)。
+  「リロード後に開封演出を再表示する」等の実UI導線への配線はOLG-207/208以降のショップ画面実装時）
 - OLG-206 共通18/+6 BP、日次上限、反復逓減
 - OLG-207 card list/deck draft
 
