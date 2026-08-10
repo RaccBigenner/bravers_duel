@@ -716,3 +716,91 @@
     transition-duration: .01ms !important;
   }
 }
+
+/* ============ OLG-202 Web UI: 初回無償starter選択画面 ============ */
+
+.starter-lead { color: #ccd; font-size: 13px; line-height: 1.6; max-width: 640px; }
+
+.starter-main {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.starter-status {
+  color: #ccd;
+  font-size: 14px;
+  text-align: center;
+  margin: 40px auto;
+  max-width: 320px;
+  line-height: 1.7;
+}
+.starter-status-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #ffd7d2;
+}
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 16px;
+  width: 100%;
+  max-width: 960px;
+}
+
+.starter-card {
+  background: rgba(24, 27, 38, 0.9);
+  border: 1px solid #4a5068;
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.starter-name { font-size: 17px; color: #ffd700; margin: 0; }
+.starter-playstyle { font-size: 12px; color: #9ab; font-weight: 700; margin: 0; }
+.starter-summary { font-size: 13px; color: #ccd; line-height: 1.6; margin: 0 0 4px; }
+
+.starter-contents { margin: 4px 0 8px; }
+.starter-contents-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.starter-content-cell { position: relative; }
+.starter-content-unknown {
+  width: 64px;
+  height: 89px;
+  border-radius: 6px;
+  border: 1px dashed #555;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 14px;
+}
+.starter-content-count {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  background: rgba(10, 12, 18, 0.9);
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #fff;
+  line-height: 1.5;
+}
+.starter-contents-total { font-size: 11px; color: #9ab; margin: 6px 0 0; }
+
+.starter-select-btn { min-height: 44px; margin-top: auto; }
+
+@media (max-width: 480px) {
+  .starter-grid { grid-template-columns: 1fr; }
+}

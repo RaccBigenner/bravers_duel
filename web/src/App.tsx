@@ -10,6 +10,7 @@ import { DeckSelect } from './pages/DeckSelect';
 import { Gallery } from './pages/Gallery';
 import { Home } from './pages/Home';
 import { OnlineBattle } from './pages/OnlineBattle';
+import { StarterSelect } from './pages/StarterSelect';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { resolveOnlineLocale } from './online/recoveryMessages';
@@ -32,6 +33,7 @@ type View =
   | { name: 'builder' }
   | { name: 'battle'; setup: BattleSetup; nonce: number }
   | { name: 'onlineBattle' }
+  | { name: 'starterSelect' }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
@@ -90,11 +92,14 @@ export function App() {
         <Home
           onBattle={() => setView({ name: 'deckSelect' })}
           onGallery={() => setView({ name: 'gallery' })}
+          onStarterSelect={() => setView({ name: 'starterSelect' })}
           recovery={recoveryBanner}
         />
       );
     case 'gallery':
       return <Gallery onBack={() => setView({ name: 'home' })} />;
+    case 'starterSelect':
+      return <StarterSelect onBack={() => setView({ name: 'home' })} />;
     case 'deckSelect':
       return (
         <DeckSelect

@@ -58,7 +58,8 @@ player-visible exit conditions:
 
 ### G2: Collection Closed Beta
 
-状態: 未着手
+状態: **着手開始**。OLG-200（ownership/BP append-only ledger）はコード実装済み、Docker実stack受入待ち。
+OLG-202（初回無償starter発行、ledger層+HTTPルート）もコード実装済み、Web UIが残る。
 
 主な範囲: P2
 
@@ -1007,9 +1008,11 @@ P1 exit:
 
 ## 6. Milestone P2: 所持、BP、ショップ
 
-- OLG-200 ownership/BP append-only ledger
-- OLG-201 card instance発行/lock
-- OLG-202 初回無償starterと`onboarding_bound`
+- OLG-200 ownership/BP append-only ledger（2026-08-07コード実装済み、Docker実stack受入待ち）
+- OLG-201 card instance発行/lock（issueCardInstance/transferCardInstanceはOLG-200に実装済み。
+  残作業はmatch lock⇔MatchDO配線でG3スコープ）
+- OLG-202 初回無償starterと`onboarding_bound`（2026-08-08コード実装済み: ledger層+HTTPルート
+  `GET /collection/starters`/`POST /me/starter/claim`。Web UIは未着手）
 - OLG-203 追加starter 1200 BP
 - OLG-204 5枚booster 150 BP
 - OLG-205 order再送/開封復帰

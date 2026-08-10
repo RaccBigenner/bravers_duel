@@ -23,6 +23,16 @@ import {
   type EndReason,
   type PlayerIndex,
 } from '@bravers/engine';
+
+// OLG-202: starterの中身はengineのstarterContents()から取る。@bravers/engineの直接importは
+// このadapterからしか許されない(scripts/check-server-engine-boundary.mjs)ため、ここで中継する。
+// バトル実行そのものとは無関係だが、engineパッケージ境界の唯一のゲートという役割に相乗りする。
+export {
+  releasedStarters,
+  starterContents,
+  type StarterContentEntry,
+  type StarterDefinition,
+} from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,
