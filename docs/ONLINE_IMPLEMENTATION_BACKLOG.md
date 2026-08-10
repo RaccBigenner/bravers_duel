@@ -1015,9 +1015,25 @@ P1 exit:
   残作業はmatch lock⇔MatchDO配線でG3スコープ）
 - OLG-202 初回無償starterと`onboarding_bound`（2026-08-08コード実装済み: ledger層+HTTPルート
   `GET /collection/starters`/`POST /me/starter/claim`。Web UIは未着手）
-- OLG-203 追加starter 1200 BP
-- OLG-204 5枚booster 150 BP
-- OLG-205 order再送/開封復帰
+- OLG-203 追加starter 1200 BP（2026-08-11コード実装済み: `engine/src/starters.ts`の中身を
+  `server/src/ledger/starterPurchase.ts`がOLG-200の`recordBpTransaction`+`issueCardInstance`で発行。
+  `obtained_via = 'STARTER_PURCHASE'`で`onboarding_bound`は付けない。HTTPルート
+  `POST /me/starter/purchase`（`Idempotency-Key`ヘッダー必須）。Docker実stack受入待ち、Web UI未着手）
+- OLG-204 5枚booster 150 BP（2026-08-11コード実装済み: 排出テーブル・天井(pity) state machineは
+  `engine/src/boosterPack.ts`の純粋関数(版付き`pack_definition`、`PACK_DEFINITION_VERSION`)。
+  天井counterと抽選結果の永続化は`server/migrations/20260811090000_booster_pack_order.sql`
+  (`pack_pity_counter`+`pack_order`、`reserve_pack_order`/`finalize_pack_order` RPC)。
+  発行orchestrationは`server/src/ledger/boosterIssuance.ts`。HTTPルート
+  `POST /me/booster/open`（`Idempotency-Key`ヘッダー必須、body不要）。
+  NORMALの条件付き期待清算額53.8 BP(45〜55目標帯)、PITY単体59.5 BP、1cycle平均54 BP前後で
+  いずれも60 BP hard cap以下(`expectedPackPayoutBp`/`expectedPackCycleEconomics`が自動検査)。
+  Docker実stack受入待ち、Web UI未着手。
+  既知の要判断事項: STARTER_SLASH/STARTER_FROSTは全売却額が600 BPを超える(質問箱2026-08-11登録、
+  未回答。NPC買取(OLG-208)が未実装のため今は実害なし)）
+- OLG-205 order再送/開封復帰（starter購入・booster開封とも同じIdempotency-Keyの再送で
+  同じ結果へ収束することをOLG-203/204のtest(`starterPurchase.test.ts`/`boosterIssuance.test.ts`/
+  `shopController.test.ts`)で確認済み。「リロード後に開封演出を再表示する」等のWeb UI側の
+  復帰導線は未実装）
 - OLG-206 共通18/+6 BP、日次上限、反復逓減
 - OLG-207 card list/deck draft
 

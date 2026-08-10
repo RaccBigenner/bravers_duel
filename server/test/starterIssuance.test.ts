@@ -46,6 +46,12 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async claimFreeStarter(input: ClaimFreeStarterInput): Promise<ClaimFreeStarterResult> {
       return { outcome: 'claimed', starterId: input.starterId, starterVersion: input.starterVersion, referenceId: input.referenceId };
     },
+    async reservePackOrder() {
+      throw new Error('not used by starterIssuance');
+    },
+    async finalizePackOrder() {
+      throw new Error('not used by starterIssuance');
+    },
     ...overrides,
   };
 }

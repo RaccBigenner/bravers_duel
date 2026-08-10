@@ -3,8 +3,10 @@ import {
   OwnershipBpLedgerError,
   SupabaseOwnershipBpLedgerStore,
   type ClaimFreeStarterInput,
+  type FinalizePackOrderInput,
   type IssueCardInstanceInput,
   type RecordBpTransactionInput,
+  type ReservePackOrderInput,
   type TransferCardInstanceInput,
 } from '../src/ledger/ownershipBpLedgerStore';
 import type { SessionStoreCredential } from '../src/auth/supabaseSessionStore';
@@ -78,6 +80,31 @@ function claimInput(overrides: Partial<ClaimFreeStarterInput> = {}): ClaimFreeSt
     starterId: 'STARTER_SLASH',
     starterVersion: 1,
     referenceId: `starter-free-${ACCOUNT_ID}`,
+    ...overrides,
+  };
+}
+
+const BOOSTER_REFERENCE_ID = `${ACCOUNT_ID}-order-1`;
+const DRAWN_PRINTING_IDS = ['1-A030-C', '1-A030-C', '1-A097-UC', '1-A059-R', '1-A041-SR'];
+
+function reserveInput(overrides: Partial<ReservePackOrderInput> = {}): ReservePackOrderInput {
+  return {
+    accountId: ACCOUNT_ID,
+    idempotencyKey: BOOSTER_REFERENCE_ID,
+    referenceId: BOOSTER_REFERENCE_ID,
+    packDefinitionId: 'BOOSTER_V1',
+    packDefinitionVersion: 1,
+    pityThreshold: 10,
+    ...overrides,
+  };
+}
+
+function finalizeInput(overrides: Partial<FinalizePackOrderInput> = {}): FinalizePackOrderInput {
+  return {
+    accountId: ACCOUNT_ID,
+    referenceId: BOOSTER_REFERENCE_ID,
+    drawnPrintingIds: DRAWN_PRINTING_IDS,
+    pityCounterAfter: 1,
     ...overrides,
   };
 }
@@ -315,6 +342,120 @@ describe('OLG-200 ownership/BP ledger store', () => {
     const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
 
     await expect(store.claimFreeStarter(claimInput())).rejects.toMatchObject({
+      code: 'OWNERSHIP_BP_LEDGER_RESPONSE_INVALID',
+    });
+  });
+
+  it('reservePackOrderがreserved結果をRPC引数含め型で返す', async () => {
+    const fetchMock = vi.fn(async () =>
+      json({ state: 'reserved', reference_id: BOOSTER_REFERENCE_ID, pity_state: 'NORMAL', pity_counter_before: 0 }),
+    );
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.reservePackOrder(reserveInput())).resolves.toEqual({
+      outcome: 'reserved',
+      referenceId: BOOSTER_REFERENCE_ID,
+      pityState: 'NORMAL',
+      pityCounterBefore: 0,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:54321/rest/v1/rpc/reserve_pack_order');
+    expect(JSON.parse(String(init.body))).toEqual({
+      p_account_id: ACCOUNT_ID,
+      p_idempotency_key: BOOSTER_REFERENCE_ID,
+      p_reference_id: BOOSTER_REFERENCE_ID,
+      p_pack_definition_id: 'BOOSTER_V1',
+      p_pack_definition_version: 1,
+      p_pity_threshold: 10,
+    });
+  });
+
+  it('reservePackOrderのreplayは確定済みの抽選結果をdrawnPrintingIds付きで返す', async () => {
+    const fetchMock = vi.fn(async () =>
+      json({
+        state: 'replay',
+        reference_id: BOOSTER_REFERENCE_ID,
+        pity_state: 'NORMAL',
+        pity_counter_before: 0,
+        drawn_printing_ids: DRAWN_PRINTING_IDS,
+        pity_counter_after: 1,
+      }),
+    );
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.reservePackOrder(reserveInput())).resolves.toEqual({
+      outcome: 'replay',
+      referenceId: BOOSTER_REFERENCE_ID,
+      pityState: 'NORMAL',
+      pityCounterBefore: 0,
+      drawnPrintingIds: DRAWN_PRINTING_IDS,
+      pityCounterAfter: 1,
+    });
+  });
+
+  it('reservePackOrderはpityThresholdが正の整数でないとRPC呼出前に拒否する', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'reserved' }));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.reservePackOrder(reserveInput({ pityThreshold: 0 }))).rejects.toThrow(
+      OwnershipBpLedgerError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('finalizePackOrderがfinalized結果をRPC引数含め型で返す', async () => {
+    const fetchMock = vi.fn(async () =>
+      json({
+        state: 'finalized',
+        pity_state: 'NORMAL',
+        drawn_printing_ids: DRAWN_PRINTING_IDS,
+        pity_counter_after: 1,
+      }),
+    );
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.finalizePackOrder(finalizeInput())).resolves.toEqual({
+      outcome: 'finalized',
+      pityState: 'NORMAL',
+      drawnPrintingIds: DRAWN_PRINTING_IDS,
+      pityCounterAfter: 1,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:54321/rest/v1/rpc/finalize_pack_order');
+    expect(JSON.parse(String(init.body))).toEqual({
+      p_account_id: ACCOUNT_ID,
+      p_reference_id: BOOSTER_REFERENCE_ID,
+      p_drawn_printing_ids: DRAWN_PRINTING_IDS,
+      p_pity_counter_after: 1,
+    });
+  });
+
+  it('finalizePackOrderのstale_pity_stateはbalance等を持たずそのまま返す', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'stale_pity_state' }));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.finalizePackOrder(finalizeInput())).resolves.toEqual({
+      outcome: 'stale_pity_state',
+    });
+  });
+
+  it('finalizePackOrderはdrawnPrintingIdsが不正な形式だとRPC呼出前に拒否する', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'finalized' }));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(
+      store.finalizePackOrder(finalizeInput({ drawnPrintingIds: ['not-a-printing-id'] })),
+    ).rejects.toThrow(OwnershipBpLedgerError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('finalizePackOrderは未知のstateをRESPONSE_INVALIDとして拒否する', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'unexpected' }));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(store.finalizePackOrder(finalizeInput())).rejects.toMatchObject({
       code: 'OWNERSHIP_BP_LEDGER_RESPONSE_INVALID',
     });
   });

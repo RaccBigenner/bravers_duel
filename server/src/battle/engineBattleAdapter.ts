@@ -33,6 +33,22 @@ export {
   type StarterContentEntry,
   type StarterDefinition,
 } from '@bravers/engine';
+
+// OLG-203/204: 追加starter購入の価格とブースターの排出テーブル/天井state machineもengine側の
+// 純粋関数(engine/src/boosterPack.ts)から取る。乱数(CSPRNG)そのものはserver側で用意する。
+export {
+  PACK_DEFINITION_ID,
+  PACK_DEFINITION_VERSION,
+  PACK_PITY_THRESHOLD,
+  PACK_PRICE_BP,
+  PACK_SLOT_COUNT,
+  STARTER_PURCHASE_PRICE_BP,
+  drawBoosterPack,
+  type BoosterDrawResult,
+  type DrawnPackSlot,
+  type PackDrawStateName,
+  type Rng,
+} from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,

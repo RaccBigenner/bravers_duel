@@ -103,11 +103,49 @@ export interface ClaimFreeStarterResult {
   referenceId: string;
 }
 
+// OLG-204: booster開封の天井(pity) counterと抽選結果を、実際の乱数を引く前後の2段で確定する。
+// reservePackOrder: 今のpity counterを読み、この注文がNORMAL/PITYのどちらかを固定するだけで、
+// counterそのものはまだ動かさない(何が出るかがまだ決まっていないため)。
+// finalizePackOrder: 呼び出し側がengineのdrawBoosterPack()で実際に引いた結果を渡し、
+// reserve時点のcounterのままなら(compare-and-set)結果とcounterを確定する。
+export interface ReservePackOrderInput {
+  accountId: string;
+  idempotencyKey: string;
+  referenceId: string;
+  packDefinitionId: string;
+  packDefinitionVersion: number;
+  pityThreshold: number;
+}
+
+export type ReservePackOrderResult =
+  | { outcome: 'reserved' | 'active_replay'; referenceId: string; pityState: 'NORMAL' | 'PITY'; pityCounterBefore: number }
+  | {
+      outcome: 'replay';
+      referenceId: string;
+      pityState: 'NORMAL' | 'PITY';
+      pityCounterBefore: number;
+      drawnPrintingIds: string[];
+      pityCounterAfter: number;
+    };
+
+export interface FinalizePackOrderInput {
+  accountId: string;
+  referenceId: string;
+  drawnPrintingIds: string[];
+  pityCounterAfter: number;
+}
+
+export type FinalizePackOrderResult =
+  | { outcome: 'finalized' | 'replay'; pityState: 'NORMAL' | 'PITY'; drawnPrintingIds: string[]; pityCounterAfter: number }
+  | { outcome: 'stale_pity_state' };
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
   recordBpTransaction(input: RecordBpTransactionInput): Promise<RecordBpTransactionResult>;
   claimFreeStarter(input: ClaimFreeStarterInput): Promise<ClaimFreeStarterResult>;
+  reservePackOrder(input: ReservePackOrderInput): Promise<ReservePackOrderResult>;
+  finalizePackOrder(input: FinalizePackOrderInput): Promise<FinalizePackOrderResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -183,6 +221,20 @@ function positiveInteger(value: number): number {
   return value;
 }
 
+function nonNegativeInteger(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
+  }
+  return value;
+}
+
+function printingIdArray(value: string[]): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 32) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
+  }
+  return value.map((entry) => printingId(entry));
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
@@ -251,6 +303,25 @@ function responseBoundedText(value: unknown, max: number): string {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
   }
   return value;
+}
+
+function responsePityState(value: unknown): 'NORMAL' | 'PITY' {
+  if (value !== 'NORMAL' && value !== 'PITY') {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return value;
+}
+
+function responsePrintingIdArray(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 32) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return value.map((entry) => {
+    if (typeof entry !== 'string' || !PRINTING_ID_PATTERN.test(entry)) {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return entry;
+  });
 }
 
 export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
@@ -436,6 +507,59 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
       starterId: responseCode(value.starter_id),
       starterVersion: responsePositiveInteger(value.starter_version),
       referenceId: responseBoundedText(value.reference_id, 128),
+    };
+  }
+
+  async reservePackOrder(input: ReservePackOrderInput): Promise<ReservePackOrderResult> {
+    const value = object(
+      await this.#rpc('reserve_pack_order', {
+        p_account_id: uuid(input.accountId),
+        p_idempotency_key: idempotencyKey(input.idempotencyKey),
+        p_reference_id: boundedText(input.referenceId, 128),
+        p_pack_definition_id: code(input.packDefinitionId),
+        p_pack_definition_version: positiveInteger(input.packDefinitionVersion),
+        p_pity_threshold: positiveInteger(input.pityThreshold),
+      }),
+    );
+    if (value.state !== 'reserved' && value.state !== 'active_replay' && value.state !== 'replay') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    const base = {
+      referenceId: responseBoundedText(value.reference_id, 128),
+      pityState: responsePityState(value.pity_state),
+      pityCounterBefore: responseNonNegativeInteger(value.pity_counter_before),
+    };
+    if (value.state === 'replay') {
+      return {
+        outcome: 'replay',
+        ...base,
+        drawnPrintingIds: responsePrintingIdArray(value.drawn_printing_ids),
+        pityCounterAfter: responseNonNegativeInteger(value.pity_counter_after),
+      };
+    }
+    return { outcome: value.state, ...base };
+  }
+
+  async finalizePackOrder(input: FinalizePackOrderInput): Promise<FinalizePackOrderResult> {
+    const value = object(
+      await this.#rpc('finalize_pack_order', {
+        p_account_id: uuid(input.accountId),
+        p_reference_id: boundedText(input.referenceId, 128),
+        p_drawn_printing_ids: printingIdArray(input.drawnPrintingIds),
+        p_pity_counter_after: nonNegativeInteger(input.pityCounterAfter),
+      }),
+    );
+    if (value.state === 'stale_pity_state') {
+      return { outcome: 'stale_pity_state' };
+    }
+    if (value.state !== 'finalized' && value.state !== 'replay') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return {
+      outcome: value.state,
+      pityState: responsePityState(value.pity_state),
+      drawnPrintingIds: responsePrintingIdArray(value.drawn_printing_ids),
+      pityCounterAfter: responseNonNegativeInteger(value.pity_counter_after),
     };
   }
 }

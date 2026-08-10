@@ -109,6 +109,12 @@ function fakeLedgerStore(overrides: Partial<OwnershipBpLedgerStore> = {}): Owner
         referenceId: input.referenceId,
       };
     },
+    async reservePackOrder() {
+      throw new Error('not used by collectionController tests');
+    },
+    async finalizePackOrder() {
+      throw new Error('not used by collectionController tests');
+    },
     ...overrides,
   };
 }
