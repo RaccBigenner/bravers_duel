@@ -344,12 +344,9 @@ begin
     return jsonb_build_object('state', 'invalid');
   end if;
 
-  if v_attempt.claim_lease_until is not null
-    and v_attempt.claim_lease_until > v_now
-  then
-    return jsonb_build_object('state', 'pending', 'retry_after_seconds', 1);
-  end if;
-
+  -- AUTH_LINKED/CLEANUP_PENDINGへ既に進んだattemptは、直前のCLAIMEDリースがまだ
+  -- 生きていてもrecover_authを優先する。同一digestを出せるのは元client(または
+  -- 応答喪失後の同一client再送)だけなので、無関係な旧リース待ちにせず即時回収してよい。
   v_claim_id := gen_random_uuid();
   if v_attempt.attempt_state in ('AUTH_LINKED', 'CLEANUP_PENDING')
     and v_attempt.last_auth_account_id is not null
@@ -368,6 +365,12 @@ begin
       'claim_id', v_claim_id,
       'account_id', v_attempt.last_auth_account_id
     );
+  end if;
+
+  if v_attempt.claim_lease_until is not null
+    and v_attempt.claim_lease_until > v_now
+  then
+    return jsonb_build_object('state', 'pending', 'retry_after_seconds', 1);
   end if;
 
   -- 新しいAuth signupを完走する余裕がないattemptだけを拒否する。補償回収は上で許可済み。
