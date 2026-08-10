@@ -1039,7 +1039,19 @@ P1 exit:
   台帳を消す、`resumePendingOrder()`で同じキーのまま再送)を実装(test 14件緑)。
   「リロード後に開封演出を再表示する」等の実UI導線への配線はOLG-207/208以降のショップ画面実装時）
 - OLG-206 共通18/+6 BP、日次上限、反復逓減
-- OLG-207 card list/deck draft
+- OLG-207 card list/deck draft（2026-08-11実装済み: `server/migrations/20260811120000_saved_deck.sql`に
+  `saved_deck`テーブル+`list_owned_cards`/`list_saved_decks`/`create_saved_deck`/`update_saved_deck`/
+  `delete_saved_deck` RPC(すべてservice_role限定、update/deleteは`expected_version`のcompare-and-set)。
+  発行orchestrationは`server/src/ledger/deckManagement.ts`(保存前に必ずengineの`checkDeckForSave`と
+  所持card_instance数の突合を行い、deck_idはIdempotency-Keyから`deterministicDeckId`で決定的に導く)。
+  HTTPルートは`server/src/http/deckController.ts`(`GET /me/cards`・`GET/POST /me/decks`・
+  `POST /me/decks/update`・`POST /me/decks/delete`)。Web UIは`web/src/pages/DeckDraft.tsx`
+  (所持カードだけを候補にする専用のデッキ編成画面。オフライン用`DeckBuilder.tsx`とは別画面)+
+  `web/src/pages/MyDecks.tsx`(一覧・削除確認ダイアログ)。`web/src/online/deckTransport.ts`が通信層。
+  Home画面の「マイデッキ」から入る。npm test全緑(server386/engine267/web52/admin47/protocol14)、
+  tsc/vite build緑。画面確認はプレビューモード(`?__deck_preview=list|empty|draft`)で
+  screenshots/olg-207-*.pngへ保存済み。Docker実stack受入(実DBでのpgTAP実行)は既存G2実装と同様に
+  未検証(server/test/db/saved_deck.test.sqlは用意済み、実行待ち)。
 
 ### OLG-208 NPC固定買取と期待売却額検査
 

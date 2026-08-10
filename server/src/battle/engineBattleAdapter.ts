@@ -5,7 +5,9 @@ import {
   actingPlayer,
   applyActionWithCardTrace,
   checkDeckForMatchStart,
+  checkDeckForSave,
   createBattle,
+  describeDeckViolations,
   fingerprintOf,
   formatByVersionId,
   formatVersionId,
@@ -19,10 +21,16 @@ import {
   type BattleCardMutation,
   type BattleEvent,
   type BattleState,
+  type DeckLegality,
   type DeckList,
   type EndReason,
   type PlayerIndex,
 } from '@bravers/engine';
+
+// OLG-207: デッキ保存時の合法性判定はengineのcheckDeckForSave/DEFAULT_FORMATをそのまま使う。
+// server側にルールを複製しない(3か所の入口が同じ判定へ委譲するというdeckLegality.tsの設計を守る)。
+export { DEFAULT_FORMAT, checkDeckForSave, describeDeckViolations };
+export type { DeckLegality, DeckList };
 
 // OLG-202: starterの中身はengineのstarterContents()から取る。@bravers/engineの直接importは
 // このadapterからしか許されない(scripts/check-server-engine-boundary.mjs)ため、ここで中継する。

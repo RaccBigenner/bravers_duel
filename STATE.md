@@ -6,7 +6,8 @@
   OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完。
   G1のDocker待ちと並行して、8/26期限のG2 Collection Closed Beta（P2: 所持/BP/ショップ）へ着手中。
   OLG-200（ownership/BP台帳）・OLG-202（初回無償starter+デッキ箱UI）・OLG-203（追加starter購入）・
-  OLG-204（booster開封）・OLG-206（試合報酬計算）をコード実装済み（実stack受入待ち、
+  OLG-204（booster開封）・OLG-205（order再送/開封復帰）・OLG-206（試合報酬計算）・
+  OLG-207（所持card_instanceからのデッキ編成・保存、Web UI込み）をコード実装済み（実stack受入待ち、
   詳細は「オンライン基盤の現在地」）。
 
 
@@ -268,7 +269,30 @@
   （server 359 test、engine 267 test）。既知の要判断事項: golden deckの中身次第で
   STARTER_SLASH(買取総額1092 BP)・STARTER_FROST(652 BP)が「購入→即売却で600 BP以下」の
   基準を超える（質問箱2026-08-11登録、NPC買取(OLG-208)未実装のため今は実害なし）。
-  Web UI（購入/開封画面）とOLG-207以降（deck保存・NPCシングル市場）はまだ未着手。
+  Web UI（購入/開封画面）はまだ未着手。
+  **OLG-207（所持カードからのデッキ編成・保存）を2026-08-11にコード実装済み**（サーバー+Web UI込み）。
+  `server/migrations/20260811120000_saved_deck.sql`に`saved_deck`テーブル
+  （deck_id主キー、account_id FK、`character_printing_ids`/`card_printing_ids`はprintingId配列、
+  `version`楽観lock）と`list_owned_cards`（AVAILABLEなACCOUNT所持だけをprintingId単位で集計）・
+  `list_saved_decks`・`create_saved_deck`（deck_idの再送は内容一致replay、不一致はconflict）・
+  `update_saved_deck`（`expected_version`のcompare-and-set、他アカウントは`not_found`）・
+  `delete_saved_deck`（再送はreplayとして成功扱い）のRPCを追加。すべてservice_role限定で
+  Data APIから直接read/writeできない（既存card_instance/bp_*と同じRLS方針）。
+  `server/src/ledger/deckManagement.ts`が保存前に必ずengineの`checkDeckForSave`（40枚・
+  キャラ3枠ちょうど・同名上限等の合法性、docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 5.4）と
+  所持card_instance数の突合（`DECK_CARDS_NOT_OWNED`）を行う。deck_idはIdempotency-Keyから
+  `deterministicDeckId`（deterministicCardInstanceIdと同じSHA-256由来UUID導出）で決定的に導く。
+  HTTP route（`GET /me/cards`・`GET/POST /me/decks`・`POST /me/decks/update`・
+  `POST /me/decks/delete`、`server/src/http/deckController.ts`）を配線。
+  Web UIは`web/src/pages/DeckDraft.tsx`（所持カードだけを候補にする専用のデッキ編成画面。
+  オフライン用`web/src/pages/DeckBuilder.tsx`とは別画面のまま維持）+
+  `web/src/pages/MyDecks.tsx`（一覧・削除確認ダイアログ、取り消せない操作の契約を満たす）を追加し、
+  Home画面の「マイデッキ」から入る。vitest 27件（server: deckStore/deckManagement/deckController、
+  web: deckTransport）を追加、root `npm test`緑（server 386 test、web 52 test）、tsc/vite build緑。
+  画面確認はプレビューモード（`?__deck_preview=list|empty|draft`、`web/src/online/DeckPreview.tsx`、
+  本番ビルドには出ない）でheadless Chromiumから確認しscreenshots/olg-207-*.pngへ保存済み。
+  Docker実stack受入（実DBでのpgTAP実行、`server/test/db/saved_deck.test.sql`）は
+  既存G2実装と同様に未検証のまま。残るG2作業（NPCシングル市場OLG-208〜213）は未着手。
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）

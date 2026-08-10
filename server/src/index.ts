@@ -1,6 +1,7 @@
 import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
 import { handleCollectionRequest } from './http/collectionController';
+import { handleDeckRequest } from './http/deckController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
 import { handleShopRequest } from './http/shopController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
@@ -59,6 +60,9 @@ export default {
 
     const shopResponse = await handleShopRequest(request, env);
     if (shopResponse) return shopResponse;
+
+    const deckResponse = await handleDeckRequest(request, env);
+    if (deckResponse) return deckResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

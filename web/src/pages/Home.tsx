@@ -8,11 +8,13 @@ export function Home({
   onBattle,
   onGallery,
   onStarterSelect,
+  onMyDecks,
   recovery,
 }: {
   onBattle: () => void;
   onGallery: () => void;
   onStarterSelect?: () => void;
+  onMyDecks?: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -53,6 +55,12 @@ export function Home({
             <button className="big-btn secondary" onClick={onStarterSelect}>
               スターターを選ぶ
               <span className="btn-note">オンライン版・準備中</span>
+            </button>
+          )}
+          {onMyDecks && (
+            <button className="big-btn secondary" onClick={onMyDecks}>
+              マイデッキ
+              <span className="btn-note">オンライン版・所持カードで編成</span>
             </button>
           )}
         </div>
