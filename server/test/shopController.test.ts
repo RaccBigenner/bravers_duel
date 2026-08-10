@@ -118,6 +118,9 @@ function fakeLedgerStore(overrides: Partial<OwnershipBpLedgerStore> = {}): Owner
         pityCounterAfter: input.pityCounterAfter,
       };
     },
+    async sellCardInstanceToNpc() {
+      throw new Error('not used by shopController tests');
+    },
     ...overrides,
   };
 }
@@ -192,7 +195,15 @@ function boosterRequest(options: Partial<RequestOptions> = {}): Request {
   return shopRequest({ path: '/me/booster/open', body: '{}', ...options });
 }
 
-describe('OLG-203/204 shop controller', () => {
+function sellRequest(options: Partial<RequestOptions> = {}): Request {
+  return shopRequest({
+    path: '/me/cards/sell',
+    body: '{"printingId":"1-A030-C"}',
+    ...options,
+  });
+}
+
+describe('OLG-203/204/208 shop controller', () => {
   it('未知のpathはnullを返し他のcontrollerへ委譲する', async () => {
     const flow = testFlow();
     const response = await flow.handle(
@@ -381,6 +392,108 @@ describe('OLG-203/204 shop controller', () => {
     );
 
     expect(response?.status).toBe(400);
+  });
+
+  it('NPC買取: 売却成功でレアリティ別固定価格を付与しinstanceId/balanceAfterを返す', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const sellCardInstanceToNpc = vi.fn(async () => ({
+      outcome: 'settled' as const,
+      instanceId: 'inst-1',
+      balanceAfter: 1_004,
+    }));
+    const ledgerStore = fakeLedgerStore({ sellCardInstanceToNpc });
+    const flow = testFlow(sessionStore, ledgerStore);
+
+    const response = await flow.handle(
+      sellRequest({ cookie: `bd_session_local=${SESSION_TOKEN}` }),
+      localBindings(),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ instanceId: 'inst-1', priceBp: 4, balanceAfter: 1_004 });
+    expect(sellCardInstanceToNpc).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: ACCOUNT_ID, printingId: '1-A030-C', oracleId: '1-A030', priceBp: 4 }),
+    );
+  });
+
+  it('NPC買取: 未知のprintingIdは400、実在するがカード辞書に無いprintingIdは404', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const flow = testFlow(sessionStore, fakeLedgerStore());
+
+    const malformed = await flow.handle(
+      sellRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{"printingId":"not-a-printing-id"}' }),
+      localBindings(),
+    );
+    const notFound = await flow.handle(
+      sellRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{"printingId":"9-Z999-C"}' }),
+      localBindings(),
+    );
+
+    expect(malformed?.status).toBe(400);
+    expect(notFound?.status).toBe(404);
+    expect(await notFound?.json()).toEqual({ error: 'PRINTING_NOT_FOUND' });
+  });
+
+  it.each([
+    ['no_sellable_instance', { outcome: 'no_sellable_instance' as const }, 409, { error: 'NPC_BUYBACK_NO_SELLABLE_INSTANCE' }],
+    [
+      'account_daily_cap_exceeded',
+      { outcome: 'account_daily_cap_exceeded' as const, remainingBp: 10 },
+      409,
+      { error: 'NPC_BUYBACK_ACCOUNT_DAILY_CAP_EXCEEDED', remainingBp: 10 },
+    ],
+    [
+      'account_oracle_cap_exceeded',
+      { outcome: 'account_oracle_cap_exceeded' as const, soldToday: 4 },
+      409,
+      { error: 'NPC_BUYBACK_ACCOUNT_ORACLE_CAP_EXCEEDED', soldToday: 4 },
+    ],
+    [
+      'global_daily_cap_exceeded',
+      { outcome: 'global_daily_cap_exceeded' as const },
+      409,
+      { error: 'NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED' },
+    ],
+  ] as const)('NPC買取: %sは409で理由別のエラーコードを返す', async (_label, outcome, status, expected) => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const ledgerStore = fakeLedgerStore({ sellCardInstanceToNpc: async () => outcome });
+    const flow = testFlow(sessionStore, ledgerStore);
+
+    const response = await flow.handle(
+      sellRequest({ cookie: `bd_session_local=${SESSION_TOKEN}` }),
+      localBindings(),
+    );
+
+    expect(response?.status).toBe(status);
+    expect(await response?.json()).toEqual(expected);
+  });
+
+  it('NPC買取のbodyはprintingId以外・余剰keyを拒否する', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const flow = testFlow(sessionStore);
+
+    const missing = await flow.handle(
+      sellRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{}' }),
+      localBindings(),
+    );
+    const extra = await flow.handle(
+      sellRequest({
+        cookie: `bd_session_local=${SESSION_TOKEN}`,
+        body: '{"printingId":"1-A030-C","instanceId":"x"}',
+      }),
+      localBindings(),
+    );
+
+    expect(missing?.status).toBe(400);
+    expect(extra?.status).toBe(400);
   });
 
   it('応答headerはCache-Control: private, no-storeを固定する', async () => {

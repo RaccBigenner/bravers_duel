@@ -110,6 +110,9 @@ function fakeStore(
       state.pityCounter = input.pityCounterAfter;
       return { outcome: 'finalized', pityState: order.pityState, drawnPrintingIds: order.drawn, pityCounterAfter: state.pityCounter };
     },
+    async sellCardInstanceToNpc() {
+      throw new Error('not used by boosterIssuance');
+    },
     ...overrides,
   };
 }

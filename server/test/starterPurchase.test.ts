@@ -59,6 +59,9 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async finalizePackOrder() {
       throw new Error('not used by starterPurchase');
     },
+    async sellCardInstanceToNpc() {
+      throw new Error('not used by starterPurchase');
+    },
     ...overrides,
   };
 }

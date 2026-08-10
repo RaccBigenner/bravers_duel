@@ -3,6 +3,7 @@ import { assertSessionStoreCredential, type SessionStoreCredential } from '../au
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const PRINTING_ID_PATTERN = /^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$/;
+const ORACLE_ID_PATTERN = /^[1-9][0-9]*-[A-Z][0-9]{3}$/;
 const CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 const FINISH_PATTERN = /^[A-Z][A-Z0-9_]{0,31}$/;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
@@ -139,6 +140,27 @@ export type FinalizePackOrderResult =
   | { outcome: 'finalized' | 'replay'; pityState: 'NORMAL' | 'PITY'; drawnPrintingIds: string[]; pityCounterAfter: number }
   | { outcome: 'stale_pity_state' };
 
+// OLG-208: NPC固定買取。card_instance移転+BP付与+日次上限判定を単一transactionで確定する
+// (排出テーブルのような外部乱数を挟まないため、booster/starterのreserve→finalizeの2段構えは不要)。
+export interface SellCardInstanceToNpcInput {
+  accountId: string;
+  printingId: string;
+  oracleId: string;
+  priceBp: number;
+  referenceId: string;
+  idempotencyKey: string;
+  accountDailyCapBp: number;
+  accountDailyOracleCap: number;
+  globalDailyCapBp: number;
+}
+
+export type SellCardInstanceToNpcResult =
+  | { outcome: 'settled' | 'replay'; instanceId: string; balanceAfter: number }
+  | { outcome: 'no_sellable_instance' }
+  | { outcome: 'account_daily_cap_exceeded'; remainingBp: number }
+  | { outcome: 'account_oracle_cap_exceeded'; soldToday: number }
+  | { outcome: 'global_daily_cap_exceeded' };
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
@@ -146,6 +168,7 @@ export interface OwnershipBpLedgerStore {
   claimFreeStarter(input: ClaimFreeStarterInput): Promise<ClaimFreeStarterResult>;
   reservePackOrder(input: ReservePackOrderInput): Promise<ReservePackOrderResult>;
   finalizePackOrder(input: FinalizePackOrderInput): Promise<FinalizePackOrderResult>;
+  sellCardInstanceToNpc(input: SellCardInstanceToNpcInput): Promise<SellCardInstanceToNpcResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -178,6 +201,13 @@ function nullableUuid(value: string | null): string | null {
 
 function printingId(value: string): string {
   if (!PRINTING_ID_PATTERN.test(value)) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
+  }
+  return value;
+}
+
+function oracleId(value: string): string {
+  if (!ORACLE_ID_PATTERN.test(value)) {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
   }
   return value;
@@ -560,6 +590,44 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
       pityState: responsePityState(value.pity_state),
       drawnPrintingIds: responsePrintingIdArray(value.drawn_printing_ids),
       pityCounterAfter: responseNonNegativeInteger(value.pity_counter_after),
+    };
+  }
+
+  async sellCardInstanceToNpc(
+    input: SellCardInstanceToNpcInput,
+  ): Promise<SellCardInstanceToNpcResult> {
+    const value = object(
+      await this.#rpc('sell_card_instance_to_npc', {
+        p_account_id: uuid(input.accountId),
+        p_printing_id: printingId(input.printingId),
+        p_oracle_id: oracleId(input.oracleId),
+        p_price_bp: positiveInteger(input.priceBp),
+        p_reference_id: boundedText(input.referenceId, 128),
+        p_idempotency_key: idempotencyKey(input.idempotencyKey),
+        p_account_daily_cap_bp: positiveInteger(input.accountDailyCapBp),
+        p_account_daily_oracle_cap: positiveInteger(input.accountDailyOracleCap),
+        p_global_daily_cap_bp: positiveInteger(input.globalDailyCapBp),
+      }),
+    );
+    if (value.state === 'no_sellable_instance' || value.state === 'global_daily_cap_exceeded') {
+      return { outcome: value.state };
+    }
+    if (value.state === 'account_daily_cap_exceeded') {
+      return { outcome: 'account_daily_cap_exceeded', remainingBp: responseNonNegativeInteger(value.remaining_bp) };
+    }
+    if (value.state === 'account_oracle_cap_exceeded') {
+      return {
+        outcome: 'account_oracle_cap_exceeded',
+        soldToday: responseNonNegativeInteger(value.sold_today),
+      };
+    }
+    if (value.state !== 'settled' && value.state !== 'replay') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return {
+      outcome: value.state,
+      instanceId: responseUuid(value.instance_id),
+      balanceAfter: responseNonNegativeInteger(value.balance_after),
     };
   }
 }

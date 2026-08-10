@@ -1055,19 +1055,39 @@ P1 exit:
 
 ### OLG-208 NPC固定買取と期待売却額検査
 
+状態: 2026-08-11コード実装済み(個体移転・BP付与・日次上限判定)。Web UIは未着手、Docker実stack受入待ち。
+
 - 売却したカード個体を削除せず、プレイヤーから運営NPCへ移転して追記型台帳へ残す
-- `printingId`とレアリティから固定買取価格を引き、カード移転とBP付与を1取引として扱う
-- 初回無償starterの`onboarding_bound`、match lock中、交換escrow中の個体は売却不可
-- 売却前に個体、受取BP、最後の1枚、高レア、使用不能になるデッキと不足枚数を表示
-- β初期値として、NPC買取によるBP発行は1アカウント150 BP/日、
-  同一Oracle 4個体/日を上限にし、設定値として変更可能にする
-- account/Oracle/営業日guardで並行売却を直列化し、DBのJST 04:00境界で4個体を再集計する
-- global日次予算行→account日次予算行の順にlockし、hard capと150 BP/日の両方を再検査する
+  (`server/migrations/20260811160000_npc_buyback.sql`の`sell_card_instance_to_npc`)
+- `printingId`とレアリティから固定買取価格を引き(`engine/src/npcBuyback.ts`の
+  `npcBuybackQuoteForPrinting`、価格表自体はOLG-204の`NPC_BUYBACK_PRICE_BP`と共有)、
+  カード移転とBP付与を単一transactionで確定する(排出テーブルのような外部乱数を挟まないため、
+  booster/starterのreserve/finalizeの2段構えは不要)
+- 初回無償starterの`onboarding_bound`(`obtained_via = 'STARTER_FREE'`)、match lock中、
+  交換escrow中の個体(いずれもcard_instance.state <> 'AVAILABLE')は売却不可。
+  純粋判定は`engine/src/npcBuyback.ts`の`checkSellEligibility`、DB側の最終判定は
+  `sell_card_instance_to_npc`のfor update後の在庫selectがfail closedで担う
+- β初期値として、NPC買取によるBP発行は1アカウント150 BP/日
+  (`ACCOUNT_DAILY_BUYBACK_CAP_BP`)、同一Oracle 4個体/日(`ACCOUNT_DAILY_ORACLE_BUYBACK_CAP`)を
+  上限にし、engine側の版付き定数として変更可能にする
+- account/Oracle/営業日guardで並行売却を直列化し、DBのJST 04:00境界
+  (`(statement_timestamp() at time zone 'Asia/Tokyo') - interval '4 hours'`の日付部分)で
+  `npc_buyback_order`の実成立行から再集計する(独立した増分カウンタは持たない)
+- global日次予算行(`npc_buyback_global_guard`)→account日次予算行
+  (`npc_buyback_account_guard`)→card_instance行の順でlockし、hard cap
+  (`GLOBAL_DAILY_BUYBACK_CAP_BP` = 5,250 BP/日、招待35人×150 BP/日でMARKETING-001 8/7 racc承認済み)と
+  150 BP/日の両方を毎回再検査する
 - 150 BPパックの期待買取総額を`NORMAL`45〜55 BP、`NORMAL`/`PITY`各stateの
   条件付き期待清算額と天井cycleの1pack平均を60 BP以下、
-  1200 BP starterの全売却額を600 BP以下にする自動検査
+  1200 BP starterの全売却額を600 BP以下にする自動検査(engine/test/boosterPack.test.ts、
+  実測でSTARTER_SLASH/STARTER_FROSTが超過することを検出済み。質問箱2026-08-11登録、未回答。
+  ブロッキングではない — NPC買取(このOLG-208)は実装済みだがWeb UI未配線のため今は実害なし)
 - `pack_definition`へ全draw state、条件付き確率、天井counter遷移/resetを定義し、
   高レア単発の実現値と期待値を混同せず版付き分布から検査する
+
+残作業: Web UI(売却確認画面、最後の1枚/高レア/使用不能デッキの警告表示はOLG-211のUI要件)、
+在庫側(OLG-209)・atomic quote/order(OLG-210)、Docker実stack受入(`server/test/db/npc_buyback.test.sql`
+は用意済み・実行待ち)。
 
 ### OLG-209 NPC有限在庫と基準販売価格
 

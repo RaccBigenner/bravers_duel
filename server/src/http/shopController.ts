@@ -1,10 +1,11 @@
 /**
- * OLG-203/204: 追加starter購入(1200 BP)とブースター開封(150 BP)のHTTPルート。
+ * OLG-203/204/208: 追加starter購入(1200 BP)・ブースター開封(150 BP)・
+ * NPC固定買取への売却のHTTPルート。
  *
- * どちらも同じ形の再送安全性を要求する: 2回タップ/2回送信しても課金・発行は1回だけになる。
+ * どれも同じ形の再送安全性を要求する: 2回タップ/2回送信しても課金・発行・売却は1回だけになる。
  * クライアントは`Idempotency-Key`ヘッダーへ1回の注文ごとに新しい値を振り、サーバーは
  * それをaccountIdで束縛したreferenceIdへ変換してOLG-200のBP台帳へ渡す
- * (server/src/ledger/starterPurchase.ts・boosterIssuance.ts)。
+ * (server/src/ledger/starterPurchase.ts・boosterIssuance.ts・npcBuyback.ts)。
  */
 import {
   clearOpaqueCookie,
@@ -33,6 +34,7 @@ import {
 } from '../ledger/ownershipBpLedgerStore';
 import { OpenBoosterError, openBooster } from '../ledger/boosterIssuance';
 import { PurchaseStarterError, purchaseStarter } from '../ledger/starterPurchase';
+import { SellCardToNpcError, sellCardToNpc } from '../ledger/npcBuyback';
 import { releasedStarters, type StarterDefinition } from '../battle/engineBattleAdapter';
 import {
   AuthRequestError,
@@ -43,7 +45,9 @@ import {
 
 const STARTER_PURCHASE_PATH = '/me/starter/purchase';
 const BOOSTER_OPEN_PATH = '/me/booster/open';
+const NPC_BUYBACK_SELL_PATH = '/me/cards/sell';
 const STARTER_ID_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+const PRINTING_ID_PATTERN = /^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$/;
 const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
 // server/src/ledger/ownershipBpLedgerStore.tsのIDEMPOTENCY_KEY_PATTERNと同じ形。
 // このヘッダーはそのままrecord_bp_transaction/reserve_pack_orderのidempotency_keyへ渡すため、
@@ -129,9 +133,11 @@ function readIdempotencyKey(request: Request): string {
 function route(pathname: string):
   | { kind: 'starter-purchase'; method: 'POST' }
   | { kind: 'booster-open'; method: 'POST' }
+  | { kind: 'npc-buyback-sell'; method: 'POST' }
   | null {
   if (pathname === STARTER_PURCHASE_PATH) return { kind: 'starter-purchase', method: 'POST' };
   if (pathname === BOOSTER_OPEN_PATH) return { kind: 'booster-open', method: 'POST' };
+  if (pathname === NPC_BUYBACK_SELL_PATH) return { kind: 'npc-buyback-sell', method: 'POST' };
   return null;
 }
 
@@ -157,6 +163,7 @@ export function createShopRequestHandler(
       const idempotencyKey = readIdempotencyKey(request);
 
       let starterId: string | undefined;
+      let printingId: string | undefined;
       if (matched.kind === 'starter-purchase') {
         const body = await readAuthJsonObject(request);
         if (!hasOnlyObjectKeys(body, ['starterId'])) {
@@ -166,6 +173,15 @@ export function createShopRequestHandler(
           throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         }
         starterId = body.starterId;
+      } else if (matched.kind === 'npc-buyback-sell') {
+        const body = await readAuthJsonObject(request);
+        if (!hasOnlyObjectKeys(body, ['printingId'])) {
+          throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        }
+        if (typeof body.printingId !== 'string' || !PRINTING_ID_PATTERN.test(body.printingId)) {
+          throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        }
+        printingId = body.printingId;
       } else {
         // booster-open: exact `{}` body(排出テーブル・価格はサーバーが版付きで持つため、
         // クライアントから中身を指定させない)
@@ -212,6 +228,52 @@ export function createShopRequestHandler(
             balanceAfter: outcome.balanceAfter,
           },
           201,
+        );
+      }
+
+      if (matched.kind === 'npc-buyback-sell') {
+        if (printingId === undefined) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        let outcome;
+        try {
+          outcome = await sellCardToNpc(ledgerStore, {
+            accountId: resolution.principal.accountId,
+            printingId,
+            idempotencyKey,
+          });
+        } catch (error) {
+          if (error instanceof SellCardToNpcError) {
+            return shopJson({ error: 'PRINTING_NOT_FOUND' }, 404);
+          }
+          throw error;
+        }
+
+        if (outcome.outcome === 'no_sellable_instance') {
+          return shopJson({ error: 'NPC_BUYBACK_NO_SELLABLE_INSTANCE' }, 409);
+        }
+        if (outcome.outcome === 'account_daily_cap_exceeded') {
+          return shopJson(
+            { error: 'NPC_BUYBACK_ACCOUNT_DAILY_CAP_EXCEEDED', remainingBp: outcome.remainingBp },
+            409,
+          );
+        }
+        if (outcome.outcome === 'account_oracle_cap_exceeded') {
+          return shopJson(
+            { error: 'NPC_BUYBACK_ACCOUNT_ORACLE_CAP_EXCEEDED', soldToday: outcome.soldToday },
+            409,
+          );
+        }
+        if (outcome.outcome === 'global_daily_cap_exceeded') {
+          return shopJson({ error: 'NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED' }, 409, {
+            'Retry-After': '3600',
+          });
+        }
+        return shopJson(
+          {
+            instanceId: outcome.instanceId,
+            priceBp: outcome.priceBp,
+            balanceAfter: outcome.balanceAfter,
+          },
+          200,
         );
       }
 

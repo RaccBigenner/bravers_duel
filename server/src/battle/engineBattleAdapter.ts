@@ -57,6 +57,20 @@ export {
   type PackDrawStateName,
   type Rng,
 } from '@bravers/engine';
+
+// OLG-208: NPC固定買取の価格表・日次上限・売却可否判定もengine側の純粋関数
+// (engine/src/npcBuyback.ts)から取る。台帳へのtransaction整合はserver側の仕事。
+export {
+  ACCOUNT_DAILY_BUYBACK_CAP_BP,
+  ACCOUNT_DAILY_ORACLE_BUYBACK_CAP,
+  GLOBAL_DAILY_BUYBACK_CAP_BP,
+  ONBOARDING_BOUND_OBTAINED_VIA,
+  checkSellEligibility,
+  npcBuybackQuoteForPrinting,
+  type NpcBuybackQuote,
+  type SellEligibilityInput,
+  type SellIneligibleReason,
+} from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,

@@ -52,6 +52,9 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async finalizePackOrder() {
       throw new Error('not used by starterIssuance');
     },
+    async sellCardInstanceToNpc() {
+      throw new Error('not used by starterIssuance');
+    },
     ...overrides,
   };
 }
