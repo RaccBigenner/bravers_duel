@@ -175,7 +175,7 @@ export interface NpcBattleLifecycle {
   matchId: string;
   state: NpcBattleLifecycleState;
   principal: MatchSessionPrincipal;
-  seatId: 'player-1';
+  seatId: MatchSeatId;
   assignmentVersion: number | null;
   seed: number;
   versions: EngineBattleVersions;
@@ -1386,8 +1386,9 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
+      const seat = this.resolveActingSeat(principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(principal, true),
+        this.requireBattleLifecycle(principal, true, seat),
       );
       if (lifecycle.lifecycle_state !== 'active') {
         throw new MatchBattleError('MATCH_BATTLE_ALREADY_TERMINAL');
@@ -1396,18 +1397,23 @@ export class MatchDO extends DurableObject<Env> {
     });
   }
 
+  /**
+   * OLG-302: player-1固定だったaccess判定/戻り値をresolveActingSeatで解決したseatへ一般化。
+   * NPC戦(match_kind!=='pvp')はresolveActingSeatが常にplayer-1へ収束するため無改修のまま動く。
+   */
   async getNpcBattleLifecycle(principal: MatchSessionPrincipal): Promise<NpcBattleLifecycle> {
     if (!isExactPrincipal(principal)) {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
+      const seat = this.resolveActingSeat(principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(principal, false),
+        this.requireBattleLifecycle(principal, false, seat),
       );
       if (lifecycle.lifecycle_state === 'active' && this.battleRuntime === null) {
         throw new MatchBattleError('MATCH_STATE_UNAVAILABLE');
       }
-      return this.lifecycleFromRow(lifecycle);
+      return this.lifecycleFromRow(lifecycle, seat);
     });
   }
 
@@ -1418,13 +1424,14 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
+      const seat = this.resolveActingSeat(principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(principal, false),
+        this.requireBattleLifecycle(principal, false, seat),
       );
       if (lifecycle.lifecycle_state === 'active' && this.battleRuntime === null) {
         throw new MatchBattleError('MATCH_STATE_UNAVAILABLE');
       }
-      return this.lifecycleFromRow(lifecycle).terminalResult;
+      return this.lifecycleFromRow(lifecycle, seat).terminalResult;
     });
   }
 
@@ -1444,10 +1451,11 @@ export class MatchDO extends DurableObject<Env> {
         }
         return { state: 'provisioning', matchId };
       }
+      const seat = this.resolveActingSeat(principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(principal, true),
+        this.requireBattleLifecycle(principal, true, seat),
       );
-      const stored = this.lifecycleFromRow(lifecycle);
+      const stored = this.lifecycleFromRow(lifecycle, seat);
       return {
         state:
           stored.state === 'provisioning'
@@ -1466,8 +1474,9 @@ export class MatchDO extends DurableObject<Env> {
   ): Promise<MatchCommandResult | null> {
     validateGetNpcBattleReceiptInput(input);
     return this.withOperationLock(async () => {
+      const seat = this.resolveActingSeat(input.principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(input.principal, true),
+        this.requireBattleLifecycle(input.principal, true, seat),
       );
       const commandId = parseMatchCommandId(input.commandId)!;
       const row = this.ctx.storage.sql.exec<Pick<
@@ -1486,7 +1495,7 @@ export class MatchDO extends DurableObject<Env> {
         !receipt ||
         row.command_id !== commandId ||
         row.match_id !== lifecycle.match_id ||
-        row.seat_id !== lifecycle.seat_id ||
+        row.seat_id !== seat ||
         receipt.matchId !== lifecycle.match_id ||
         receipt.commandId !== commandId
       ) {
@@ -1504,10 +1513,11 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
+      const seat = this.resolveActingSeat(principal);
       const lifecycle = await this.reconcileFinishedRuntime(
-        this.requireBattleLifecycle(principal, true),
+        this.requireBattleLifecycle(principal, true, seat),
       );
-      return this.terminalProjectionFor(this.lifecycleFromRow(lifecycle));
+      return this.terminalProjectionFor(this.lifecycleFromRow(lifecycle, seat));
     });
   }
 
@@ -4044,14 +4054,31 @@ export class MatchDO extends DurableObject<Env> {
     );
   }
 
-  private lifecycleFromRow(row: BattleLifecycleRow): NpcBattleLifecycle {
+  /**
+   * OLG-302: viewerSeatはaccess制御(requireBattleLifecycle)で解決済みの前提で、返す
+   * principal/assignmentVersionをそのseatの列(player-2ならaccount_id_p2等)から組み立てる。
+   * 既定はplayer-1のまま(既存NPC呼び出しは無改修)。
+   */
+  private lifecycleFromRow(
+    row: BattleLifecycleRow,
+    viewerSeat: MatchSeatId = 'player-1',
+  ): NpcBattleLifecycle {
+    const viewerAccountId = viewerSeat === 'player-1' ? row.account_id : row.account_id_p2;
+    const viewerSessionId = viewerSeat === 'player-1' ? row.session_id : row.session_id_p2;
+    const viewerSessionVersion =
+      viewerSeat === 'player-1' ? row.session_version : row.session_version_p2;
+    const viewerAssignmentVersion =
+      viewerSeat === 'player-1' ? row.assignment_version : row.assignment_version_p2;
     if (
       !isLifecycleState(row.lifecycle_state) ||
       row.match_id !== this.ctx.id.name ||
       row.seat_id !== 'player-1' ||
-      !UUID_PATTERN.test(row.account_id) ||
-      !UUID_PATTERN.test(row.session_id) ||
-      !positiveInteger(row.session_version) ||
+      (viewerSeat === 'player-2' && row.match_kind !== 'pvp') ||
+      typeof viewerAccountId !== 'string' ||
+      !UUID_PATTERN.test(viewerAccountId) ||
+      typeof viewerSessionId !== 'string' ||
+      !UUID_PATTERN.test(viewerSessionId) ||
+      !positiveInteger(viewerSessionVersion) ||
       !validBattleSeed(row.seed) ||
       row.adapter_version !== ENGINE_BATTLE_ADAPTER_VERSION ||
       row.npc_policy_id !== G1_NPC_POLICY_ID ||
@@ -4059,13 +4086,13 @@ export class MatchDO extends DurableObject<Env> {
       typeof row.content_version !== 'string' ||
       typeof row.format_version_id !== 'string' ||
       !positiveInteger(row.started_at_ms) ||
-      (row.assignment_version !== null && !positiveInteger(row.assignment_version)) ||
+      (viewerAssignmentVersion !== null && !positiveInteger(viewerAssignmentVersion)) ||
       (row.lifecycle_state === 'provisioning' &&
-        (row.assignment_version !== null || row.persistence_version !== null)) ||
+        (viewerAssignmentVersion !== null || row.persistence_version !== null)) ||
       ((row.lifecycle_state === 'active' ||
         row.lifecycle_state === 'finished' ||
         row.lifecycle_state === 'abandoned') &&
-        (!positiveInteger(row.assignment_version) ||
+        (!positiveInteger(viewerAssignmentVersion) ||
           row.persistence_version !== BATTLE_PERSISTENCE_VERSION))
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
@@ -4175,12 +4202,12 @@ export class MatchDO extends DurableObject<Env> {
       matchId: row.match_id,
       state: row.lifecycle_state,
       principal: {
-        accountId: row.account_id,
-        sessionId: row.session_id,
-        sessionVersion: row.session_version,
+        accountId: viewerAccountId,
+        sessionId: viewerSessionId,
+        sessionVersion: viewerSessionVersion,
       },
-      seatId: 'player-1',
-      assignmentVersion: row.assignment_version,
+      seatId: viewerSeat,
+      assignmentVersion: viewerAssignmentVersion,
       seed: row.seed,
       versions: {
         adapterVersion: ENGINE_BATTLE_ADAPTER_VERSION,
