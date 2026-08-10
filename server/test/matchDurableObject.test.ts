@@ -2307,12 +2307,13 @@ describe('OLG-121 MatchDO authoritative NPC battle lifecycle', () => {
     const socket = await openPlayerSocket(battle.stub, battle.id, battle.session);
     const peerSocket = await openPlayerSocket(battle.stub, battle.id, battle.session);
     const initial = await authenticateBattle(socket, issued.seatToken);
+    // OLG-114: 後発のpeerSocketがoperatorになるため、terminal commandはpeerSocketから送る。
     await authenticateBattle(peerSocket, peerIssued.seatToken);
     expect(initial.projection.revision).toBe(rolledBack.finalCommand.expectedRevision);
 
-    const transcriptPending = socketTranscriptUntilClose(socket);
-    const peerTranscriptPending = socketTranscriptUntilClose(peerSocket);
-    socket.send(JSON.stringify({
+    const transcriptPending = socketTranscriptUntilClose(peerSocket);
+    const peerTranscriptPending = socketTranscriptUntilClose(socket);
+    peerSocket.send(JSON.stringify({
       type: 'matchCommand',
       command: rolledBack.finalCommand,
     }));
@@ -2324,6 +2325,7 @@ describe('OLG-121 MatchDO authoritative NPC battle lifecycle', () => {
     const update = parseMatchServerFrame(JSON.parse(updateOutcome.data) as unknown);
     expect(update).toMatchObject({
       type: 'matchCommandUpdate',
+      operator: true,
       receipt: {
         state: 'accepted',
         revision: rolledBack.finalCommand.expectedRevision + 1,
@@ -2347,6 +2349,7 @@ describe('OLG-121 MatchDO authoritative NPC battle lifecycle', () => {
     }
     expect(parseMatchServerFrame(JSON.parse(peerProjectionOutcome.data) as unknown)).toMatchObject({
       type: 'matchProjection',
+      operator: false,
       projection: {
         revision: rolledBack.finalCommand.expectedRevision + 1,
         terminal: { state: 'finished' },
@@ -2377,7 +2380,7 @@ describe('OLG-121 MatchDO authoritative NPC battle lifecycle', () => {
     });
   }, 20_000);
 
-  it('非terminalのaccepted commandは操作したsocketにmatchCommandUpdate、同一viewerの別タブにはmatchProjectionのみを配る', async () => {
+  it('OLG-114: 後発タブがoperatorを引き継ぎ、先発タブへ即時displaced pushを送る。以後operatorのcommandだけが台帳を進める', async () => {
     const battle = await startReservedNpcBattle();
     const [issued, otherTabIssued] = await Promise.all([
       battle.stub.issueSeatToken(battle.session),
@@ -2391,34 +2394,63 @@ describe('OLG-121 MatchDO authoritative NPC battle lifecycle', () => {
     const socket = await openPlayerSocket(battle.stub, battle.id, battle.session);
     const otherTabSocket = await openPlayerSocket(battle.stub, battle.id, battle.session);
     const initial = await authenticateBattle(socket, issued.seatToken);
-    await authenticateBattle(otherTabSocket, otherTabIssued.seatToken);
+    expect(initial.operator).toBe(true);
 
-    const action = initial.projection.legalActions[0];
+    const displacedPending = socketOutcome(socket);
+    const otherTabInitial = await authenticateBattle(otherTabSocket, otherTabIssued.seatToken);
+    expect(otherTabInitial.operator).toBe(true);
+
+    const displacedOutcome = await displacedPending;
+    if (displacedOutcome.kind !== 'message') throw new Error('Expected operator-displaced push');
+    const displacedFrame = parseMatchServerFrame(JSON.parse(displacedOutcome.data) as unknown);
+    expect(displacedFrame).toMatchObject({ type: 'matchProjection', operator: false });
+
+    const action = otherTabInitial.projection.legalActions[0];
     if (!action) throw new Error('Expected a legal player action');
-    const command = npcCommand(battle.id, initial.projection.revision, action);
+    const command = npcCommand(battle.id, otherTabInitial.projection.revision, action);
 
-    const updatePending = socketOutcome(socket);
-    const otherTabPending = socketOutcome(otherTabSocket);
-    socket.send(JSON.stringify({ type: 'matchCommand', command }));
+    const updatePending = socketOutcome(otherTabSocket);
+    const peerPending = socketOutcome(socket);
+    otherTabSocket.send(JSON.stringify({ type: 'matchCommand', command }));
 
     const updateOutcome = await updatePending;
     if (updateOutcome.kind !== 'message') throw new Error('Expected command update');
     const update = parseMatchServerFrame(JSON.parse(updateOutcome.data) as unknown);
     expect(update).toMatchObject({
       type: 'matchCommandUpdate',
-      receipt: { state: 'accepted', baseRevision: initial.projection.revision, revision: 1 },
+      operator: true,
+      receipt: {
+        state: 'accepted',
+        baseRevision: otherTabInitial.projection.revision,
+        revision: 1,
+      },
       projection: { revision: 1, terminal: null },
     });
 
-    const otherTabOutcome = await otherTabPending;
-    if (otherTabOutcome.kind !== 'message') throw new Error('Expected peer-tab projection');
-    const otherTabFrame = parseMatchServerFrame(JSON.parse(otherTabOutcome.data) as unknown);
-    expect(otherTabFrame).toEqual({
+    const peerOutcome = await peerPending;
+    if (peerOutcome.kind !== 'message') throw new Error('Expected non-operator projection');
+    const peerFrame = parseMatchServerFrame(JSON.parse(peerOutcome.data) as unknown);
+    expect(peerFrame).toEqual({
       type: 'matchProjection',
+      operator: false,
       projection: (update as Extract<MatchServerFrame, { type: 'matchCommandUpdate' }>).projection,
       sync: (update as Extract<MatchServerFrame, { type: 'matchCommandUpdate' }>).sync,
     });
-    expect('receipt' in (otherTabFrame as unknown as Record<string, unknown>)).toBe(false);
+    expect('receipt' in (peerFrame as unknown as Record<string, unknown>)).toBe(false);
+
+    // 非operatorタブが送ったcommandは台帳を進めずSPECTATOR_ONLYで拒否される。
+    const rejectedPending = socketOutcome(socket);
+    const rejectedCommand = npcCommand(battle.id, 1, action);
+    socket.send(JSON.stringify({ type: 'matchCommand', command: rejectedCommand }));
+    const rejectedOutcome = await rejectedPending;
+    if (rejectedOutcome.kind !== 'message') throw new Error('Expected spectator-only rejection');
+    const rejectedFrame = parseMatchServerFrame(JSON.parse(rejectedOutcome.data) as unknown);
+    expect(rejectedFrame).toMatchObject({
+      type: 'matchCommandUpdate',
+      operator: false,
+      receipt: { state: 'rejected', errorCode: 'MATCH_ACTION_SPECTATOR_ONLY', revision: 1 },
+      projection: { revision: 1 },
+    });
 
     expect(socket.readyState).toBe(WebSocket.OPEN);
     expect(otherTabSocket.readyState).toBe(WebSocket.OPEN);

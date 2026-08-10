@@ -687,7 +687,39 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
   最大16件を通算対戦数ではなく進行中MatchDO数の上限にする
 - Docker互換ランタイム上でGoTrue→Worker cookie→session復元→logout→401とDB pgTAPを完走する
 
-- OLG-114 active session/複数タブ制御
+#### OLG-114 active session/複数タブ制御
+
+状態: **コード実装済み**（2026-08-07）
+
+- 同じaccountの複数タブは1つだけ操作権を持ち、残りは観戦状態にする（設計§9.2）。MatchDOは
+  `match_operator_connection`（seat_id PK）へ最後に認証成功した接続IDをUPSERTし、最新タブが
+  operatorを引き継ぐ。旧operator接続はcloseせず維持し、以後のcommandだけ拒否する
+- 非operator接続からのcommandは台帳・revisionを一切変更せず`MATCH_ACTION_SPECTATOR_ONLY`
+  （新規errorCode）で即時拒否する。SPECTATOR_ONLY receiptはcommand台帳へ憶えない
+  （非operatorの再送は毎回現在のoperator状態で再評価する）
+- authenticated frame（`matchProjection`/`matchCommandUpdate`）へ新規`operator: boolean`を追加。
+  projection本体はseat単位で複数タブへ共有するため、operatorだけをframe直下（projectionの外）へ
+  置き、`serializeViewerFrame`が配信先socketごとに計算する
+- operator委譲が起きた瞬間、旧operator接続がまだ開いていれば次のcommand試行を待たず
+  現在projectionを`operator: false`で即時pushする（プル型でなくプッシュ型のUX）
+- web: `recoveryMachine`の`playing`状態へ`operator`を追加し、非operatorでは`sendAction`を
+  クライアント側でも拒否する。`OnlineBattle`は非operator時に「観戦中」バッジと観戦専用の
+  操作パネル文言を表示し、操作ボタンを1つも描画しない。SPECTATOR_ONLY receiptは
+  `commandError: 'spectator'`の専用メッセージへ収束する
+
+受入:
+
+- 後発タブがoperatorを引き継ぎ、先発タブが即時displaced push（`operator: false`のprojection）を
+  受け取ることをMatchDO統合テストで検査する
+- 非operatorタブのcommandがrevision・台帳を変更せず`MATCH_ACTION_SPECTATOR_ONLY`で拒否されることを
+  検査する（既存の「複数タブどちらも操作できる」旧仕様のテストは新仕様へ更新済み）
+- web: `operator: false`のframeでUIが観戦バッジ・操作ボタン非表示へ切り替わり、
+  `sendAction`がクライアント側でも拒否されることをコンポーネント/状態機械テストで固定する
+
+残余:
+
+- G3の招待観戦（他アカウントからの観戦、`SpectatorProjection`）はOLG-301/305の別機能。
+  OLG-114は同一account内のタブ制御のみを扱う
 
 ### OLG-115 招待コードの発行と受け口
 

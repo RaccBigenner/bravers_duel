@@ -13,7 +13,7 @@ const previewMode = import.meta.env.DEV
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    {previewMode === 'offer' || previewMode === 'playing'
+    {previewMode === 'offer' || previewMode === 'playing' || previewMode === 'spectator'
       ? <RecoveryPreview mode={previewMode} />
       : <App />}
   </React.StrictMode>,

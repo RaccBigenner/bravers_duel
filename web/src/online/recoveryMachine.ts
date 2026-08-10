@@ -42,7 +42,9 @@ export type RecoverySnapshot =
       projection: MatchPlayerProjection;
       recentEvents: MatchViewerEvent[];
       pendingCommandId: MatchCommandId | null;
-      commandError: 'rejected' | 'send_failed' | null;
+      commandError: 'rejected' | 'send_failed' | 'spectator' | null;
+      /** OLG-114: このタブが現在操作権を持つか。falseなら観戦中で操作を送っても拒否される。 */
+      operator: boolean;
     } & MatchStateBase)
   | ({ phase: 'terminal-loading' } & MatchStateBase)
   | ({ phase: 'terminal'; result: MatchTerminalProjection | null } & MatchStateBase)
@@ -245,6 +247,7 @@ export class MatchRecoveryController {
       current.phase !== 'playing' ||
       current.projection.terminal !== null ||
       current.pendingCommandId !== null ||
+      !current.operator ||
       !current.projection.legalActions.some((candidate) => sameAction(candidate, action)) ||
       !this.socket
     ) {
@@ -411,7 +414,7 @@ export class MatchRecoveryController {
         const receiptForPending =
           frame.type === 'matchCommandUpdate' && pending !== null && frame.receipt.commandId === pending;
         const commandError = receiptForPending && frame.receipt.state === 'rejected'
-          ? 'rejected'
+          ? (frame.receipt.errorCode === 'MATCH_ACTION_SPECTATOR_ONLY' ? 'spectator' : 'rejected')
           : previous?.commandError ?? null;
         const recentEvents = [
           ...(previous?.recentEvents ?? []),
@@ -424,6 +427,7 @@ export class MatchRecoveryController {
           recentEvents,
           pendingCommandId: receiptForPending ? null : pending,
           commandError,
+          operator: frame.operator,
         });
         // projectionと同じ同期commitの直後に、そのprojection自身のcursorだけを保存する。
         this.dependencies.storage.writeCursor(match.matchId, frame.projection.eventSequence);

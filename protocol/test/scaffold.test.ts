@@ -349,6 +349,7 @@ describe('@bravers/protocol scaffold', () => {
       'MATCH_REVISION_MISMATCH',
       'MATCH_ACTION_INVALID',
       'MATCH_ALREADY_TERMINAL',
+      'MATCH_ACTION_SPECTATOR_ONLY',
     ]);
     const matchId = parseMatchId('match_1');
     const commandId = parseMatchCommandId('cmd_00112233445566778899aabbccddeeff');
@@ -390,6 +391,14 @@ describe('@bravers/protocol scaffold', () => {
       errorCode: 'MATCH_ALREADY_TERMINAL',
       revision,
     } as const satisfies MatchCommandResult;
+    const spectatorOnly = {
+      type: 'matchCommandResult',
+      state: 'rejected',
+      matchId,
+      commandId,
+      errorCode: 'MATCH_ACTION_SPECTATOR_ONLY',
+      revision,
+    } as const satisfies MatchCommandResult;
     const conflict = {
       type: 'matchCommandResult',
       state: 'rejected',
@@ -410,12 +419,13 @@ describe('@bravers/protocol scaffold', () => {
     expect(mismatch).toMatchObject({ relation: 'stale', revision: 1 });
     expect(invalidAction).not.toHaveProperty('relation');
     expect(terminal).not.toHaveProperty('relation');
+    expect(spectatorOnly).not.toHaveProperty('relation');
     expect(conflict).toMatchObject({ originalRevision: 1 });
     expect(conflict).not.toHaveProperty('revision');
     expect('transition' in accepted).toBe(false);
     expect('snapshot' in accepted).toBe(false);
 
-    for (const receipt of [accepted, mismatch, invalidAction, terminal, conflict]) {
+    for (const receipt of [accepted, mismatch, invalidAction, terminal, spectatorOnly, conflict]) {
       expect(parseMatchCommandResult(receipt)).toEqual(receipt);
     }
     for (const invalid of [
@@ -718,15 +728,25 @@ describe('@bravers/protocol scaffold', () => {
       reason: 'initial',
       eventSequence: projection.eventSequence,
     } as const satisfies MatchViewerSync;
-    const update = { type: 'matchCommandUpdate', receipt, projection, sync } as const;
-    expect(parseMatchServerFrame(update)).toEqual(update);
-    expect(parseMatchServerFrame({ type: 'matchProjection', projection, sync })).toEqual({
-      type: 'matchProjection',
+    const update = {
+      type: 'matchCommandUpdate',
+      receipt,
       projection,
       sync,
-    });
-    expect(parseMatchServerFrame({ type: 'matchProjection', projection })).toBeNull();
+      operator: true,
+    } as const;
+    expect(parseMatchServerFrame(update)).toEqual(update);
+    expect(parseMatchServerFrame({ type: 'matchProjection', projection, sync, operator: false }))
+      .toEqual({
+        type: 'matchProjection',
+        projection,
+        sync,
+        operator: false,
+      });
+    expect(parseMatchServerFrame({ type: 'matchProjection', projection, operator: false }))
+      .toBeNull();
     expect(parseMatchServerFrame({ ...update, lifecycle: 'active' })).toBeNull();
+    expect(parseMatchServerFrame({ ...update, operator: 'yes' })).toBeNull();
     expect(parseMatchServerFrame({
       ...update,
       projection: { ...projection, revision: 0 },
@@ -738,6 +758,7 @@ describe('@bravers/protocol scaffold', () => {
       type: 'matchProjection',
       projection,
       sync: { ...sync, eventSequence: 2 },
+      operator: false,
     })).toBeNull();
     const deltaSync = {
       type: 'matchViewerSync',
@@ -748,12 +769,17 @@ describe('@bravers/protocol scaffold', () => {
         { sequence: 3, events: [{ type: 'turnStarted', turn: 1, player: 0 }] },
       ],
     } as const satisfies MatchViewerSync;
-    expect(parseMatchServerFrame({ type: 'matchProjection', projection, sync: deltaSync }))
-      .toEqual({ type: 'matchProjection', projection, sync: deltaSync });
+    expect(parseMatchServerFrame({
+      type: 'matchProjection',
+      projection,
+      sync: deltaSync,
+      operator: true,
+    })).toEqual({ type: 'matchProjection', projection, sync: deltaSync, operator: true });
     expect(parseMatchServerFrame({
       type: 'matchProjection',
       projection,
       sync: { ...deltaSync, batches: deltaSync.batches.slice(0, 1) },
+      operator: true,
     })).toBeNull();
     expect(parseMatchPlayerProjection({
       ...projection,

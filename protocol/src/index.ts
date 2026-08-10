@@ -232,6 +232,7 @@ export const MATCH_COMMAND_ERROR_CODES = [
   'MATCH_REVISION_MISMATCH',
   'MATCH_ACTION_INVALID',
   'MATCH_ALREADY_TERMINAL',
+  'MATCH_ACTION_SPECTATOR_ONLY',
 ] as const;
 
 export type MatchCommandErrorCode = (typeof MATCH_COMMAND_ERROR_CODES)[number];
@@ -261,6 +262,13 @@ export interface MatchCommandActionOrTerminalRejectedResult extends MatchCommand
   revision: MatchRevision;
 }
 
+/** OLG-114: 操作権を持たない接続（同一account内の非operatorタブ）からのcommandを台帳不変で拒否する。 */
+export interface MatchCommandSpectatorOnlyRejectedResult extends MatchCommandResultBase {
+  state: 'rejected';
+  errorCode: 'MATCH_ACTION_SPECTATOR_ONLY';
+  revision: MatchRevision;
+}
+
 export interface MatchCommandIdConflictResult extends MatchCommandResultBase {
   state: 'rejected';
   errorCode: 'MATCH_COMMAND_ID_CONFLICT';
@@ -272,6 +280,7 @@ export type MatchCommandResult =
   | MatchCommandAcceptedResult
   | MatchCommandRevisionMismatchResult
   | MatchCommandActionOrTerminalRejectedResult
+  | MatchCommandSpectatorOnlyRejectedResult
   | MatchCommandIdConflictResult;
 
 const MATCH_COMMAND_RESULT_BASE_KEYS = ['type', 'state', 'matchId', 'commandId'] as const;
@@ -355,7 +364,8 @@ export function parseMatchCommandResult(value: unknown): MatchCommandResult | nu
 
   if (
     value.errorCode === 'MATCH_ACTION_INVALID' ||
-    value.errorCode === 'MATCH_ALREADY_TERMINAL'
+    value.errorCode === 'MATCH_ALREADY_TERMINAL' ||
+    value.errorCode === 'MATCH_ACTION_SPECTATOR_ONLY'
   ) {
     if (
       !exactKeys(
@@ -767,6 +777,9 @@ export interface MatchProjectionServerFrame {
   type: 'matchProjection';
   projection: MatchPlayerProjection;
   sync: MatchViewerSync;
+  /** OLG-114: このframeを受け取る接続（タブ）が現在操作権を持つか。projectionは同一seatの複数タブへ
+   *  同じ内容を配るためconnection単位のこの値をprojectionの外へ置く。 */
+  operator: boolean;
 }
 
 export interface MatchCommandUpdateServerFrame {
@@ -774,6 +787,7 @@ export interface MatchCommandUpdateServerFrame {
   receipt: MatchCommandResult;
   projection: MatchPlayerProjection;
   sync: MatchViewerSync;
+  operator: boolean;
 }
 
 export type MatchServerFrame = MatchProjectionServerFrame | MatchCommandUpdateServerFrame;
@@ -1551,22 +1565,30 @@ function syncMatchesProjection(sync: MatchViewerSync, projection: MatchPlayerPro
 export function parseMatchServerFrame(value: unknown): MatchServerFrame | null {
   if (!plainObject(value) || typeof value.type !== 'string') return null;
   if (value.type === 'matchProjection') {
-    if (!exactKeys(value, ['type', 'projection', 'sync'], ['type', 'projection', 'sync'])) {
+    if (
+      !exactKeys(
+        value,
+        ['type', 'projection', 'sync', 'operator'],
+        ['type', 'projection', 'sync', 'operator'],
+      ) ||
+      typeof value.operator !== 'boolean'
+    ) {
       return null;
     }
     const projection = parseMatchPlayerProjection(value.projection);
     const sync = parseMatchViewerSync(value.sync);
     return projection && sync && syncMatchesProjection(sync, projection)
-      ? { type: 'matchProjection', projection, sync }
+      ? { type: 'matchProjection', projection, sync, operator: value.operator }
       : null;
   }
   if (
     value.type !== 'matchCommandUpdate' ||
     !exactKeys(
       value,
-      ['type', 'receipt', 'projection', 'sync'],
-      ['type', 'receipt', 'projection', 'sync'],
-    )
+      ['type', 'receipt', 'projection', 'sync', 'operator'],
+      ['type', 'receipt', 'projection', 'sync', 'operator'],
+    ) ||
+    typeof value.operator !== 'boolean'
   ) {
     return null;
   }
@@ -1588,7 +1610,7 @@ export function parseMatchServerFrame(value: unknown): MatchServerFrame | null {
       ? receipt.originalRevision
       : receipt.revision;
   return receiptRevision <= projection.revision
-    ? { type: 'matchCommandUpdate', receipt, projection, sync }
+    ? { type: 'matchCommandUpdate', receipt, projection, sync, operator: value.operator }
     : null;
 }
 

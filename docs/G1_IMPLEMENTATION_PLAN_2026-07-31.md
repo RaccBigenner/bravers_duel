@@ -128,8 +128,10 @@ P1 exit の一言まとめ:
   通常ホームとして扱い、同一origin配備はOLG-103、browser縦切りE2EはOLG-128で完了させる
 - **OLG-131** manifest / installable shell: PWA の最低限（インストール可能・
   縦持ち対応の共通盤面シェル）
-- **OLG-114** active session / 複数タブ制御: 操作権は 1 タブ、他タブは観戦
-  （設計 §9.2）
+- **OLG-114（2026-08-07コード実装済み）** active session / 複数タブ制御: 最後に認証した
+  タブだけがoperatorになり、旧タブは即時displaced pushでobserverへ切り替わる。非operator
+  commandは台帳・revision不変で`MATCH_ACTION_SPECTATOR_ONLY`拒否。webは観戦バッジと
+  操作ボタン非表示でUIを追随させる（設計 §9.2）
 
 ### Step E: 保護と時間（OLG-112 → OLG-127 → OLG-132 → OLG-134）
 
@@ -167,7 +169,7 @@ P1 exit の一言まとめ:
 | 126（完了） | active-match、session所有のreceipt/result read、viewer別stable-step cursorを実装。legacy/current/1手前/ahead/gap、DO eviction後の新token再接続・次command、ACK喪失、terminal cleanup後read、hidden canaryを自動検査 |
 | 133 | 復帰導線がスマホ縦持ち・PC の両方で表示され、タップ 1 回で盤面へ戻る |
 | 131 | Lighthouse で installable 判定。縦持ちで盤面が崩れない |
-| 114 | 2 タブ目を開くと片方だけが操作権を持ち、もう片方は観戦表示になる |
+| 114（完了） | 2 タブ目を開くと片方だけが操作権を持ち、もう片方は観戦表示になる |
 | 112 | ゲストが Google（または LINE）連携→ 進行・デッキ・進行中試合がそのまま。連携済み外部 ID の重複 link は拒否 |
 | 127 | NPC 戦は時間無制限。放置で DO が suspend し、戻ると再開。切断理由が画面に出る |
 | 132 | 送信直前にタブを閉じても、復帰後に未送信 command が復元または安全に破棄される |

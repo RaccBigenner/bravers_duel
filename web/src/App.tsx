@@ -178,8 +178,11 @@ export function App() {
               ? battleMessages.commandRejected
               : online.commandError === 'send_failed'
                 ? battleMessages.commandSendFailed
-                : null
+                : online.commandError === 'spectator'
+                  ? battleMessages.commandSpectatorOnly
+                  : null
           }
+          operator={online.operator}
           recentEvents={online.recentEvents}
           onAction={(action) => { recovery.controller.sendAction(action); }}
           onExit={() => setView({ name: 'home' })}
