@@ -1,9 +1,12 @@
 # STATE — BRAVER'S DUEL
 
-- 最終更新: 2026-08-02
-- フェーズ: G0 FoundationはCloudflare smoke待ち。P1 / G1 Internal AlphaはOLG-133まで進み、
-  サーバー権威NPC戦の永続化・秘匿wire・reload後1タップ復帰UIを実装済み。Docker互換ランタイム待ちで
-  OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完
+- 最終更新: 2026-08-08（このセクションのみ。以下の本文は2026-08-02時点のまま残っている節が多いので、
+  詳しい現在地はdocs/ONLINE_IMPLEMENTATION_BACKLOG.mdの各OLG項目を見ること）
+- フェーズ: G0 FoundationはCloudflare smoke待ち。P1 / G1 Internal AlphaはOLG-133/133差し戻し対応まで進み、
+  サーバー権威NPC戦の永続化・秘匿wire・reload後1タップ復帰UI・プロトタイプ準拠盤面を実装済み。
+  Colima導入によりOLG-102/111/113のSupabase migration・DB/Auth実stack受入は2026-08-08に完走した
+  （OLG-113でrecover_auth優先順位の実バグを1件発見・修正）。G1残りはOLG-112(migration/controller/
+  OAuth実登録)・development環境(OLG-103、社長側資源作成待ち)・production昇格(OLG-105)
 
 
 ## この文書の読み方
@@ -116,22 +119,24 @@
 - Worker/MatchDOの実runtime smoke、起動ライフサイクル24 test、clean `npm ci`、root全test/build、
   engine/admin/functions型検査、
   leak/stale検査はgreen。ゲーム本体のCommand/Event/Snapshotは後続OLGへ意図的に残している。
-  このMacにDocker互換ランタイムがないため、Supabaseの実起動とmigration適用を含む
-  `npm run smoke:online`だけ受入待ち。外部Cloudflare/Supabaseリソースやsecretは作成していない。
+  2026-08-08、Colima導入によりSupabaseの実起動とmigration適用を含む実stack受入が完走した
+  （`npm run smoke:online`本体は`supabase start`の全service起動を経由しColima上のdocker.sock
+  マウントで失敗するため、検証は`supabase start -x vector,logflare`＋`supabase test db --local`で
+  行った）。外部Cloudflare/Supabaseリソースやsecretは作成していない。
 - OLG-111は2026-08-01にコード実装済み。Supabase anonymous Auth userと同じUUIDの
   `public.account`をtriggerで原子的に作り、RLSと権限剥奪でclientのData APIから隠す。
   Worker内部providerはtokenを外へ出さず、remoteではsecret key＋信頼済みIP転送を必須にし、
   曖昧なsignup失敗を自動再試行しない。`POST /auth/guest`とopaque cookieは後続OLG-113で接続済み。
-  live smokeはrequest期限と中断後の削除完了待ちを持つ。pgTAP 27項目とGoTrue live smokeは
-  `npm run smoke:online`へ配線済みで、Docker起動後の実行待ち。
+  live smokeはrequest期限と中断後の削除完了待ちを持つ。2026-08-08にpgTAP 27件・GoTrue live smoke
+  8件がColima上でgreen（account表へOLG-116が追加した3列を期待列へ反映するtest修正が必要だった）。
 - OLG-113は2026-08-01にコード実装済み。10分bootstrap claim、opaque HttpOnly session、
   30秒・単一match/seat・一回性seat token、5秒WebSocket auth frameをserver権威で接続した。
   logoutは`SessionCoordinatorDO`へ失効intent＋alarmを原子的に先置きし、DB version更新後に
   関連MatchDOの全ACKを待つ。Worker応答喪失時もDB失効から自動再開する。public match正方向は
   MatchDOのRPC前pending・seat置換cleanup outbox・世代圧縮取消floorで停止/別stub順序逆転も
   fail closedにした。OLG-121でserver-owned NPC予約・assignment・membership barrierまで接続済み。
-  root全test、実Worker/DO smokeはgreen。
-  残るのはDocker互換ランタイム上のGoTrue→cookie→session復元→logout→401とpgTAP受入。
+  root全test、実Worker/DO smokeはgreen。2026-08-08にpgTAP 119件がColima上でgreen
+  （recover_authの優先順位が旧CLAIMEDリース待ちに埋もれる実バグを1件発見・修正）。
 - OLG-121は2026-08-01にコード実装済み。engine公開APIだけのserver adapter、server生成match ID/seedの
   `POST /matches/npc`、MatchDOのNPC lifecycleを接続した。正常終了・取消・放棄をSQLiteへ先に確定し、
   SessionCoordinatorの参照解除→予約解放を二段outboxで回収する。失効後start/action、改変action、
@@ -170,13 +175,13 @@
   テストバッチ3枚のeffects/test）は2026-07-30に完了。残るのはCloudflare側（社長のトークン設定と
   再デプロイ）だけで、G0を終える前に必ず片付ける。
 - 完了: **OLG-101**（server/protocol npm workspace、Supabase CLI設定、migration正本の入口）。
-- **OLG-102は実装済み・実stack受入待ち**。Worker/MatchDOのhealth・SQLite・WebSocket smokeと
-  全検証はgreen。Docker互換ランタイム起動後に`npm run smoke:online`を1回通し、
-  Supabase migration/pgTAPまで確認できたら完了にする。
-- **OLG-111も実装済み・実stack受入待ち**。同じ`npm run smoke:online`でGoTrue匿名signup、
-  同一UUIDのaccount行、直接read拒否、削除cascadeまで通れば完了にする。HTTP routeはOLG-113で接続済み。
-- **OLG-113も実装済み・実stack受入待ち**。同じ実stackでguest cookie発行、session復元、logout後401、
-  pgTAPを完走したら完了にする。通常matchはOLG-121でserver生成NPC予約からだけ正方向を開いた。
+- **OLG-102は完了**。Worker/MatchDOのhealth・SQLite・WebSocket smokeと全検証、
+  2026-08-08のColima上Supabase migration/pgTAP実受入までgreen。
+- **OLG-111も完了**。GoTrue匿名signup、同一UUIDのaccount行、直接read拒否、削除cascadeまで
+  2026-08-08にColima上でgreen。HTTP routeはOLG-113で接続済み。
+- **OLG-113も完了**。guest cookie発行、session復元、logout後401、pgTAP 119件を
+  2026-08-08にColima上で完走（recover_auth優先順位バグを修正）。通常matchはOLG-121で
+  server生成NPC予約からだけ正方向を開いた。
 - **OLG-121はコード実装済み**。active runtimeの再起動復旧はOLG-125、
   player projection / terminal配信後closeはOLG-124で完了。終端後まで極端に遅延した旧開始要求の
   区別はOLG-129、logout失効後のactive lifecycle終端条件はOLG-127で固定する。

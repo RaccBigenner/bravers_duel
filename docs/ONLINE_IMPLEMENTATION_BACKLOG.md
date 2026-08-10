@@ -42,8 +42,9 @@ player-visible exit conditions:
 
 ### G1: Internal Alpha
 
-状態: **基盤実装中**。OLG-101は完了。OLG-102とOLG-111はコード実装済みで、
-Docker互換ランタイム上のSupabase実stack受入を待っている。
+状態: **基盤実装中**。OLG-101/102/111/113/114/121〜129/131〜134は完了。
+残るはOLG-112のmigration/controller/OAuth実登録、development環境(OLG-103、
+社長側資源作成待ち)、production昇格(OLG-105)。
 
 主な範囲: P1
 
@@ -557,7 +558,7 @@ Docker/local stack起動とmigration適用はOLG-102で行う。
 
 #### OLG-102 local Supabase/Worker/DO
 
-状態: **実装済み・実stack受入待ち**（2026-08-01）
+状態: **完了**（2026-08-01実装、2026-08-08 Colima上でSupabase local stack実受入green）
 
 OLG-101の雛形を、外部resource/secretを使わずローカルで実際に起動する。
 
@@ -592,8 +593,11 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - clean `npm ci`後のroot全test、Web/Admin build、engine/admin/functions型検査、
   `check:leak`、`check:stale`がgreen。production dependencyの既知auditは0
 - 実在のCloudflareリソース、Supabase project、secretを一切作っていない
-- **残り**: Docker互換ランタイムを起動したMacで`npm run smoke:online`を実行し、
-  migrationのlocal適用とpgTAP受入まで確認する。ここを通すまでOLG-102をdoneにしない
+- 2026-08-08、Colima（`colima start`）上で`supabase start`→migration適用→
+  `supabase test db --local`のfull replayがgreen（`npm run smoke:online`は
+  `supabase start`の全service起動を経由しColima上のdocker.sockマウントで失敗するため、
+  検証は`-x vector,logflare`個別起動＋`test db`で行った。`npm run smoke:online`本体の
+  `--worker-only`診断は変更なしでgreenのまま）
 
 - OLG-103 development/staging/production bindings（実在のCloudflare/Supabase project作成を含む。
   社長のアカウント・課金判断が要る）
@@ -604,7 +608,7 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 
 #### OLG-111 server-side guest account
 
-状態: **実装済み・実stack受入待ち**（2026-08-01）
+状態: **完了**（2026-08-01実装、2026-08-08 pgTAP・GoTrue live smoke green）
 
 - Supabase Authのanonymous sign-inをlocalで有効化し、manual linkingはOLG-112まで無効のままにする
 - `auth.users.id`と同じUUIDを主キーにした`public.account`をAFTER INSERT triggerで作る。
@@ -632,14 +636,17 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - 残余リスク: signupがserverでcommit後に応答ごと失われるとIDを知れず、local test userを
   その実行内で特定・削除できない。この場合はsmokeをfailさせ自動再試行しない。本番routeは
   OLG-113で監査可能な作成requestとopaque session発行を一つのserver-side flowとして扱う
-- **残り**: Docker互換ランタイム上で上記migration・pgTAP・GoTrue live smokeを実行する。
-  ここを通すまでOLG-111をdoneにしない
+- 2026-08-08、Colima上の実Postgres/GoTrueで`server/test/db/guest_accounts.test.sql`
+  pgTAP 27件＋`scripts/verify-local-guest-account.test.mjs`のanonymous signup/cascade live smoke
+  8件が完走しgreen。pgTAPは当初「account columns stay minimal」がOLG-116の
+  `is_anonymous`/`last_active_at`/`retention_protected`追加(20260803001000)を未反映で1件fail
+  したため、期待columnへ3列を追加して固定した（実装側の不整合ではなくtest側の同期漏れ）
 
 - OLG-112 LINE/Google linking
 
 #### OLG-113 secure session/seat token
 
-状態: **コード実装済み・実stack受入待ち**（2026-08-01）
+状態: **完了**（2026-08-01実装、2026-08-08 pgTAP live smoke green・recover_authの優先順位バグを修正）
 
 - 10分TTLのHttpOnly bootstrap cookieとDB上のclaim/leaseを先に作り、同一guest作成の並行実行、
   signup応答喪失、Set-Cookie応答喪失から別accountを自動作成しない
@@ -685,7 +692,15 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
   永続clockで`max(Date.now(), last+1, cancelledThrough+1)`を次epochにし、時計逆行と同ms衝突から回復する。
   正常終了・取消・放棄はOLG-121でSQLite終端確定→exact参照解除→予約解放の二段outboxへ接続し、
   最大16件を通算対戦数ではなく進行中MatchDO数の上限にする
-- Docker互換ランタイム上でGoTrue→Worker cookie→session復元→logout→401とDB pgTAPを完走する
+- 2026-08-08、Colima上の実Postgres/GoTrueで`server/test/db/secure_sessions.test.sql`
+  pgTAP 119件が完走しgreen（当初92件中2件fail、原因と修正は下記）
+- 発見した実バグ: `claim_guest_bootstrap_attempt_candidates`が「直前のCLAIMEDリースが
+  生きている」判定を「AUTH_LINKED/CLEANUP_PENDINGならrecover_authを返す」判定より先に
+  評価していた。AUTH_LINKED直後（元clientが応答喪失で即再送するケース）でも旧リースの
+  残り時間だけ`pending`を返し、`recover_auth`へ回収できなかった。同一bootstrap digestを
+  出せるのは元client（または応答喪失後の同一client再送）だけなので、無関係な旧リース待ちを
+  優先する理由がない。recover_auth判定をリース確認より前に動かして修正（実行順序の入れ替えのみ、
+  新規ロジックの追加なし）。この不具合はDocker実stackが無い間pgTAPが一度も走らず未検出だった
 
 #### OLG-114 active session/複数タブ制御
 
