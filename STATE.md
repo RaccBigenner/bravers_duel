@@ -1,11 +1,13 @@
 # STATE — BRAVER'S DUEL
 
-- 最終更新: 2026-08-07
+- 最終更新: 2026-08-11
 - フェーズ: G0 FoundationはCloudflare smoke待ち。P1 / G1 Internal AlphaはOLG-133まで進み、
   サーバー権威NPC戦の永続化・秘匿wire・reload後1タップ復帰UIを実装済み。Docker互換ランタイム待ちで
   OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完。
-  G1のDocker待ちと並行して、8/26期限のG2 Collection Closed Beta（P2: 所持/BP/ショップ）へ着手開始。
-  OLG-200（ownership/BP append-only ledger）をコード実装済み（実stack受入待ち、詳細は「オンライン基盤の現在地」）。
+  G1のDocker待ちと並行して、8/26期限のG2 Collection Closed Beta（P2: 所持/BP/ショップ）へ着手中。
+  OLG-200（ownership/BP台帳）・OLG-202（初回無償starter+デッキ箱UI）・OLG-203（追加starter購入）・
+  OLG-204（booster開封）・OLG-206（試合報酬計算）をコード実装済み（実stack受入待ち、
+  詳細は「オンライン基盤の現在地」）。
 
 
 ## この文書の読み方
@@ -44,7 +46,7 @@
 |---|---|---|
 | G0 Foundation | **進行中** | 既存ゲーム/デッキを壊さず、formatとversionが固定され、新弾が本番の安全な経路からカード一覧・デッキ・NPC戦へ届く |
 | G1 Internal Alpha | **基盤実装中** | ゲスト開始→サーバー権威NPC戦→reload復帰→結果確定→アカウント保護を完走できる |
-| G2 Collection Closed Beta | 未着手 | 招待者が無償starter、BP、5枚pack、所持/デッキ、固定価格NPCシングルを完走できる |
+| G2 Collection Closed Beta | **着手中** | 招待者が無償starter、BP、5枚pack、所持/デッキ、固定価格NPCシングルを完走できる |
 | G3 PvP Closed Beta | 未着手 | 招待ルーム戦、再接続、秘匿情報を守る招待観戦を2台の実機で完走できる |
 | G4 Public Online Beta | 未着手 | 無料公開でデュエルスペース、待機状況つきクイック、レート、問い合わせを安全に使える |
 | G5 Community Release | 未着手 | 制裁運用を伴うCH chat、block/report、秘匿情報を守る公開観戦を開放できる |
@@ -245,7 +247,28 @@
   （`server/src/http/collectionController.ts`）。catalogはsession解決なしでFetch Metadataだけ、
   claimはOLG-113と同じsession cookie解決を経てledger storeへ委譲する。vitest 9件
   （`server/test/collectionController.test.ts`）を追加、root `npm test`緑（server 326 test）。
-  Web UI（starter選択画面）とOLG-203以降（追加starter・booster・NPC買取）はまだ未着手。
+  Web UI（starter選択画面）はデッキ箱UIとして完了済み（別項目参照）。
+  **OLG-203（追加starter購入1200 BP）・OLG-204（5枚booster開封150 BP）を2026-08-11にコード実装済み**。
+  排出テーブルと天井(pity) state machineは`engine/src/boosterPack.ts`が版付き純粋関数として持つ
+  （`PACK_DEFINITION_ID`/`PACK_DEFINITION_VERSION`。C/UC枠×3、UC以上枠×1、R以上枠×1、
+  10パック以内にSR以上を1枚保証。NPC買取価格表(OLG-209決定値)からの期待清算額を
+  `expectedPackPayoutBp`/`expectedPackCycleEconomics`で自動検査し、NORMAL 53.8 BP・PITY 59.5 BP・
+  1cycle平均約54 BPのいずれも60 BP hard cap以下）。天井counterと抽選結果の永続化は
+  `server/migrations/20260811090000_booster_pack_order.sql`の`pack_pity_counter`+`pack_order`と
+  `reserve_pack_order`/`finalize_pack_order` RPC。reserveが今のcounterからNORMAL/PITYを固定し、
+  finalizeがreserve時点のcounterからのcompare-and-setで結果とcounter更新を確定するため、
+  同じ`Idempotency-Key`の再送は抽選をやり直さず、他の注文が割り込んでいた場合は
+  `stale_pity_state`でreserveからやり直す（最大5回）。`server/src/ledger/starterPurchase.ts`
+  （1200 BP、何回でも購入可、`obtained_via = 'STARTER_PURCHASE'`で`onboarding_bound`なし）と
+  `server/src/ledger/boosterIssuance.ts`（150 BP、BP先行debit→reserve→CSPRNG draw→finalize→
+  card_instance発行の順で、残高不足なら天井counterに触れず終わる）がOLG-200の
+  `recordBpTransaction`/`issueCardInstance`を組み合わせる。HTTP route
+  `POST /me/starter/purchase`・`POST /me/booster/open`（`server/src/http/shopController.ts`、
+  どちらも`Idempotency-Key`ヘッダー必須）。vitest 49件を追加、root `npm test`緑
+  （server 359 test、engine 267 test）。既知の要判断事項: golden deckの中身次第で
+  STARTER_SLASH(買取総額1092 BP)・STARTER_FROST(652 BP)が「購入→即売却で600 BP以下」の
+  基準を超える（質問箱2026-08-11登録、NPC買取(OLG-208)未実装のため今は実害なし）。
+  Web UI（購入/開封画面）とOLG-207以降（deck保存・NPCシングル市場）はまだ未着手。
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）
