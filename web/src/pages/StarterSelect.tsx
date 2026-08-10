@@ -8,7 +8,9 @@
  */
 import { cardByPrintingId, type Card, type PrintingId } from '@bravers/engine';
 import { useEffect, useState } from 'react';
+import { playSfx } from '../battle/sfx';
 import { CardFrame } from '../CardFrame';
+import { attributeColor, pickCoverCharacter } from '../cardAssets';
 import {
   BrowserCollectionTransport,
   CollectionTransportError,
@@ -76,11 +78,11 @@ function claimErrorMessage(error: unknown, starters: StarterCatalogEntry[]): { m
   return { message: '受け取りに失敗しました。もう一度お試しください。', retryable: true };
 }
 
-/** スターター1個の中身をカードごとに集計してプレビュー表示する */
-function StarterContentsPreview({ contents }: { contents: StarterCatalogEntry['contents'] }) {
-  const total = contents.reduce((sum, c) => sum + c.count, 0);
+/** スターター1個の中身をカードごとに集計してプレビュー表示する（受け取り前に全部見られる） */
+function StarterContentsPreview({ contents, total }: { contents: StarterCatalogEntry['contents']; total: number }) {
   return (
-    <div className="starter-contents">
+    <details className="starter-contents" open>
+      <summary className="starter-contents-summary">箱を開けて中身を全部見る（全{total}枚）</summary>
       <div className="starter-contents-grid">
         {contents.map((entry) => {
           const card = safeCardByPrintingId(entry.printingId);
@@ -92,9 +94,17 @@ function StarterContentsPreview({ contents }: { contents: StarterCatalogEntry['c
           );
         })}
       </div>
-      <p className="starter-contents-total">全{total}枚</p>
-    </div>
+    </details>
   );
+}
+
+/** スターターの中身から「箱の表紙」に出すキャラクターと、そこから決める装飾色 */
+function starterCover(contents: StarterCatalogEntry['contents']): { cover: Card | null; color: readonly [string, string] } {
+  const cards = contents
+    .map((entry) => safeCardByPrintingId(entry.printingId))
+    .filter((c): c is Card => c !== null);
+  const cover = pickCoverCharacter(cards);
+  return { cover, color: attributeColor(cover?.attribute[0]) };
 }
 
 export function StarterSelect({
@@ -134,6 +144,7 @@ export function StarterSelect({
   }, [collectionTransport, reloadNonce]);
 
   const requestClaim = (starter: StarterCatalogEntry) => {
+    playSfx('se_card', 0.35);
     setClaim({ kind: 'confirming', starter });
   };
 
@@ -143,6 +154,7 @@ export function StarterSelect({
     void collectionTransport
       .claimStarter(starter.starterId, controller.signal)
       .then((result) => {
+        playSfx('se_play', 0.45);
         setClaim({ kind: 'success', result });
         onClaimed?.(result);
       })
@@ -188,21 +200,49 @@ export function StarterSelect({
 
         {catalog.kind === 'ready' && (
           <div className="starter-grid">
-            {catalog.starters.map((starter) => (
-              <div className="starter-card" key={starter.starterId}>
-                <h2 className="starter-name">{starter.name}</h2>
-                <p className="starter-playstyle">{starter.playstyle}</p>
-                <p className="starter-summary">{starter.summary}</p>
-                <StarterContentsPreview contents={starter.contents} />
-                <button
-                  className="big-btn primary starter-select-btn"
-                  onClick={() => requestClaim(starter)}
-                  disabled={busy}
+            {catalog.starters.map((starter, i) => {
+              const total = starter.contents.reduce((sum, c) => sum + c.count, 0);
+              const { cover, color } = starterCover(starter.contents);
+              const [accent, accentDark] = color;
+              return (
+                <div
+                  className="starter-box"
+                  key={starter.starterId}
+                  style={
+                    {
+                      animationDelay: `${i * 70}ms`,
+                      '--box-accent': accent,
+                      '--box-accent-dark': accentDark,
+                    } as React.CSSProperties
+                  }
                 >
-                  これに決める
-                </button>
-              </div>
-            ))}
+                  <div className="starter-box-case">
+                    <div className="starter-box-art">
+                      {cover ? (
+                        <CardFrame card={cover} width={132} />
+                      ) : (
+                        <div className="starter-content-unknown">?</div>
+                      )}
+                    </div>
+                    <div className="starter-box-plate">
+                      <h2 className="starter-name">{starter.name}</h2>
+                      <p className="starter-playstyle">{starter.playstyle}</p>
+                      <p className="starter-summary">{starter.summary}</p>
+                    </div>
+                  </div>
+
+                  <StarterContentsPreview contents={starter.contents} total={total} />
+
+                  <button
+                    className="big-btn primary starter-select-btn"
+                    onClick={() => requestClaim(starter)}
+                    disabled={busy}
+                  >
+                    これに決める
+                  </button>
+                </div>
+              );
+            })}
           </div>
         )}
       </main>
