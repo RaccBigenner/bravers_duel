@@ -1534,9 +1534,10 @@ export class MatchDO extends DurableObject<Env> {
       throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
     }
     return this.withOperationLock(async () => {
-      let lifecycle = this.requireBattleLifecycle(input.principal, false);
+      const seat = this.resolveActingSeat(input.principal);
+      let lifecycle = this.requireBattleLifecycle(input.principal, false, seat);
       if (lifecycle.lifecycle_state === 'cancelled') {
-        const stored = this.lifecycleFromRow(lifecycle);
+        const stored = this.lifecycleFromRow(lifecycle, seat);
         if (stored.terminalResult?.kind === 'cancelled' && stored.terminalResult.reason === input.reason) {
           return stored;
         }
@@ -1568,7 +1569,7 @@ export class MatchDO extends DurableObject<Env> {
         appliedActions: status?.appliedActions ?? null,
       });
       await this.deliverLifecycleTerminalProjection(authenticatedSockets, lifecycle);
-      return this.lifecycleFromRow(lifecycle);
+      return this.lifecycleFromRow(lifecycle, seat);
     });
   }
 
@@ -1589,7 +1590,7 @@ export class MatchDO extends DurableObject<Env> {
       const actingSeat = this.resolveActingSeat(input.principal);
       let lifecycle = this.requireBattleLifecycle(input.principal, true, actingSeat);
       if (lifecycle.lifecycle_state === 'abandoned') {
-        const stored = this.lifecycleFromRow(lifecycle);
+        const stored = this.lifecycleFromRow(lifecycle, actingSeat);
         if (stored.terminalResult?.kind === 'abandoned' && stored.terminalResult.reason === input.reason) {
           return stored;
         }
@@ -1625,7 +1626,7 @@ export class MatchDO extends DurableObject<Env> {
         appliedActions: status.appliedActions,
       });
       await this.deliverLifecycleTerminalProjection(authenticatedSockets, lifecycle);
-      return this.lifecycleFromRow(lifecycle);
+      return this.lifecycleFromRow(lifecycle, actingSeat);
     });
   }
 
@@ -2395,14 +2396,14 @@ export class MatchDO extends DurableObject<Env> {
     attachment: AuthenticatedAttachment,
   ): lifecycle is BattleLifecycleRow {
     if (!lifecycle) return false;
-    const stored = this.lifecycleFromRow(lifecycle);
+    const stored = this.lifecycleFromRow(lifecycle, attachment.seatId);
     return (
       stored.state !== 'provisioning' &&
       stored.state !== 'active' &&
       stored.assignmentVersion !== null &&
       stored.assignmentVersion === attachment.assignmentVersion &&
       stored.seatId === attachment.seatId &&
-      samePrincipal(lifecycle, attachment)
+      samePrincipal(lifecycle, attachment, attachment.seatId)
     );
   }
 
@@ -2424,6 +2425,19 @@ export class MatchDO extends DurableObject<Env> {
     });
   }
 
+  /**
+   * OLG-302で判明した既知の残課題: このメソッドはplayer-1のsocketしか捕捉しない
+   * （lifecycleFromRowを既定のplayer-1のまま呼んでいる）。PvPのterminal push
+   * （cancel/abandon直後にdeliverLifecycleTerminalProjectionへ渡す配信先）はplayer-2の
+   * socketを含められないため、player-2はterminal projectionをここでは受け取れず
+   * reconnect/recovery read（getNpcBattlePublicResult等、OLG-302で修正済み）経由での
+   * 取得に頼る。ここを単純にplayer-2も含めるよう広げると、
+   * deliverLifecycleTerminalProjectionが「captured[0]のattachmentから作った1つの
+   * projectionを全recipientへ配信する」実装のため、player-1視点のprojection
+   * （相手の手札等）がplayer-2のsocketへ配信される実データ漏洩を新たに作る。
+   * 正しい修正はseat別にprojectionを組み立てて配信先ごとに出し分けることで、
+   * OLG-303（reconnect/複数tab）側で本腰を入れて設計する。
+   */
   private captureLifecycleAuthenticatedSockets(
     lifecycle: BattleLifecycleRow,
   ): Array<{ socket: WebSocket; attachment: AuthenticatedAttachment }> {
@@ -2480,14 +2494,14 @@ export class MatchDO extends DurableObject<Env> {
     attachment: AuthenticatedAttachment,
     lifecycleRow: BattleLifecycleRow,
   ): MatchPlayerProjection {
-    const lifecycle = this.lifecycleFromRow(lifecycleRow);
+    const lifecycle = this.lifecycleFromRow(lifecycleRow, attachment.seatId);
     const matchId = parseMatchId(this.ctx.id.name);
     if (
       !matchId ||
       lifecycle.matchId !== matchId ||
       lifecycle.seatId !== attachment.seatId ||
       lifecycle.assignmentVersion !== attachment.assignmentVersion ||
-      !samePrincipal(lifecycleRow, attachment) ||
+      !samePrincipal(lifecycleRow, attachment, attachment.seatId) ||
       !this.battleProjectionCheckpoint ||
       this.battleProjectionCheckpoint.stepCount !== this.battleSteps.length
     ) {
