@@ -4674,4 +4674,89 @@ describe('OLG-301 MatchDO PvP core', () => {
       winner: NPC_PLAYER,
     });
   });
+
+  it('OLG-302: player-2は自分のseat tokenで実接続しauthenticateできる（相手固定の projection ではない）', async () => {
+    const battle = await startPvpBattleFor();
+    const issuedP2 = await battle.stub.issueSeatToken(battle.player2);
+    expect(issuedP2.state).toBe('issued');
+    if (issuedP2.state !== 'issued') throw new Error('Expected issued seat token for player-2');
+
+    const socket2 = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    const proj2 = await authenticateBattle(socket2, issuedP2.seatToken);
+    expect(proj2.projection.viewerSeat).toBe('player-2');
+    expect(proj2.projection.viewerPlayer).toBe(NPC_PLAYER);
+    socket2.close(1000, 'done');
+  });
+
+  it('OLG-302: 両seatが同時接続しても互いの隠しカードID・principal・rng内部情報が相手のwire frameへ漏れない', async () => {
+    const battle = await startPvpBattleFor();
+    const issuedP1 = await battle.stub.issueSeatToken(battle.player1);
+    const issuedP2 = await battle.stub.issueSeatToken(battle.player2);
+    if (issuedP1.state !== 'issued' || issuedP2.state !== 'issued') {
+      throw new Error('Expected issued seat tokens for both seats');
+    }
+
+    const socket1 = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    const socket2 = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    const proj1 = await authenticateBattle(socket1, issuedP1.seatToken);
+    const proj2 = await authenticateBattle(socket2, issuedP2.seatToken);
+
+    expect(proj1.projection.viewerSeat).toBe('player-1');
+    expect(proj1.projection.viewerPlayer).toBe(HUMAN_PLAYER);
+    expect(proj2.projection.viewerSeat).toBe('player-2');
+    expect(proj2.projection.viewerPlayer).toBe(NPC_PLAYER);
+
+    const snapshot = (await battle.stub.getNpcBattleSnapshot(
+      battle.player1,
+    )) as unknown as AuthoritativeBattleSnapshot;
+    const p1HiddenIds = [
+      ...snapshot.battleCards.players[HUMAN_PLAYER].hand,
+      ...snapshot.battleCards.players[HUMAN_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    const p2HiddenIds = [
+      ...snapshot.battleCards.players[NPC_PLAYER].hand,
+      ...snapshot.battleCards.players[NPC_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    expect(p1HiddenIds.length).toBeGreaterThan(0);
+    expect(p2HiddenIds.length).toBeGreaterThan(0);
+
+    const encoded1 = JSON.stringify(proj1);
+    const encoded2 = JSON.stringify(proj2);
+    // 自分側のwire frameに相手の非公開カードIDが出てはいけない。
+    for (const id of p2HiddenIds) expect(encoded1).not.toContain(id);
+    for (const id of p1HiddenIds) expect(encoded2).not.toContain(id);
+    // どちらの相手のaccountId/sessionIdもwire frameへ出てはいけない。
+    expect(encoded1).not.toContain(battle.player2.accountId);
+    expect(encoded1).not.toContain(battle.player2.sessionId);
+    expect(encoded2).not.toContain(battle.player1.accountId);
+    expect(encoded2).not.toContain(battle.player1.sessionId);
+    for (const forbiddenKey of ['seed', 'rngState', 'header', 'stateHash', 'steps']) {
+      expect(encoded1).not.toContain(`"${forbiddenKey}"`);
+      expect(encoded2).not.toContain(`"${forbiddenKey}"`);
+    }
+
+    socket1.close(1000, 'done');
+    socket2.close(1000, 'done');
+  });
+
+  it('OLG-302: player-2はabandonNpcBattle/cancelNpcBattleの戻り値でも自分自身のprincipal/seatIdを受け取る（player-1固定で漏れない）', async () => {
+    const battle = await startPvpBattleFor();
+    const abandoned = await battle.stub.abandonNpcBattle({
+      principal: battle.player2,
+      reason: 'player_abandoned',
+    });
+    expect(abandoned.seatId).toBe('player-2');
+    expect(abandoned.principal).toEqual(battle.player2);
+    expect(abandoned.principal.accountId).not.toBe(battle.player1.accountId);
+  });
+
+  it('OLG-302: player-2はgetNpcBattleLifecycle/Result/PublicResultを自分のprincipalで呼べる（player-1固定でACCESS_DENIEDにならない）', async () => {
+    const battle = await startPvpBattleFor();
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player2);
+    expect(lifecycle.seatId).toBe('player-2');
+    expect(lifecycle.principal).toEqual(battle.player2);
+
+    await expect(battle.stub.getNpcBattleResult(battle.player2)).resolves.toBeNull();
+    await expect(battle.stub.getNpcBattlePublicResult(battle.player2)).resolves.toBeNull();
+  });
 });
