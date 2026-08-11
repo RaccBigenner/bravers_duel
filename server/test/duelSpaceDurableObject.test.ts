@@ -3,14 +3,16 @@ import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import {
   DUEL_SPACE_PRESENCE_TTL_MS,
-  DUEL_SPACE_DEFAULT_ID,
   type DuelSpaceDO,
 } from '../src/duelspace/duelSpaceDurableObject';
 
 type DuelSpaceStub = DurableObjectStub<DuelSpaceDO>;
 
-function duelSpace(): DuelSpaceStub {
-  return env.DUEL_SPACE_DO.get(env.DUEL_SPACE_DO.idFromName(DUEL_SPACE_DEFAULT_ID));
+// 本番は`DUEL_SPACE_DEFAULT_ID`固定の単一スペースだが、DO自体はnameを検証しない
+// （単一インスタンス運用のため、Roomのようなname衝突対策が不要）。testはtestごとに
+// 別nameを使い、DO storageがtest間で共有され続けないようにする。
+function duelSpace(name = crypto.randomUUID()): DuelSpaceStub {
+  return env.DUEL_SPACE_DO.get(env.DUEL_SPACE_DO.idFromName(name));
 }
 
 describe('OLG-400 DuelSpaceDO', () => {
@@ -62,18 +64,32 @@ describe('OLG-400 DuelSpaceDO', () => {
     const afterSelf = await stub.enter({ accountId: self });
     expect(afterSelf.actors.some((actor) => actor.actorKind === 'player')).toBe(false);
 
-    const afterOther = await stub.enter({ accountId: other });
-    const playerActors = afterOther.actors.filter((actor) => actor.actorKind === 'player');
-    expect(playerActors).toHaveLength(1);
-    expect(playerActors[0]!.actorId).toMatch(/^player-[0-9a-f]{8}$/);
-    expect(playerActors[0]!.displayName).not.toContain(self);
-    expect(playerActors[0]!.displayName).not.toContain(other);
-    expect(playerActors[0]!.status).toBe('open');
-    expect(playerActors[0]!.interactions).toEqual([]);
+    // otherがenterした時点でself+otherの2人が在室。otherの視点は自分自身(other)を除外し、
+    // selfの匿名actorだけが見える。
+    const seenByOther = await stub.enter({ accountId: other });
+    const selfAsSeenByOther = seenByOther.actors.filter((actor) => actor.actorKind === 'player');
+    expect(selfAsSeenByOther).toHaveLength(1);
+    const selfActor = selfAsSeenByOther[0]!;
+    expect(selfActor.actorId).toMatch(/^player-[0-9a-f]{8}$/);
+    expect(selfActor.displayName).not.toContain(self);
+    expect(selfActor.displayName).not.toContain(other);
+    expect(selfActor.status).toBe('open');
+    expect(selfActor.interactions).toEqual([]);
 
-    // 自分自身から見た自分自身も、他人視点でも、常にplayer一覧から除外される。
-    const again = await stub.enter({ accountId: self });
-    expect(again.actors.some((actor) => actor.actorKind === 'player')).toBe(false);
+    // selfが再度enterすると、自分自身(self)は除外され、otherの匿名actorだけが見える。
+    const seenBySelf = await stub.enter({ accountId: self });
+    const otherAsSeenBySelf = seenBySelf.actors.filter((actor) => actor.actorKind === 'player');
+    expect(otherAsSeenBySelf).toHaveLength(1);
+    const otherActor = otherAsSeenBySelf[0]!;
+
+    // self≠otherなので異なるaccountIdは異なる匿名actorIdになる。
+    expect(otherActor.actorId).not.toBe(selfActor.actorId);
+
+    // 同じaccountId(other)は常に同じactorId/表示名になる（決定的導出）。再度otherがenterしても
+    // 自分自身は除外されたままselfの匿名actorが変わらないことで間接的に確認する。
+    const seenByOtherAgain = await stub.enter({ accountId: other });
+    const selfAsSeenByOtherAgain = seenByOtherAgain.actors.filter((actor) => actor.actorKind === 'player');
+    expect(selfAsSeenByOtherAgain).toEqual([selfActor]);
   });
 
   it('leaveすると即座にplayer一覧から消える', async () => {
