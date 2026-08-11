@@ -464,6 +464,39 @@ describe('OLG-121 engine battle adapter', () => {
     expect(saved.initialBattleCards).toEqual(beforeAction.initialBattleCards);
   });
 
+  it('OLG-301: PvP(createPvp)もrestoreFromHistoryで復旧できる（player-2の手番で止まっても正当）', () => {
+    // 回帰テスト: restoreFromHistoryはNPC戦専用の検査(mode==='npc'固定・manualFor
+    // ===HUMAN_PLAYER固定・再演後は必ずhuman側の手番か終局)をそのままpvpにも適用しており、
+    // PvP対戦のMatchDO再hydrate(=DO再起動/reload後の再接続)が必ずMATCH_BATTLE_STATE_INVALID
+    // で落ちていた(実機検証で発見)。createPvp/assertRuntimeと同じmode分岐に揃えて修正した。
+    const npcInput = g1NpcBattleInput(7);
+    const pvpInput = { seed: npcInput.seed, versions: npcInput.versions, decks: npcInput.decks };
+    const original = EngineBattleAdapter.createPvp(pvpInput, sequentialBattleCardIds());
+    const beforeAction = original.authoritativeSnapshot();
+    const actingBefore = actingPlayer(beforeAction.state);
+    const engineAction = legalActions(beforeAction.state)[0];
+    if (!engineAction) throw new Error('Expected legal action for pvp replay fixture');
+    const action = matchActionFromEngineAction(
+      beforeAction.state,
+      beforeAction.battleCards,
+      actingBefore,
+      engineAction,
+    );
+    original.applyActorAction(actingBefore, action);
+    const saved = original.authoritativeSnapshot();
+
+    const restored = EngineBattleAdapter.restoreFromHistory({
+      header: saved.header,
+      initialBattleCards: saved.initialBattleCards,
+      initialIdentityHash: saved.initialIdentityHash,
+      steps: saved.steps,
+    });
+    expect(restored.authoritativeSnapshot()).toEqual(saved);
+    expect(restored.commandRevision()).toBe(original.commandRevision());
+    expect(saved.header.mode).toBe('pvp');
+    expect(saved.header.manualFor).toBeNull();
+  });
+
   it('履歴復旧は初期ID配置・hash・stable stepの改変をfail closedにする', () => {
     const original = EngineBattleAdapter.create(
       g1NpcBattleInput(42),

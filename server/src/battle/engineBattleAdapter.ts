@@ -1541,7 +1541,14 @@ export class EngineBattleAdapter {
   /**
    * 初期ID配置とstable stepからruntimeを再演する。CSPRNG再採番と自動NPC pumpは行わない。
    * OLG-125ではこの結果を同一transactionのcurrent snapshot/hashと照合してから復旧する。
-   * NPC戦専用（mode==='npc'固定）。PvPの復旧はOLG-303以降のスコープ。
+   *
+   * OLG-301: NPC戦(mode==='npc')・PvP戦(mode==='pvp')の両対応。分岐点はcreatePvp/
+   * assertRuntimeと同じ3点だけ: ①manualFor(npcはHUMAN_PLAYER固定、pvpはnull固定)、
+   * ②step再演時のsource/player対応(npcはhuman→HUMAN_PLAYER/npc→NPC_PLAYERの固定対応、
+   * pvpは両player-1/player-2ともsource:'human'で player は自由)、③再演後の手番検査
+   * (npcはNPC自動pumpを含む1 transactionなので必ずhuman側の手番か終局で止まる。
+   * pvpは自動pumpが無いためどちらの手番で止まっても正当)。それ以外の検査は従来通り
+   * 両modeで共通(mode別に分けるとNPC戦の既存挙動が変わるリスクがあるため最小差分に留める)。
    */
   static restoreFromHistory(rawInput: unknown): EngineBattleAdapter {
     let input: RestoreNpcBattleHistoryInput;
@@ -1565,12 +1572,13 @@ export class EngineBattleAdapter {
     } catch {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
     }
+    const isPvp = input.header.mode === 'pvp';
     if (
       !validSeed(input.header.seed) ||
       !validDeckPair(input.header.decks) ||
-      input.header.mode !== 'npc' ||
+      (input.header.mode !== 'npc' && !isPvp) ||
       input.header.humanPlayer !== HUMAN_PLAYER ||
-      input.header.manualFor !== HUMAN_PLAYER ||
+      (isPvp ? input.header.manualFor !== null : input.header.manualFor !== HUMAN_PLAYER) ||
       input.header.firstPlayerFromSeed !== true
     ) {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
@@ -1582,10 +1590,11 @@ export class EngineBattleAdapter {
 
     let state: BattleState;
     try {
-      state = createBattle(cloneDecks(input.header.decks), input.header.seed, {
-        format,
-        manualFor: HUMAN_PLAYER,
-      });
+      state = createBattle(
+        cloneDecks(input.header.decks),
+        input.header.seed,
+        isPvp ? { format } : { format, manualFor: HUMAN_PLAYER },
+      );
     } catch {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
     }
@@ -1606,6 +1615,7 @@ export class EngineBattleAdapter {
       structuredClone(initialBattleCards),
       catalog,
       [],
+      isPvp ? 'pvp' : 'npc',
     );
 
     for (const [sequence, expected] of input.steps.entries()) {
@@ -1615,8 +1625,10 @@ export class EngineBattleAdapter {
         expected.sequence !== sequence ||
         !playerValue(expected.player) ||
         (expected.source !== 'human' && expected.source !== 'npc') ||
-        (expected.source === 'human' && expected.player !== HUMAN_PLAYER) ||
-        (expected.source === 'npc' && expected.player !== NPC_PLAYER) ||
+        (isPvp
+          ? expected.source !== 'human'
+          : (expected.source === 'human' && expected.player !== HUMAN_PLAYER) ||
+            (expected.source === 'npc' && expected.player !== NPC_PLAYER)) ||
         typeof expected.stateHash !== 'string' ||
         typeof expected.identityHash !== 'string' ||
         !Array.isArray(expected.events) ||
@@ -1646,8 +1658,9 @@ export class EngineBattleAdapter {
         throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
       }
     }
-    // create/applyはNPC pump全体を1 transactionに含めるため、途中prefixは復旧点にならない。
-    if (state.phase !== 'finished' && actingPlayer(state) !== HUMAN_PLAYER) {
+    // create/applyはNPC pump全体を1 transactionに含めるため、途中prefixは復旧点にならない
+    // (npc戦だけの制約。pvpはNPC自動pumpが無いためどちらの手番で止まっても正当)。
+    if (!isPvp && state.phase !== 'finished' && actingPlayer(state) !== HUMAN_PLAYER) {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
     }
     adapter.assertRuntime();
