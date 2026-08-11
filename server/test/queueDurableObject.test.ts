@@ -136,6 +136,45 @@ describe('OLG-402 QueueDO', () => {
     expect(stillMatched.state).toBe('matched');
   });
 
+  it('statusは自分以外の有効な待機者がいなければnone、いればavailableを返す', async () => {
+    const emptyStub = queue('status-empty');
+    await expect(emptyStub.status(principal())).resolves.toEqual({ presence: 'none' });
+
+    const soloStub = queue('status-solo');
+    const alone = principal();
+    await soloStub.join(alone);
+    // 自分しか並んでいなければ引き続きnone(自分自身とは組まれないため)。
+    await expect(soloStub.status(alone)).resolves.toEqual({ presence: 'none' });
+    // 別のaccountIdから見れば、待機中のaloneが「相手」として見える。
+    await expect(soloStub.status(principal())).resolves.toEqual({ presence: 'available' });
+  });
+
+  it('statusは組まれた後(matches)の相手をwaitingとしてカウントしない', async () => {
+    const stub = queue('status-after-match');
+    const first = principal();
+    const second = principal();
+    await stub.join(first);
+    await stub.join(second);
+    const third = principal();
+    await expect(stub.status(third)).resolves.toEqual({ presence: 'none' });
+  });
+
+  it('statusは5秒程度キャッシュし、その間の新規待機者を即座には反映しない', async () => {
+    const stub = queue('status-cache');
+    const viewer = principal();
+    await expect(stub.status(viewer)).resolves.toEqual({ presence: 'none' });
+
+    const newcomer = principal();
+    await stub.join(newcomer);
+    // キャッシュ有効期間内は直前の計算結果(none)を返す。
+    await expect(stub.status(viewer)).resolves.toEqual({ presence: 'none' });
+
+    await runInDurableObject(stub, async (instance) => {
+      (instance as unknown as { statusCache: { computedAtEpochMs: number } | null }).statusCache = null;
+    });
+    await expect(stub.status(viewer)).resolves.toEqual({ presence: 'available' });
+  });
+
   it('TTLを過ぎた待機者は次のjoinで棚卸しされ、組み合わせ対象から外れる', async () => {
     const stub = queue('stale-waiting');
     const stale = principal();

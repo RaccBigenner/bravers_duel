@@ -11,7 +11,11 @@ import {
   type QueueAccessBindings,
   type QueueAccessDependencies,
 } from '../src/http/queueAccessController';
-import type { QueueCoordinatorPort, QueueJoinResult } from '../src/queue/queueDurableObject';
+import type {
+  QueueCoordinatorPort,
+  QueueJoinResult,
+  QueueStatusResult,
+} from '../src/queue/queueDurableObject';
 
 const ORIGIN = 'http://127.0.0.1:8787';
 const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
@@ -78,11 +82,16 @@ const MATCHED_RESULT: QueueJoinResult = {
   seat: 'second',
 };
 
-function testFlow(store = fakeStore(), joinResult: QueueJoinResult = WAITING_RESULT) {
+function testFlow(
+  store = fakeStore(),
+  joinResult: QueueJoinResult = WAITING_RESULT,
+  statusResult: QueueStatusResult = { presence: 'none' },
+) {
   const createStore = vi.fn((_credential: SessionStoreCredential, _signal: AbortSignal) => store);
   const join = vi.fn(async (): Promise<QueueJoinResult> => joinResult);
   const cancel = vi.fn(async () => ({ state: 'cancelled' }) as const);
-  const port = { join, cancel } as unknown as QueueCoordinatorPort;
+  const status = vi.fn(async (): Promise<QueueStatusResult> => statusResult);
+  const port = { join, cancel, status } as unknown as QueueCoordinatorPort;
   const queueStub = vi.fn((_bindings: QueueAccessBindings) => port);
   const dependencies = { createStore, queueStub } satisfies QueueAccessDependencies;
 
@@ -91,6 +100,7 @@ function testFlow(store = fakeStore(), joinResult: QueueJoinResult = WAITING_RES
     createStore,
     join,
     cancel,
+    status,
     queueStub,
   };
 }
@@ -217,6 +227,36 @@ describe('OLG-402 queue access controller', () => {
       sessionId: SESSION_ID,
       sessionVersion: 3,
     });
+  });
+
+  it('POST /queue/statusはpresenceを返す(none/available)', async () => {
+    const noneFlow = testFlow(fakeStore(), WAITING_RESULT, { presence: 'none' });
+    const noneResponse = await noneFlow.handle(
+      req({ path: '/queue/status', cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(noneResponse?.status).toBe(200);
+    expectPrivateNoStore(noneResponse);
+    expect(await noneResponse?.json()).toEqual({ type: 'queueStatus', presence: 'none' });
+    expect(noneFlow.status).toHaveBeenCalledWith({
+      accountId: ACCOUNT_ID,
+      sessionId: SESSION_ID,
+      sessionVersion: 3,
+    });
+
+    const availableFlow = testFlow(fakeStore(), WAITING_RESULT, { presence: 'available' });
+    const availableResponse = await availableFlow.handle(
+      req({ path: '/queue/status', cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(await availableResponse?.json()).toEqual({ type: 'queueStatus', presence: 'available' });
+  });
+
+  it('POST /queue/statusもsessionが無ければ401を返す', async () => {
+    const flow = testFlow();
+    const response = await flow.handle(req({ path: '/queue/status' }), localBindings());
+    expect(response?.status).toBe(401);
+    expect(flow.status).not.toHaveBeenCalled();
   });
 
   it('bodyに余分なキーがあると400を返す', async () => {

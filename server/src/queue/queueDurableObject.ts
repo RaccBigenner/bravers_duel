@@ -1,19 +1,21 @@
 import { DurableObject } from 'cloudflare:workers';
 
 /**
- * OLG-402: クイック対戦の待ち行列（G4）。
+ * OLG-402/OLG-403: クイック対戦の待ち行列（G4）。
  *
- * 設計: docs/ONLINE_IMPLEMENTATION_BACKLOG.md 8章（P4: OLG-402）。
+ * 設計: docs/ONLINE_IMPLEMENTATION_BACKLOG.md 8章（P4: OLG-402/OLG-403）、
+ * docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 375行「待機者なし/相手が待機中」。
  * `RoomCoordinatorDO`（OLG-300）と違いroom codeで相手を選べないため、待っている人を
  * FIFOで1人ずつ引き当てる。相手が見つかった時点でroom同様にmatchId/seedを一度だけ
  * 予約し、実際の対戦開始（MatchDO.startPvpBattle）への橋渡しは別増分の責務とする
  * （OLG-300のRoomLobbyもmatchId取得までで止めており、同じ切り分けに揃える）。
+ * 参加前に見せる「待機者なし/相手が待機中」の2段階表示は`status()`が担う（OLG-403）。
  *
  * **意図的に縮小した範囲（土台のみ）:**
- * - 「待機者なし/相手が待機中」の文言・UI演出はOLG-403の範囲。ここでは`state`だけを返す
  * - レート/Glicko-2によるマッチング（OLG-404）は無く、先着順の単純なFIFO
  * - 同一ペア連続回避（OLG-405）は無い
  * - 単一ロケール・単一formatの単一queueのみ（DuelSpaceDOと同じ`ja-JP`固定ID）
+ * - 待ち時間中央値の表示（試合数が十分な時だけ出す設計）は無い
  *
  * このDOは**単一のグローバルinstance**で全待機者を扱う（DuelSpaceDOと同じ設計判断）。
  * DOは単一スレッドで処理されるため、`ctx.storage.transaction`内の照合〜pop〜書き込みは
@@ -64,6 +66,12 @@ export type QueueJoinResult =
   | { state: 'matched'; matchId: string; seed: number; seat: QueueSeatId };
 
 export type QueueCancelResult = { state: 'cancelled' } | { state: 'not_waiting' };
+
+export type QueueStatusPresence = 'none' | 'available';
+export type QueueStatusResult = { presence: QueueStatusPresence };
+
+/** OLG-403: 待機者一覧の表示用キャッシュの寿命（設計: 「表示は5秒程度キャッシュ」）。 */
+export const QUEUE_STATUS_CACHE_TTL_MS = 5_000;
 
 function positiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 1;
@@ -117,6 +125,13 @@ function prunedQueue(stored: StoredQueue, nowEpochMs: number): StoredQueue {
 }
 
 export class QueueDO extends DurableObject<Env> {
+  /**
+   * OLG-403: 表示用の「待機者なし/相手が待機中」キャッシュ。DOインスタンスは同一プロセス内で
+   * 直列に処理されるため、この程度のインメモリキャッシュで競合は起きない
+   * （インスタンスが破棄されれば単に次回読み直すだけで安全側に倒れる）。
+   */
+  private statusCache: { computedAtEpochMs: number; waiting: StoredWaiting[] } | null = null;
+
   /**
    * 参加・heartbeat兼用。相手が見つかっていれば確定済みのmatchId/seat（冪等）、
    * 見つかっていなければ待機中を返す。呼ぶたびに他の待機者との組み合わせを試みる。
@@ -207,6 +222,27 @@ export class QueueDO extends DurableObject<Env> {
       return { state: 'cancelled' } as const;
     });
   }
+
+  /**
+   * OLG-403: 参加前に見せる「待機者なし/相手が待機中」。自分自身・確保済み・heartbeat切れを
+   * 除いた有効な待機者がいれば`available`、いなければ`none`を返す（名前・レート・人数は返さない）。
+   * 書き込みを伴わない読み取り専用のため、`QUEUE_STATUS_CACHE_TTL_MS`だけ待機者一覧を
+   * インスタンス内にキャッシュして参照読み取りを減らす。
+   */
+  async status(input: QueueActionInput): Promise<QueueStatusResult> {
+    validateActionInput(input);
+    const now = Date.now();
+    let waiting: StoredWaiting[];
+    if (this.statusCache && now - this.statusCache.computedAtEpochMs < QUEUE_STATUS_CACHE_TTL_MS) {
+      waiting = this.statusCache.waiting;
+    } else {
+      const existing = (await this.ctx.storage.get<StoredQueue>(QUEUE_STATE_KEY)) ?? emptyQueue();
+      waiting = prunedQueue(existing, now).waiting;
+      this.statusCache = { computedAtEpochMs: now, waiting };
+    }
+    const others = waiting.filter((entry) => entry.accountId !== input.accountId);
+    return { presence: others.length > 0 ? 'available' : 'none' };
+  }
 }
 
 export interface QueueNamespace {
@@ -217,6 +253,7 @@ export interface QueueNamespace {
 export interface QueueCoordinatorPort {
   join(input: QueueActionInput): Promise<QueueJoinResult>;
   cancel(input: QueueActionInput): Promise<QueueCancelResult>;
+  status(input: QueueActionInput): Promise<QueueStatusResult>;
 }
 
 export interface QueueBindings {

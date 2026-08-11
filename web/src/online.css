@@ -955,6 +955,26 @@
 
 .quick-match-note { color: #9aa3c0; font-size: 12.5px; line-height: 1.6; margin: 0; }
 
+/* OLG-403: 参加前の「待機者なし/相手が待機中」。duel-space-actor-status/npc-badgeと同じ
+   パレット（既存パレット再利用）。availableは#71c99c(緑)、noneは#9aa3c0(中立グレー)。 */
+.quick-match-presence {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.quick-match-presence-available { color: #71c99c; }
+.quick-match-presence-none { color: #9aa3c0; }
+
+.quick-match-presence-caveat {
+  font-size: 12px;
+  font-weight: 400;
+  color: #9aa3c0;
+}
+
 .quick-match-error {
   color: #ffd7d2;
   background: rgba(61, 24, 25, .95);

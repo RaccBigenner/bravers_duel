@@ -1,8 +1,8 @@
-import { parseQueueResponse, type QueueResponse } from '@bravers/protocol';
+import { parseQueueResponse, parseQueueStatusResponse, type QueueResponse, type QueueStatusResponse } from '@bravers/protocol';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from './matchTransport';
 
 /**
- * OLG-402由来のqueue API（クイック対戦の待ち行列、G4）向けクライアント。
+ * OLG-402/OLG-403由来のqueue API（クイック対戦の待ち行列、G4）向けクライアント。
  * `roomTransport.ts`/`duelSpaceTransport.ts`と同じ形（same-origin限定・bounded read・
  * fail closed）に揃える。
  */
@@ -121,6 +121,8 @@ export interface QueueTransport {
   join(): Promise<QueueResponse>;
   /** 待機列から抜ける（既に組まれた後は対象外）。 */
   cancel(): Promise<void>;
+  /** OLG-403: 参加前の「待機者なし/相手が待機中」。名前・レート・人数は含まない。 */
+  status(): Promise<QueueStatusResponse>;
 }
 
 export class BrowserQueueTransport implements QueueTransport {
@@ -137,6 +139,14 @@ export class BrowserQueueTransport implements QueueTransport {
   async cancel(): Promise<void> {
     const response = await post(this.dependencies, '/queue/cancel');
     if (response.status !== 204) throw await classifyErrorResponse(response);
+  }
+
+  async status(): Promise<QueueStatusResponse> {
+    const response = await post(this.dependencies, '/queue/status');
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    const parsed = parseQueueStatusResponse(await readBoundedJson(response));
+    if (!parsed) throw new QueueTransportError('QUEUE_ACCESS_UNAVAILABLE', response.status);
+    return parsed;
   }
 }
 
