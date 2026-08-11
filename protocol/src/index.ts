@@ -2484,6 +2484,20 @@ export function parseCommunityReportCategory(value: unknown): CommunityReportCat
 }
 
 /**
+ * OLG-502: 通報の受付番号。設計§3.4「通報」+ 3002行「report受付番号...を本人が確認できる」。
+ * OLG-406(問い合わせ・意見)の`SUP-YYYYMMDD-######`と同じ形にし、対応する人が電話・チャットで
+ * 読み上げやすくする。プレフィックスだけ`RPT-`にして問い合わせの受付番号と混同しないようにする
+ * （設計3.5「プレイヤー通報とは別キューにし」の通り、両者は別物として扱う）。
+ * ここは見た目の検査だけ（存在確認・一意性はDB/呼び出し側の責務、`generateReportReceiptId`参照）。
+ */
+const REPORT_RECEIPT_ID_PATTERN = /^RPT-\d{8}-\d{6}$/;
+
+/** 通報の受付番号の見た目が正しいか(存在確認はしない) */
+export function isValidReportReceiptIdFormat(receiptId: unknown): receiptId is string {
+  return typeof receiptId === 'string' && REPORT_RECEIPT_ID_PATTERN.test(receiptId);
+}
+
+/**
  * CH投稿可能年齢の年齢帯。設計§3.4「年齢不明または低年齢プレイヤーを自由入力可能にする条件は、
  * 公開前に別途決定する」に対し、決まるまでの安全側初期値を`unconfirmed`/`underAgeRestricted`として
  * hard-codeする（G5_IMPLEMENTATION_PLAN §1論点1）。confirmedAdultOrTeen側の確認手段自体は未決定。

@@ -54,6 +54,7 @@ import {
   parseServiceStatusUpdateInput,
   COMMUNITY_REPORT_CATEGORIES,
   parseCommunityReportCategory,
+  isValidReportReceiptIdFormat,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
   resolveAllowedChatPostKinds,
@@ -1246,6 +1247,24 @@ describe('@bravers/protocol scaffold', () => {
       expect(isModerationRecordPastRetention(invalid, resolvedAt), String(invalid)).toBe(false);
       expect(isModerationRecordPastRetention(resolvedAt, invalid), String(invalid)).toBe(false);
     }
+  });
+
+  it('OLG-502 isValidReportReceiptIdFormat: 通報の受付番号の形を検査する', () => {
+    for (const bad of [
+      'sup-20260807-000000',
+      'SUP-20260807-000000', // 問い合わせ(SUP-)の受付番号と混同しない
+      'rpt-20260807-000000',
+      'RPT-2026087-000000',
+      'RPT-20260807-00000',
+      'RPT-20260807-0000000',
+      '',
+      null,
+      undefined,
+      42,
+    ]) {
+      expect(isValidReportReceiptIdFormat(bad), String(bad)).toBe(false);
+    }
+    expect(isValidReportReceiptIdFormat('RPT-20260807-000001')).toBe(true);
   });
 
   it('OLG-406 validateSupportTicketSubmission: 全種別・全kindを受理しtrim後のbodyを返す', () => {
