@@ -109,12 +109,17 @@ export type RoomJoinResult =
  * server内部専用材料。clientへは(roomBody経由で)絶対に返さない — 呼び出し元(HTTPコントローラ)が
  * `MatchDO.startPvpBattle`へそのまま渡す。毎回のReady呼び出しで冪等に埋まる
  * （startPvpBattle自体が冪等なので、二重に呼ばれても安全）。
+ *
+ * decksはtupleではなくplayer1/player2の名前付きにする — `RoomCoordinatorPort`はEnvの
+ * `DurableObjectNamespace<RoomCoordinatorDO>`(RPC)経由でも使われ、RPC側の型はtupleを
+ * 固定長配列として保持できず`DeckList[]`へ広がってしまうため、tupleを型に含めると
+ * その広がった型とこのinterfaceが構造的に不一致になり呼び出し側でコンパイルが通らない。
  */
 export interface RoomBattleStartMaterial {
   player1: RoomPrincipal;
   player2: RoomPrincipal;
   seed: number;
-  decks: [DeckList, DeckList];
+  decks: { player1: DeckList; player2: DeckList };
 }
 
 export type RoomReadyResult =
@@ -389,7 +394,7 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
               player1: next.host,
               player2: next.guest,
               seed: next.seed!,
-              decks: [next.hostDeck, next.guestDeck] as [DeckList, DeckList],
+              decks: { player1: next.hostDeck, player2: next.guestDeck },
             }
           : null;
       return { state: 'updated', seat, room: describeRoom(next), seed: next.seed, battleStart } as const;

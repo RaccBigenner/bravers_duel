@@ -339,7 +339,7 @@ async function handleReady(
         player1: result.battleStart.player1,
         player2: result.battleStart.player2,
         seed: result.battleStart.seed,
-        decks: result.battleStart.decks,
+        decks: [result.battleStart.decks.player1, result.battleStart.decks.player2],
         rated: false,
       });
     if (started.state !== 'ready') return matchStartUnavailable();
