@@ -15,11 +15,14 @@ import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
+import { StatusBanner } from './online/StatusBanner';
 import { resolveOnlineLocale } from './online/recoveryMessages';
 import { useMatchRecovery } from './online/useMatchRecovery';
+import { useServiceStatus } from './online/useServiceStatus';
 import { createBrowserRoomTransport } from './online/roomTransport';
 import { createBrowserDuelSpaceTransport } from './online/duelSpaceTransport';
 import { createBrowserQueueTransport } from './online/queueTransport';
+import { createBrowserStatusTransport } from './online/statusTransport';
 import { ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
@@ -54,6 +57,9 @@ export function App() {
   if (!duelSpaceTransportRef.current) duelSpaceTransportRef.current = createBrowserDuelSpaceTransport();
   const queueTransportRef = useRef<ReturnType<typeof createBrowserQueueTransport>>();
   if (!queueTransportRef.current) queueTransportRef.current = createBrowserQueueTransport();
+  const statusTransportRef = useRef<ReturnType<typeof createBrowserStatusTransport>>();
+  if (!statusTransportRef.current) statusTransportRef.current = createBrowserStatusTransport();
+  const serviceStatus = useServiceStatus(statusTransportRef.current);
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -109,84 +115,9 @@ export function App() {
     }
   }, []);
 
-  switch (view.name) {
-    case 'home':
-      return (
-        <Home
-          onBattle={() => setView({ name: 'deckSelect' })}
-          onGallery={() => setView({ name: 'gallery' })}
-          onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
-          onDuelSpace={() => setView({ name: 'duelSpace' })}
-          onQuickMatch={() => setView({ name: 'quickMatch' })}
-          recovery={recoveryBanner}
-        />
-      );
-    case 'gallery':
-      return <Gallery onBack={() => setView({ name: 'home' })} />;
-    case 'deckSelect':
-      return (
-        <DeckSelect
-          onStart={(setup) => setView({ name: 'battle', setup, nonce: 1 })}
-          onBack={() => setView({ name: 'home' })}
-          custom={customDeck}
-          onBuild={() => setView({ name: 'builder' })}
-        />
-      );
-    case 'builder':
-      return (
-        <DeckBuilder
-          initial={customDeck}
-          onUse={(deck) => {
-            setCustomDeck(deck);
-            logEvent('custom_deck', {
-              deckName: deck.name,
-              characterIds: deck.deck.characterIds,
-              cardIds: deck.deck.cardIds,
-            });
-            setView({ name: 'deckSelect' });
-          }}
-          onBack={() => setView({ name: 'deckSelect' })}
-        />
-      );
-    case 'sharedLog':
-      return (
-        <BattleLogPage
-          log={view.log}
-          onHome={() => {
-            // ログURLのハッシュを消してからホームへ（リロードでログに戻らないように）
-            history.replaceState(null, '', location.pathname + location.search);
-            setView({ name: 'home' });
-          }}
-        />
-      );
-    case 'battle':
-      return (
-        <Battle
-          // key を変えて完全に作り直す（同じ setup の「もう一回」でも新しいバトルになる）
-          key={view.nonce}
-          setup={view.setup}
-          onExit={() => setView({ name: 'home' })}
-          onRematch={() => {
-            // 「敵はランダム」で始めたなら、もう一回のたびに引き直す
-            // （setup を使い回すと同じ相手が永遠に出続けてランダムに見えない）
-            const s = view.setup;
-            const setup = s.enemyRandom
-              ? {
-                  ...s,
-                  enemy: rollEnemy([
-                    ...excludeForPlayer(s.playerDeckKind, s.playerDeckName),
-                    s.enemy.name, // 直前と同じ相手も避ける
-                  ]),
-                }
-              : s;
-            setView({ name: 'battle', setup, nonce: view.nonce + 1 });
-          }}
-        />
-      );
-    case 'onlineBattle': {
-      const online = recovery.snapshot;
-      const battleMessages = onlineBattleMessages(onlineLocale);
-      if (online.phase !== 'playing') {
+  const content = (() => {
+    switch (view.name) {
+      case 'home':
         return (
           <Home
             onBattle={() => setView({ name: 'deckSelect' })}
@@ -195,65 +126,151 @@ export function App() {
             onDuelSpace={() => setView({ name: 'duelSpace' })}
             onQuickMatch={() => setView({ name: 'quickMatch' })}
             recovery={recoveryBanner}
+            disabledFeatures={serviceStatus.disabledFeatures}
+          />
+        );
+      case 'gallery':
+        return <Gallery onBack={() => setView({ name: 'home' })} />;
+      case 'deckSelect':
+        return (
+          <DeckSelect
+            onStart={(setup) => setView({ name: 'battle', setup, nonce: 1 })}
+            onBack={() => setView({ name: 'home' })}
+            custom={customDeck}
+            onBuild={() => setView({ name: 'builder' })}
+          />
+        );
+      case 'builder':
+        return (
+          <DeckBuilder
+            initial={customDeck}
+            onUse={(deck) => {
+              setCustomDeck(deck);
+              logEvent('custom_deck', {
+                deckName: deck.name,
+                characterIds: deck.deck.characterIds,
+                cardIds: deck.deck.cardIds,
+              });
+              setView({ name: 'deckSelect' });
+            }}
+            onBack={() => setView({ name: 'deckSelect' })}
+          />
+        );
+      case 'sharedLog':
+        return (
+          <BattleLogPage
+            log={view.log}
+            onHome={() => {
+              // ログURLのハッシュを消してからホームへ（リロードでログに戻らないように）
+              history.replaceState(null, '', location.pathname + location.search);
+              setView({ name: 'home' });
+            }}
+          />
+        );
+      case 'battle':
+        return (
+          <Battle
+            // key を変えて完全に作り直す（同じ setup の「もう一回」でも新しいバトルになる）
+            key={view.nonce}
+            setup={view.setup}
+            onExit={() => setView({ name: 'home' })}
+            onRematch={() => {
+              // 「敵はランダム」で始めたなら、もう一回のたびに引き直す
+              // （setup を使い回すと同じ相手が永遠に出続けてランダムに見えない）
+              const s = view.setup;
+              const setup = s.enemyRandom
+                ? {
+                    ...s,
+                    enemy: rollEnemy([
+                      ...excludeForPlayer(s.playerDeckKind, s.playerDeckName),
+                      s.enemy.name, // 直前と同じ相手も避ける
+                    ]),
+                  }
+                : s;
+              setView({ name: 'battle', setup, nonce: view.nonce + 1 });
+            }}
+          />
+        );
+      case 'onlineBattle': {
+        const online = recovery.snapshot;
+        const battleMessages = onlineBattleMessages(onlineLocale);
+        if (online.phase !== 'playing') {
+          return (
+            <Home
+              onBattle={() => setView({ name: 'deckSelect' })}
+              onGallery={() => setView({ name: 'gallery' })}
+              onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
+              onDuelSpace={() => setView({ name: 'duelSpace' })}
+              onQuickMatch={() => setView({ name: 'quickMatch' })}
+              recovery={recoveryBanner}
+              disabledFeatures={serviceStatus.disabledFeatures}
+            />
+          );
+        }
+        return (
+          <OnlineBattle
+            projection={online.projection}
+            locale={onlineLocale}
+            connectionLabel={battleMessages.connectionSynced}
+            commandPending={online.pendingCommandId !== null}
+            commandError={
+              online.commandError === 'rejected'
+                ? battleMessages.commandRejected
+                : online.commandError === 'send_failed'
+                  ? battleMessages.commandSendFailed
+                  : null
+            }
+            recentEvents={online.recentEvents}
+            onAction={(action) => { recovery.controller.sendAction(action); }}
+            onExit={() => setView({ name: 'home' })}
           />
         );
       }
-      return (
-        <OnlineBattle
-          projection={online.projection}
-          locale={onlineLocale}
-          connectionLabel={battleMessages.connectionSynced}
-          commandPending={online.pendingCommandId !== null}
-          commandError={
-            online.commandError === 'rejected'
-              ? battleMessages.commandRejected
-              : online.commandError === 'send_failed'
-                ? battleMessages.commandSendFailed
-                : null
-          }
-          recentEvents={online.recentEvents}
-          onAction={(action) => { recovery.controller.sendAction(action); }}
-          onExit={() => setView({ name: 'home' })}
-        />
-      );
+      case 'roomLobby':
+        return (
+          <RoomLobby
+            transport={roomTransportRef.current}
+            initialCode={view.initialCode}
+            onRoomReady={(matchId, viewerSeat) => {
+              // OLG-301（MatchDOのPvP core化）完了までは対戦開始できないため記録のみ。
+              // 301が入ったらここでmatchIdを使い実際の対戦画面へ遷移する。
+              logEvent('room_ready', { matchId, viewerSeat });
+            }}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'duelSpace':
+        return (
+          <DuelSpace
+            transport={duelSpaceTransportRef.current}
+            onStartNpcBattle={() =>
+              recovery.controller.startNpc().then((ready) => {
+                if (ready) setView({ name: 'onlineBattle' });
+                return ready;
+              })
+            }
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'quickMatch':
+        return (
+          <QuickMatch
+            transport={queueTransportRef.current}
+            onMatched={(matchId, seat) => {
+              // OLG-301（MatchDOのPvP core化）は完了済みだが、対戦本体への実際の遷移
+              // （seat token発行〜WS接続）はRoomLobbyと同じく別増分の責務。記録のみ。
+              logEvent('queue_matched', { matchId, seat });
+            }}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
     }
-    case 'roomLobby':
-      return (
-        <RoomLobby
-          transport={roomTransportRef.current}
-          initialCode={view.initialCode}
-          onRoomReady={(matchId, viewerSeat) => {
-            // OLG-301（MatchDOのPvP core化）完了までは対戦開始できないため記録のみ。
-            // 301が入ったらここでmatchIdを使い実際の対戦画面へ遷移する。
-            logEvent('room_ready', { matchId, viewerSeat });
-          }}
-          onExit={() => setView({ name: 'home' })}
-        />
-      );
-    case 'duelSpace':
-      return (
-        <DuelSpace
-          transport={duelSpaceTransportRef.current}
-          onStartNpcBattle={() =>
-            recovery.controller.startNpc().then((ready) => {
-              if (ready) setView({ name: 'onlineBattle' });
-              return ready;
-            })
-          }
-          onExit={() => setView({ name: 'home' })}
-        />
-      );
-    case 'quickMatch':
-      return (
-        <QuickMatch
-          transport={queueTransportRef.current}
-          onMatched={(matchId, seat) => {
-            // OLG-301（MatchDOのPvP core化）は完了済みだが、対戦本体への実際の遷移
-            // （seat token発行〜WS接続）はRoomLobbyと同じく別増分の責務。記録のみ。
-            logEvent('queue_matched', { matchId, seat });
-          }}
-          onExit={() => setView({ name: 'home' })}
-        />
-      );
-  }
+  })();
+
+  return (
+    <>
+      <StatusBanner status={serviceStatus} />
+      {content}
+    </>
+  );
 }

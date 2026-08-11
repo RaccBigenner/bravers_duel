@@ -1,3 +1,15 @@
+/* OLG-407: 障害/混雑/メンテナンス/機能停止の状態表示。色は.recovery-bannerの既存修飾を再利用する。 */
+.status-banner-dock {
+  position: sticky;
+  top: 0;
+  z-index: 130;
+  display: flex;
+  justify-content: center;
+  padding: 8px 10px 0;
+}
+
+.status-banner { margin: 0; width: min(480px, calc(100vw - 20px)); }
+
 .recovery-quiet {
   min-height: 20px;
   margin: -8px auto;

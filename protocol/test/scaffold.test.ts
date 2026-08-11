@@ -47,6 +47,11 @@ import {
   DUEL_SPACE_INTERACTIONS,
   parseDuelSpaceActorId,
   parseDuelSpaceResponse,
+  MAX_SERVICE_STATUS_MESSAGE_LENGTH,
+  SERVICE_STATUS_FEATURES,
+  SERVICE_STATUS_LEVELS,
+  parseServiceStatusResponse,
+  parseServiceStatusUpdateInput,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1115,6 +1120,63 @@ describe('@bravers/protocol scaffold', () => {
       { ...response, actors: Array.from({ length: 201 }, () => response.actors[0]) },
     ]) {
       expect(parseDuelSpaceResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-407 障害/混雑/メンテナンス/機能停止の状態表示DTOをexact decodeする', () => {
+    expect(SERVICE_STATUS_LEVELS).toEqual(['normal', 'congested', 'incident', 'maintenance']);
+    expect(SERVICE_STATUS_FEATURES).toEqual(['duelSpace', 'quickMatch', 'roomInvite']);
+
+    const response = {
+      type: 'serviceStatus',
+      level: 'maintenance',
+      message: '19:00-19:30 メンテナンス予定',
+      disabledFeatures: ['duelSpace', 'quickMatch'],
+      updatedAtEpochMs: 1_723_000_000_000,
+    } as const;
+    expect(parseServiceStatusResponse(response)).toEqual(response);
+
+    const normal = {
+      type: 'serviceStatus',
+      level: 'normal',
+      message: null,
+      disabledFeatures: [],
+      updatedAtEpochMs: 0,
+    } as const;
+    expect(parseServiceStatusResponse(normal)).toEqual(normal);
+
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'servicestatus' },
+      { ...response, level: 'down' },
+      { ...response, message: '' },
+      { ...response, message: 'x'.repeat(MAX_SERVICE_STATUS_MESSAGE_LENGTH + 1) },
+      { ...response, disabledFeatures: ['duelSpace', 'duelSpace'] },
+      { ...response, disabledFeatures: ['chat'] },
+      { ...response, updatedAtEpochMs: -1 },
+      { ...response, updatedAtEpochMs: 1.5 },
+      null,
+      'serviceStatus',
+      [],
+    ]) {
+      expect(parseServiceStatusResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+
+    const updateInput = {
+      level: 'congested',
+      message: null,
+      disabledFeatures: ['roomInvite'],
+    } as const;
+    expect(parseServiceStatusUpdateInput(updateInput)).toEqual(updateInput);
+    expect(parseServiceStatusUpdateInput({ ...response })).toBeNull();
+    for (const invalid of [
+      { ...updateInput, extra: true },
+      { ...updateInput, level: 'down' },
+      { ...updateInput, message: '' },
+      { ...updateInput, disabledFeatures: ['roomInvite', 'roomInvite'] },
+      null,
+    ]) {
+      expect(parseServiceStatusUpdateInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });
