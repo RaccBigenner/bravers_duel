@@ -2364,3 +2364,78 @@ export function parseServiceStatusUpdateInput(value: unknown): ServiceStatusUpda
     disabledFeatures: value.disabledFeatures as ServiceStatusFeature[],
   };
 }
+
+/**
+ * OLG-500: コミュニティガイドライン方針（通報分類・年齢帯・保存期間）。
+ * `docs/ONLINE_SERVICE_DESIGN_2026-07-29.md` §3.4、`docs/G5_IMPLEMENTATION_PLAN_2026-08-07.md` Step Aの数値をそのまま固定する。
+ * CHチャット本体(OLG-501)より先に決めるべき方針のため、chat_message/chat_reportテーブルが無い今の時点でも
+ * 値と判定ロジックだけを先に確定できる（OLG-406と同じ「DB配線より先に決定論ロジックを切り出す」パターン）。
+ */
+
+/** 通報時の分類。設計§3.4「通報」の分類とガイドライン本文の禁止項目を一致させる。 */
+export const COMMUNITY_REPORT_CATEGORIES = [
+  'abusiveLanguage',
+  'discriminationOrSexual',
+  'personalInformation',
+  'threatOrSelfHarm',
+  'rmtOrFraud',
+  'spam',
+  'other',
+] as const;
+export type CommunityReportCategory = (typeof COMMUNITY_REPORT_CATEGORIES)[number];
+
+export function parseCommunityReportCategory(value: unknown): CommunityReportCategory | null {
+  return typeof value === 'string' &&
+    (COMMUNITY_REPORT_CATEGORIES as readonly string[]).includes(value)
+    ? (value as CommunityReportCategory)
+    : null;
+}
+
+/**
+ * CH投稿可能年齢の年齢帯。設計§3.4「年齢不明または低年齢プレイヤーを自由入力可能にする条件は、
+ * 公開前に別途決定する」に対し、決まるまでの安全側初期値を`unconfirmed`/`underAgeRestricted`として
+ * hard-codeする（G5_IMPLEMENTATION_PLAN §1論点1）。confirmedAdultOrTeen側の確認手段自体は未決定。
+ */
+export const CHAT_AGE_BANDS = ['unconfirmed', 'underAgeRestricted', 'confirmedAdultOrTeen'] as const;
+export type ChatAgeBand = (typeof CHAT_AGE_BANDS)[number];
+
+/** CHでの投稿種別。設計§3.4「許可」に一致させる。 */
+export const CHAT_POST_KINDS = ['freeformText', 'officialTemplate', 'sticker'] as const;
+export type ChatPostKind = (typeof CHAT_POST_KINDS)[number];
+
+/**
+ * 年齢帯ごとに許可される投稿種別。安全側初期値は「年齢帯を確認できない間は閲覧と定型スタンプのみ」
+ * （設計§3.4）。confirmedAdultOrTeenだけ自由記述を許可する。
+ */
+export function resolveAllowedChatPostKinds(ageBand: ChatAgeBand): readonly ChatPostKind[] {
+  if (ageBand === 'confirmedAdultOrTeen') {
+    return CHAT_POST_KINDS;
+  }
+  return ['officialTemplate', 'sticker'];
+}
+
+/** 通常チャット原文の保存日数。設計§3.4初期案。 */
+export const CHAT_MESSAGE_RETENTION_DAYS = 90;
+/** 通報証跡・制裁監査の保存日数（対応終了後起算）。設計§3.4初期案。 */
+export const MODERATION_RECORD_RETENTION_DAYS = 365;
+
+const MS_PER_RETENTION_DAY = 24 * 60 * 60 * 1_000;
+
+/** 通常チャット原文が保存期限を過ぎたか。createdAtEpochMsからCHAT_MESSAGE_RETENTION_DAYS日で判定する。 */
+export function isChatMessagePastRetention(createdAtEpochMs: number, nowEpochMs: number): boolean {
+  if (!nonNegativeSafeInteger(createdAtEpochMs) || !nonNegativeSafeInteger(nowEpochMs)) return false;
+  return nowEpochMs - createdAtEpochMs >= CHAT_MESSAGE_RETENTION_DAYS * MS_PER_RETENTION_DAY;
+}
+
+/**
+ * 通報証跡・制裁監査が保存期限を過ぎたか。対応終了時刻(resolvedAtEpochMs)起算で
+ * MODERATION_RECORD_RETENTION_DAYS日。未解決(null)は削除対象にしない。
+ */
+export function isModerationRecordPastRetention(
+  resolvedAtEpochMs: number | null,
+  nowEpochMs: number,
+): boolean {
+  if (resolvedAtEpochMs === null) return false;
+  if (!nonNegativeSafeInteger(resolvedAtEpochMs) || !nonNegativeSafeInteger(nowEpochMs)) return false;
+  return nowEpochMs - resolvedAtEpochMs >= MODERATION_RECORD_RETENTION_DAYS * MS_PER_RETENTION_DAY;
+}
