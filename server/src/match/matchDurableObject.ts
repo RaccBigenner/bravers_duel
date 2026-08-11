@@ -11,6 +11,7 @@ import {
   parseMatchCommandResult,
   parseMatchId,
   parseMatchRevision,
+  type MatchAction,
   type MatchCommandCandidate,
   type MatchCommandId,
   type MatchCommandResult,
@@ -45,7 +46,18 @@ import {
   type DeckList,
   type EngineBattleVersions,
   type NpcBattleResult,
+  type NpcBattleStatus,
 } from '../battle/engineBattleAdapter';
+import {
+  CLOCK_PRESETS,
+  createPvpClockState,
+  evaluateDecision,
+  resolveDecision,
+  type AutoResolution,
+  type ClockPresetName,
+  type DecisionKind,
+  type PvpClockState,
+} from './pvpClock';
 import {
   sessionCoordinatorStub,
   type SessionCoordinatorPort,
@@ -100,6 +112,14 @@ const REFERENCE_CLEANUP_BATCH_SIZE = 1;
 const TERMINAL_RELEASE_DEADLINE_KIND = 'coordinator-terminal-release';
 const TERMINAL_RELEASE_PHASE_UNREGISTER = 'unregister_pending';
 const TERMINAL_RELEASE_PHASE_RESERVATION = 'reservation_release_pending';
+/**
+ * OLG-303: PvP専用のチェスクロック/意思決定タイマー(pvpClock.ts)用deadline。DO当たり
+ * 最大1試合(=最大1件の未決着意思決定)なので、do_deadline.deadline_keyは固定文字列でよい。
+ */
+const PVP_CLOCK_DEADLINE_KIND = 'pvp-clock';
+const PVP_CLOCK_DEADLINE_KEY = 'pvp-clock';
+/** OLG-303: ルームの「ゆっくり」preset選択UIは未実装(Step G待ち)。それまでは全PvPを標準固定とする。 */
+const DEFAULT_PVP_CLOCK_PRESET: ClockPresetName = 'standard';
 export const NPC_MATCH_ID_PATTERN = /^npc-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const BATTLE_PERSISTENCE_VERSION = 1;
 // v1 hydrateは改変検知のため全stable stepを再演する。周期checkpoint版までのDO CPU/RAM防御上限。
@@ -141,7 +161,13 @@ export type NpcBattleLifecycleState =
   | 'abandoned';
 
 export type NpcBattleCancellationReason = 'server_cancelled' | 'start_failed';
-export type NpcBattleAbandonReason = 'player_abandoned';
+/**
+ * OLG-303: 'timeout'は設計11.5のTIMEOUT敗北(チェスクロック使い切り／大きな時間切れの
+ * 連続2回・合計3回)。'abandoned'と同じ終端パターン(離脱していない側=winner)を再利用する
+ * ため、reasonの値だけ増やす。OLG-404のレート反映は'abandoned'をkindだけで判定しており
+ * reasonの値を問わないため、この追加だけで自動的にレート対象になる。
+ */
+export type NpcBattleAbandonReason = 'player_abandoned' | 'timeout';
 
 export type NpcBattleTerminalResult =
   | {
@@ -749,7 +775,7 @@ function isCancellationReason(value: unknown): value is NpcBattleCancellationRea
 }
 
 function isAbandonReason(value: unknown): value is NpcBattleAbandonReason {
-  return value === 'player_abandoned';
+  return value === 'player_abandoned' || value === 'timeout';
 }
 
 function terminalReleaseDeadlineKey(registrationId: string): string {
@@ -770,6 +796,151 @@ function enginePlayerForSeat(seatId: MatchSeatId): typeof HUMAN_PLAYER | typeof 
 /** OLG-301: PvPの終局一般化（離脱していない側が勝ち）で使う対戦相手seatの解決。 */
 function otherSeat(seatId: MatchSeatId): MatchSeatId {
   return seatId === 'player-1' ? 'player-2' : 'player-1';
+}
+
+/** OLG-303: enginePlayerForSeatの逆写像。pvpClockの意思決定seatをengine actingPlayerから求める。 */
+function seatForEnginePlayer(player: typeof HUMAN_PLAYER | typeof NPC_PLAYER): MatchSeatId {
+  return player === HUMAN_PLAYER ? 'player-1' : 'player-2';
+}
+
+/**
+ * OLG-303: 意思決定フェーズ→pvpClockのDecisionKindの対応（設計11.5）。
+ * 'charge'は対象外（「必須チャージが残る場合→サーバー定義の決定的な自動チャージ」は
+ * このスライスでは未実装。chargeフェーズ中はpvp-clockのdeadlineを立てない）。
+ */
+function pvpDecisionKindForPhase(phase: NpcBattleStatus['phase']): DecisionKind | null {
+  switch (phase) {
+    case 'guard':
+      return 'guard';
+    case 'choice':
+      return 'turnStartSkill';
+    case 'play':
+      return 'play';
+    default:
+      return null;
+  }
+}
+
+/** OLG-303: pvpClockのAutoResolutionから、実際にprepareActorActionへ渡す合成actionへの対応。 */
+function pvpAutoResolutionMatchAction(resolution: AutoResolution): MatchAction {
+  switch (resolution) {
+    case 'pass':
+      return { type: 'pass' };
+    case 'skip':
+      return { type: 'skipTurnStart' };
+    case 'endPlay':
+      return { type: 'endPlay' };
+  }
+}
+
+/**
+ * OLG-303: そのdecisionの締切epoch msを求める。規則1(チェスクロック)と通常の意思決定上限
+ * (guard 30秒/60秒等)の早い方。切断猶予(規則2)はこのスライスでは未配線のため考慮しない
+ * （disconnectedAtEpochMsが常にnullのままなのでevaluateDecision側でも規則2は発火しない）。
+ */
+function pvpClockDeadlineAtMs(
+  state: PvpClockState,
+  seat: MatchSeatId,
+  kind: DecisionKind,
+  decisionStartedAtMs: number,
+): number {
+  const config = CLOCK_PRESETS[state.preset];
+  const perDecisionLimitMs = kind === 'guard' ? config.guardMs : config.decisionMs;
+  const remainingBudgetMs = state.seats[seat].remainingBudgetMs;
+  return decisionStartedAtMs + Math.min(perDecisionLimitMs, remainingBudgetMs);
+}
+
+/**
+ * OLG-303: pvp-clockの自動処理（pass/skipTurnStart/endPlay）はclient commandではないが、
+ * match_battle_stepのCHECK制約はsource='human'の行へ必ずcommand_idを要求する。
+ * match_battle_commandへ対応行は作らない（command ledger/command_countを一切変更しない設計）
+ * ため、実在するclient commandと区別できるよう matchId+revision から決定論的に導出する
+ * （同じmatchId/revisionへの再実行は常に同じIDになり、alarmの重複発火があっても発散しない）。
+ */
+async function pvpAutoCommandId(matchId: string, revision: number): Promise<MatchCommandId> {
+  const digestBytes = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(`bravers-pvp-clock-auto-v1:${matchId}:${revision}`),
+  );
+  const hex = [...new Uint8Array(digestBytes)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('')
+    .slice(0, 32);
+  const commandId = parseMatchCommandId(`cmd_${hex}`);
+  if (!commandId) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+  return commandId;
+}
+
+interface PvpClockRow {
+  [key: string]: string | number;
+  preset: string;
+  p1_remaining_budget_ms: number;
+  p1_big_timeout_streak: number;
+  p1_big_timeout_total: number;
+  p2_remaining_budget_ms: number;
+  p2_big_timeout_streak: number;
+  p2_big_timeout_total: number;
+  decision_seat: string;
+  decision_kind: string;
+  decision_started_at_ms: number;
+}
+
+interface PvpClockDecision {
+  readonly state: PvpClockState;
+  readonly decisionSeat: MatchSeatId;
+  readonly decisionKind: DecisionKind;
+  readonly decisionStartedAtMs: number;
+}
+
+/** OLG-303: persistAcceptedCommandResultへ渡す、この一手を適用した直後のpvp-clock更新内容。 */
+type PvpClockCommandUpdate = { readonly state: PvpClockState; readonly status: NpcBattleStatus } | null;
+
+function isClockPreset(value: unknown): value is ClockPresetName {
+  return value === 'standard' || value === 'slow';
+}
+
+function isDecisionKind(value: unknown): value is DecisionKind {
+  return value === 'guard' || value === 'turnStartSkill' || value === 'play';
+}
+
+/** SQLiteから読んだrowを信用せず、pvpClockの純粋な型へ検証しながら変換する（他のrow系と同じfail closed方針）。 */
+function parsePvpClockRow(row: PvpClockRow): PvpClockDecision | null {
+  if (
+    !isClockPreset(row.preset) ||
+    !isSeatId(row.decision_seat) ||
+    !isDecisionKind(row.decision_kind) ||
+    !nonNegativeInteger(row.p1_remaining_budget_ms) ||
+    !nonNegativeInteger(row.p1_big_timeout_streak) ||
+    !nonNegativeInteger(row.p1_big_timeout_total) ||
+    !nonNegativeInteger(row.p2_remaining_budget_ms) ||
+    !nonNegativeInteger(row.p2_big_timeout_streak) ||
+    !nonNegativeInteger(row.p2_big_timeout_total) ||
+    !positiveInteger(row.decision_started_at_ms)
+  ) {
+    return null;
+  }
+  return {
+    state: {
+      preset: row.preset,
+      seats: {
+        'player-1': {
+          remainingBudgetMs: row.p1_remaining_budget_ms,
+          disconnectedAtEpochMs: null,
+          bigTimeoutStreak: row.p1_big_timeout_streak,
+          bigTimeoutTotal: row.p1_big_timeout_total,
+        },
+        'player-2': {
+          remainingBudgetMs: row.p2_remaining_budget_ms,
+          disconnectedAtEpochMs: null,
+          bigTimeoutStreak: row.p2_big_timeout_streak,
+          bigTimeoutTotal: row.p2_big_timeout_total,
+        },
+      },
+    },
+    decisionSeat: row.decision_seat,
+    decisionKind: row.decision_kind,
+    decisionStartedAtMs: row.decision_started_at_ms,
+  };
 }
 
 function isExactAuthenticatedAttachment(value: unknown): value is AuthenticatedAttachment {
@@ -944,6 +1115,29 @@ export class MatchDO extends DurableObject<Env> {
           due_at_ms INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS do_deadline_due ON do_deadline(due_at_ms);
+        CREATE TABLE IF NOT EXISTS pvp_clock (
+          clock_key INTEGER PRIMARY KEY CHECK (clock_key = 1),
+          preset TEXT NOT NULL,
+          p1_remaining_budget_ms INTEGER NOT NULL,
+          p1_big_timeout_streak INTEGER NOT NULL DEFAULT 0,
+          p1_big_timeout_total INTEGER NOT NULL DEFAULT 0,
+          p2_remaining_budget_ms INTEGER NOT NULL,
+          p2_big_timeout_streak INTEGER NOT NULL DEFAULT 0,
+          p2_big_timeout_total INTEGER NOT NULL DEFAULT 0,
+          decision_seat TEXT NOT NULL,
+          decision_kind TEXT NOT NULL,
+          decision_started_at_ms INTEGER NOT NULL,
+          CHECK (preset IN ('standard', 'slow')),
+          CHECK (decision_seat IN ('player-1', 'player-2')),
+          CHECK (decision_kind IN ('guard', 'turnStartSkill', 'play')),
+          CHECK (p1_remaining_budget_ms >= 0),
+          CHECK (p2_remaining_budget_ms >= 0),
+          CHECK (p1_big_timeout_streak >= 0),
+          CHECK (p2_big_timeout_streak >= 0),
+          CHECK (p1_big_timeout_total >= 0),
+          CHECK (p2_big_timeout_total >= 0),
+          CHECK (decision_started_at_ms >= 1)
+        );
         CREATE TABLE IF NOT EXISTS match_reference_cleanup (
           registration_id TEXT PRIMARY KEY,
           registration_epoch_ms INTEGER NOT NULL,
@@ -1344,6 +1538,60 @@ export class MatchDO extends DurableObject<Env> {
         this.actionOrTerminalCommandResult(command, 'MATCH_ACTION_INVALID', revision),
       );
     }
+    // OLG-303: 設計11.5のチェスクロック（規則1）。actingSeatがちょうどpvp-clockの
+    // 意思決定者と一致する時だけ評価する（一致しない=手番違いのcommandはこの後
+    // prepareActorActionのBATTLE_NOT_ACTING_PLAYER_TURNで従来通りrejectされる）。
+    // clock行が未初期化/desyncしている場合はfail openで既存のstateをそのまま引き継ぐ
+    // （次のschedulePvpDecisionで自己修復する）。
+    let pvpClockBaseState: PvpClockState | null = null;
+    if (lifecycle.match_kind === 'pvp') {
+      const clockRow = this.loadPvpClockRow();
+      const parsedClock = clockRow ? parsePvpClockRow(clockRow) : null;
+      pvpClockBaseState =
+        parsedClock?.state ?? createPvpClockState(DEFAULT_PVP_CLOCK_PRESET);
+      // OLG-303: decision_seat/decision_kindが今のphaseと食い違っていたら（例: charge等
+      // pvpClock対象外フェーズを経由した直後）評価しない。stale値を信用してTIMEOUTを
+      // 誤判定しないためのfail open（budget/streakの数値だけはbaseStateとして引き継ぐ）。
+      if (
+        parsedClock &&
+        parsedClock.decisionSeat === actingSeat &&
+        parsedClock.decisionKind === pvpDecisionKindForPhase(runtime.status().phase)
+      ) {
+        const now = Date.now();
+        const evaluation = evaluateDecision(
+          parsedClock.state,
+          actingSeat,
+          parsedClock.decisionKind,
+          parsedClock.decisionStartedAtMs,
+          now,
+        );
+        if (evaluation.outcome === 'timeout-loss') {
+          await this.terminatePvpForTimeout(lifecycle, actingSeat);
+          return this.persistRejectedCommandResult(
+            actingSeat,
+            command,
+            identity,
+            this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
+          );
+        }
+        const resolved = resolveDecision(parsedClock.state, actingSeat, parsedClock.decisionKind, {
+          remainingBudgetMs: evaluation.remainingBudgetMs,
+          auto: false,
+        });
+        if (resolved.outcome.result === 'timeout-loss') {
+          // 理論上ほぼ起こらない（直前のevaluateDecisionで既にremainingBudgetMs>0を
+          // 確認済み）が、fail closedで同じ終端処理へ合流する。
+          await this.terminatePvpForTimeout(lifecycle, actingSeat);
+          return this.persistRejectedCommandResult(
+            actingSeat,
+            command,
+            identity,
+            this.actionOrTerminalCommandResult(command, 'MATCH_ALREADY_TERMINAL', revision),
+          );
+        }
+        pvpClockBaseState = resolved.state;
+      }
+    }
     let prepared: ReturnType<EngineBattleAdapter['prepareHumanAction']>;
     try {
       // OLG-301: match_kind==='pvp'の行だけprepareActorAction（NPC pump無し・actingSeatの
@@ -1386,6 +1634,13 @@ export class MatchDO extends DurableObject<Env> {
     ) {
       throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
     }
+    // OLG-303: このcommandで試合が終わるならpvp-clockの次の意思決定は無い（終端側で
+    // deadlineを消す）。続くならprepared.transition.status（この一手を適用した直後の
+    // phase/actingPlayer）を次の意思決定として確定する。
+    const pvpClockUpdate: PvpClockCommandUpdate =
+      pvpClockBaseState && prepared.nextRuntime.result() === null
+        ? { state: pvpClockBaseState, status: prepared.transition.status }
+        : null;
     return this.persistAcceptedCommandResult(
       lifecycle,
       actingSeat,
@@ -1396,6 +1651,7 @@ export class MatchDO extends DurableObject<Env> {
       identity,
       revision,
       nextRevision,
+      pvpClockUpdate,
     );
   }
 
@@ -1649,6 +1905,44 @@ export class MatchDO extends DurableObject<Env> {
       await this.deliverLifecycleTerminalProjection(authenticatedSockets, lifecycle);
       return this.lifecycleFromRow(lifecycle, actingSeat);
     });
+  }
+
+  /**
+   * OLG-303: 設計11.5のTIMEOUT敗北（チェスクロック使い切り、または大きな時間切れの
+   * 連続2回・合計3回）を、abandonNpcBattleと同じ'abandoned'終端パターン
+   * （離脱していない側=winner、reason='timeout'）で確定する。OLG-404のレート反映は
+   * 'abandoned'をkindだけで判定するため、この経路でも自動的にレート対象になる。
+   * 呼び出し側は既にwithOperationLockの中にいる前提。
+   */
+  private async terminatePvpForTimeout(
+    lifecycle: BattleLifecycleRow,
+    loserSeat: MatchSeatId,
+  ): Promise<BattleLifecycleRow> {
+    const authenticatedSockets = this.captureLifecycleAuthenticatedSockets(lifecycle);
+    const runtime = this.requireBattleRuntime();
+    const finished = runtime.result();
+    if (finished) {
+      const finishedLifecycle = await this.persistBattleTerminal(
+        lifecycle,
+        this.finishedTerminalResult(finished),
+      );
+      this.clearPvpClockDeadline();
+      await this.deliverLifecycleTerminalProjection(authenticatedSockets, finishedLifecycle);
+      return finishedLifecycle;
+    }
+    const status = runtime.status();
+    const winner = enginePlayerForSeat(otherSeat(loserSeat));
+    const nextLifecycle = await this.persistBattleTerminal(lifecycle, {
+      kind: 'abandoned',
+      winner,
+      reason: 'timeout',
+      turns: status.turn,
+      finalStateHash: status.stateHash,
+      appliedActions: status.appliedActions,
+    });
+    this.clearPvpClockDeadline();
+    await this.deliverLifecycleTerminalProjection(authenticatedSockets, nextLifecycle);
+    return nextLifecycle;
   }
 
   async assignSeat(
@@ -2352,6 +2646,14 @@ export class MatchDO extends DurableObject<Env> {
         await this.retryReferenceCleanup(dueReferenceWork.deadline_key);
       } else if (dueReferenceWork?.deadline_kind === TERMINAL_RELEASE_DEADLINE_KIND) {
         await this.retryTerminalRelease(dueReferenceWork.deadline_key);
+      }
+      const duePvpClock = this.ctx.storage.sql.exec<{ deadline_key: string }>(
+        `SELECT deadline_key FROM do_deadline WHERE deadline_kind = ? AND due_at_ms <= ? LIMIT 1`,
+        PVP_CLOCK_DEADLINE_KIND,
+        Date.now(),
+      ).toArray()[0];
+      if (duePvpClock) {
+        await this.processPvpClockDeadline(Date.now());
       }
       await this.rescheduleAfterAlarm();
     });
@@ -3527,6 +3829,14 @@ export class MatchDO extends DurableObject<Env> {
         if (activated.length !== 1) {
           throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
         }
+        // OLG-303: 標準プリセット固定で最初の意思決定者へpvp-clockを起動する
+        // （ルーム「ゆっくり」preset選択UIはStep G待ちで未実装）。
+        this.schedulePvpDecision(
+          createPvpClockState(DEFAULT_PVP_CLOCK_PRESET),
+          runtime.status(),
+          persistedAtEpochMs,
+        );
+        await this.ensureNextAlarmInTransaction(transaction);
       }
     });
     await this.runBattleCommandCutpoint(
@@ -4085,6 +4395,124 @@ export class MatchDO extends DurableObject<Env> {
     this.battleProjectionCheckpoint = runtime.authoritativeCheckpoint();
     this.battleSteps = structuredClone(restoredSteps);
     this.battleRuntime = lifecycle.lifecycle_state === 'active' ? runtime : null;
+  }
+
+  private loadPvpClockRow(): PvpClockRow | undefined {
+    return this.ctx.storage.sql.exec<PvpClockRow>(
+      `SELECT preset, p1_remaining_budget_ms, p1_big_timeout_streak, p1_big_timeout_total,
+              p2_remaining_budget_ms, p2_big_timeout_streak, p2_big_timeout_total,
+              decision_seat, decision_kind, decision_started_at_ms
+         FROM pvp_clock WHERE clock_key = 1`,
+    ).toArray()[0];
+  }
+
+  private writePvpClockState(
+    state: PvpClockState,
+    decisionSeat: MatchSeatId,
+    decisionKind: DecisionKind,
+    decisionStartedAtMs: number,
+  ): void {
+    const p1 = state.seats['player-1'];
+    const p2 = state.seats['player-2'];
+    this.ctx.storage.sql.exec(
+      `INSERT INTO pvp_clock (
+         clock_key, preset, p1_remaining_budget_ms, p1_big_timeout_streak, p1_big_timeout_total,
+         p2_remaining_budget_ms, p2_big_timeout_streak, p2_big_timeout_total,
+         decision_seat, decision_kind, decision_started_at_ms
+       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(clock_key) DO UPDATE SET
+         preset = excluded.preset,
+         p1_remaining_budget_ms = excluded.p1_remaining_budget_ms,
+         p1_big_timeout_streak = excluded.p1_big_timeout_streak,
+         p1_big_timeout_total = excluded.p1_big_timeout_total,
+         p2_remaining_budget_ms = excluded.p2_remaining_budget_ms,
+         p2_big_timeout_streak = excluded.p2_big_timeout_streak,
+         p2_big_timeout_total = excluded.p2_big_timeout_total,
+         decision_seat = excluded.decision_seat,
+         decision_kind = excluded.decision_kind,
+         decision_started_at_ms = excluded.decision_started_at_ms`,
+      state.preset,
+      p1.remainingBudgetMs,
+      p1.bigTimeoutStreak,
+      p1.bigTimeoutTotal,
+      p2.remainingBudgetMs,
+      p2.bigTimeoutStreak,
+      p2.bigTimeoutTotal,
+      decisionSeat,
+      decisionKind,
+      decisionStartedAtMs,
+    );
+  }
+
+  /**
+   * OLG-303: charge等pvpClock対象外のフェーズへ進んだ時用。budget/streakの数値だけ保存し、
+   * decision_seat/decision_kind/decision_started_at_msは直前の値のまま触らない（pvp_clock行が
+   * まだ無ければ何もしない＝そもそも意思決定計測が始まっていない）。deadlineは呼び出し側の
+   * clearPvpClockDeadlineで別途消すため、古いdecision列が残っても次にdeadlineが立つまでは
+   * 参照されない。
+   */
+  private writePvpClockBudgetOnly(state: PvpClockState): void {
+    const p1 = state.seats['player-1'];
+    const p2 = state.seats['player-2'];
+    this.ctx.storage.sql.exec(
+      `UPDATE pvp_clock SET
+         preset = ?, p1_remaining_budget_ms = ?, p1_big_timeout_streak = ?,
+         p1_big_timeout_total = ?, p2_remaining_budget_ms = ?, p2_big_timeout_streak = ?,
+         p2_big_timeout_total = ?
+       WHERE clock_key = 1`,
+      state.preset,
+      p1.remainingBudgetMs,
+      p1.bigTimeoutStreak,
+      p1.bigTimeoutTotal,
+      p2.remainingBudgetMs,
+      p2.bigTimeoutStreak,
+      p2.bigTimeoutTotal,
+    );
+  }
+
+  private upsertPvpClockDeadline(dueAtEpochMs: number): void {
+    this.ctx.storage.sql.exec(
+      `INSERT INTO do_deadline (deadline_key, deadline_kind, due_at_ms)
+       VALUES (?, ?, ?)
+       ON CONFLICT(deadline_key) DO UPDATE SET
+         deadline_kind = excluded.deadline_kind,
+         due_at_ms = excluded.due_at_ms`,
+      PVP_CLOCK_DEADLINE_KEY,
+      PVP_CLOCK_DEADLINE_KIND,
+      dueAtEpochMs,
+    );
+  }
+
+  private clearPvpClockDeadline(): void {
+    this.ctx.storage.sql.exec(
+      `DELETE FROM do_deadline WHERE deadline_key = ?`,
+      PVP_CLOCK_DEADLINE_KEY,
+    );
+  }
+
+  /**
+   * OLG-303: match_kind==='pvp'かつ試合が続く時だけ呼ぶ。直後の意思決定者(phase→
+   * DecisionKindの対応)へpvp_clock行とdo_deadlineを揃えて確定する。呼び出し側は既に
+   * storage.transaction内にいる前提（deadline行の変更をstate更新と同一トランザクションに含める
+   * ため）。phaseがcharge等(pvpClock対象外)ならdeadlineだけ消し、次にguard/choice/playへ
+   * 進んだ時の次回commitで改めて書かれる。
+   */
+  private schedulePvpDecision(
+    clockState: PvpClockState,
+    status: NpcBattleStatus,
+    nowEpochMs: number,
+  ): void {
+    const decisionKind = pvpDecisionKindForPhase(status.phase);
+    if (!decisionKind || status.actingPlayer === null) {
+      this.writePvpClockBudgetOnly(clockState);
+      this.clearPvpClockDeadline();
+      return;
+    }
+    const decisionSeat = seatForEnginePlayer(status.actingPlayer);
+    this.writePvpClockState(clockState, decisionSeat, decisionKind, nowEpochMs);
+    this.upsertPvpClockDeadline(
+      pvpClockDeadlineAtMs(clockState, decisionSeat, decisionKind, nowEpochMs),
+    );
   }
 
   private battleLifecycleRow(): BattleLifecycleRow | undefined {
@@ -4669,6 +5097,7 @@ export class MatchDO extends DurableObject<Env> {
     identity: MatchCommandPayloadIdentity,
     baseRevision: MatchRevision,
     nextRevision: MatchRevision,
+    pvpClockUpdate: PvpClockCommandUpdate = null,
   ): Promise<AcceptedMatchCommandResult> {
     if (!this.battleCommands.hasCapacity('accepted')) {
       throw new MatchBattleError('MATCH_COMMAND_CAPACITY_EXCEEDED');
@@ -4783,6 +5212,10 @@ export class MatchDO extends DurableObject<Env> {
       }
       if (terminal) {
         this.writeBattleTerminal(terminal);
+        if (lifecycle.match_kind === 'pvp') this.clearPvpClockDeadline();
+        await this.ensureNextAlarmInTransaction(transaction);
+      } else if (pvpClockUpdate) {
+        this.schedulePvpDecision(pvpClockUpdate.state, pvpClockUpdate.status, now);
         await this.ensureNextAlarmInTransaction(transaction);
       }
     });
@@ -4801,6 +5234,233 @@ export class MatchDO extends DurableObject<Env> {
       'MATCH_COMMAND_POST_INSTALL_FAILED',
     );
     return installed as AcceptedMatchCommandResult;
+  }
+
+  /**
+   * OLG-303: pvp-clockの自動処理（pass/skipTurnStart/endPlay）専用のcommit経路。
+   * persistAcceptedCommandResultと同じ形（match_battle_stateの楽観的並行制御・
+   * prepareBattleRuntimePersistence・writePreparedBattleSteps）を踏襲するが、この一手は
+   * クライアントcommandではないため、command ledger（battleCommands/command_count/
+   * rejection_count/receipt）には一切触れない（既存の同期不変条件state.command_count===
+   * this.battleCommands.sizeを崩さないよう、両方とも変更しないままにする）。
+   * commandIdはprepareBattleRuntimePersistenceへnull（PvP開始時の初期stepと同じ扱い）。
+   */
+  private async commitPvpAutoStep(
+    lifecycle: BattleLifecycleRow,
+    seatId: MatchSeatId,
+    currentRuntime: EngineBattleAdapter,
+    prepared: ReturnType<EngineBattleAdapter['prepareActorAction']>,
+    baseRevision: MatchRevision,
+    clockState: PvpClockState,
+  ): Promise<void> {
+    const nextRuntime = prepared.nextRuntime;
+    const appendedSteps = prepared.transition.steps;
+    const nextRevision = parseMatchRevision((baseRevision as number) + 1);
+    if (
+      nextRevision === null ||
+      currentRuntime.commandRevision() !== baseRevision ||
+      nextRuntime.commandRevision() !== nextRevision
+    ) {
+      throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+    const state = this.ctx.storage.sql.exec<BattleStateRow>(
+      `SELECT match_id, revision, step_count, event_count, command_count,
+              rejection_count, state_json, battle_cards_json, current_state_hash,
+              current_identity_hash, updated_at_ms
+         FROM match_battle_state WHERE state_key = 1`,
+    ).toArray()[0];
+    const currentSnapshot = currentRuntime.authoritativeSnapshot();
+    const matchId = this.ctx.id.name;
+    if (
+      !state ||
+      !matchId ||
+      state.match_id !== matchId ||
+      state.revision !== baseRevision ||
+      state.command_count !== this.battleCommands.size ||
+      state.rejection_count !== this.battleCommands.rejectedSize ||
+      state.step_count !== currentSnapshot.steps.length ||
+      state.step_count !== this.battleSteps.length ||
+      state.event_count !== currentSnapshot.state.eventSeq ||
+      state.current_state_hash !== currentSnapshot.currentStateHash ||
+      state.current_identity_hash !== currentSnapshot.currentIdentityHash ||
+      state.state_json !== canonicalBattlePersistenceJson(currentSnapshot.state) ||
+      state.battle_cards_json !== canonicalBattlePersistenceJson(currentSnapshot.battleCards) ||
+      appendedSteps.length < 1 ||
+      appendedSteps[0]?.source !== 'human' ||
+      appendedSteps[0]?.player !== enginePlayerForSeat(seatId) ||
+      appendedSteps.filter((step) => step.source === 'human').length !== 1
+    ) {
+      throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    }
+    // OLG-303: match_battle_stepのCHECK(command_id IS NOT NULL OR (source='npc' AND
+    // command_revision=0))は、source='human'の行に必ずcommand_idを要求する（PvPの
+    // auto stepもsource='human'扱いのため対象）。match_battle_commandへ対応行は書かない
+    // （command ledger/command_countは触れない設計、コメント参照）ため、command_idは
+    // matchId+revisionから決定論的に導出した合成IDにする（実在するclient commandではない
+    // ことが分かるよう、同じ入力からは常に同じIDになる）。
+    const autoCommandId = await pvpAutoCommandId(matchId, nextRevision as unknown as number);
+    const nextBattleSteps = this.battleSteps.concat(structuredClone(appendedSteps));
+    const preparedRuntime = this.prepareBattleRuntimePersistence(
+      nextRuntime,
+      appendedSteps,
+      autoCommandId,
+      nextRevision,
+      state.event_count,
+    );
+    if (
+      preparedRuntime.checkpoint.stepCount !== state.step_count + appendedSteps.length ||
+      preparedRuntime.checkpoint.stepCount > MAX_PERSISTED_BATTLE_STEPS
+    ) {
+      throw new MatchBattleError('MATCH_COMMAND_CAPACITY_EXCEEDED');
+    }
+    const terminalResult = nextRuntime.result();
+    const terminal = terminalResult
+      ? this.prepareBattleTerminal(lifecycle, this.finishedTerminalResult(terminalResult))
+      : null;
+    if (
+      this.battleImmutableHistoryBytes() + preparedRuntime.encodedBytes >
+      MAX_PERSISTED_BATTLE_HISTORY_BYTES
+    ) {
+      throw new MatchBattleError('MATCH_COMMAND_CAPACITY_EXCEEDED');
+    }
+    const now = Math.max(Date.now(), state.updated_at_ms);
+    await this.ctx.storage.transaction(async (transaction) => {
+      this.writePreparedBattleSteps(preparedRuntime.steps);
+      const updated = this.ctx.storage.sql.exec<{ revision: number }>(
+        `UPDATE match_battle_state
+            SET revision = ?, step_count = ?, event_count = ?,
+                state_json = ?, battle_cards_json = ?,
+                current_state_hash = ?, current_identity_hash = ?, updated_at_ms = ?
+          WHERE state_key = 1 AND match_id = ? AND revision = ?
+            AND step_count = ? AND event_count = ? AND command_count = ?
+            AND rejection_count = ? AND current_state_hash = ?
+            AND current_identity_hash = ?
+          RETURNING revision`,
+        nextRevision,
+        preparedRuntime.checkpoint.stepCount,
+        preparedRuntime.nextEventCount,
+        preparedRuntime.stateJson,
+        preparedRuntime.battleCardsJson,
+        preparedRuntime.checkpoint.currentStateHash,
+        preparedRuntime.checkpoint.currentIdentityHash,
+        now,
+        matchId,
+        baseRevision,
+        state.step_count,
+        state.event_count,
+        state.command_count,
+        state.rejection_count,
+        state.current_state_hash,
+        state.current_identity_hash,
+      ).toArray();
+      if (updated.length !== 1 || updated[0]?.revision !== nextRevision) {
+        throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+      }
+      if (terminal) {
+        this.writeBattleTerminal(terminal);
+        this.clearPvpClockDeadline();
+      } else {
+        this.schedulePvpDecision(clockState, prepared.transition.status, now);
+      }
+      await this.ensureNextAlarmInTransaction(transaction);
+    });
+
+    await this.runBattleCommandCutpoint(
+      () => this.afterBattleCommandCommit(),
+      'MATCH_COMMAND_POST_COMMIT_FAILED',
+    );
+    this.battleRevision = nextRevision;
+    this.battleProjectionCheckpoint = structuredClone(preparedRuntime.checkpoint);
+    this.battleSteps = nextBattleSteps;
+    this.battleRuntime = terminal ? null : nextRuntime;
+    await this.runBattleCommandCutpoint(
+      () => this.afterBattleCommandInstall(),
+      'MATCH_COMMAND_POST_INSTALL_FAILED',
+    );
+    if (terminal) {
+      const stored = this.battleLifecycleRow();
+      if (stored) {
+        await this.recordRatingForTerminalIfApplicable(stored, terminal.terminal);
+        const authenticatedSockets = this.captureLifecycleAuthenticatedSockets(lifecycle);
+        await this.deliverLifecycleTerminalProjection(authenticatedSockets, stored);
+      }
+    }
+  }
+
+  /**
+   * OLG-303: do_deadline(deadline_kind='pvp-clock')が発火した時の処理。設計11.5の
+   * 「自動処理」（pass/skipTurnStart/endPlayの合成commit）とTIMEOUT敗北を確定する。
+   * 呼び出し側は既にalarm()のwithOperationLockの中にいる前提。
+   */
+  private async processPvpClockDeadline(now: number): Promise<void> {
+    const lifecycle = this.battleLifecycleRow();
+    if (!lifecycle || lifecycle.match_kind !== 'pvp' || lifecycle.lifecycle_state !== 'active') {
+      this.clearPvpClockDeadline();
+      return;
+    }
+    const clockRow = this.loadPvpClockRow();
+    const parsedClock = clockRow ? parsePvpClockRow(clockRow) : null;
+    if (!parsedClock || !this.battleRuntime) {
+      this.clearPvpClockDeadline();
+      return;
+    }
+    const evaluation = evaluateDecision(
+      parsedClock.state,
+      parsedClock.decisionSeat,
+      parsedClock.decisionKind,
+      parsedClock.decisionStartedAtMs,
+      now,
+    );
+    if (evaluation.outcome === 'pending') {
+      // 早すぎる呼び出し（通常起きない）。正確な期限へ引き直すだけで何もしない。
+      this.upsertPvpClockDeadline(
+        pvpClockDeadlineAtMs(
+          parsedClock.state,
+          parsedClock.decisionSeat,
+          parsedClock.decisionKind,
+          parsedClock.decisionStartedAtMs,
+        ),
+      );
+      return;
+    }
+    if (evaluation.outcome === 'timeout-loss') {
+      await this.terminatePvpForTimeout(lifecycle, parsedClock.decisionSeat);
+      return;
+    }
+    const action = pvpAutoResolutionMatchAction(evaluation.autoResolution);
+    const runtime = this.battleRuntime;
+    let prepared: ReturnType<EngineBattleAdapter['prepareActorAction']>;
+    try {
+      prepared = runtime.prepareActorAction(enginePlayerForSeat(parsedClock.decisionSeat), action);
+    } catch {
+      // 想定外（evaluateDecisionが返したdecisionKindと現在のphaseが食い違っている等）。
+      // fail closed: 何も適用せず、次のcommand/alarmでの再評価に委ねる。
+      return;
+    }
+    const resolved = resolveDecision(
+      parsedClock.state,
+      parsedClock.decisionSeat,
+      parsedClock.decisionKind,
+      { remainingBudgetMs: evaluation.remainingBudgetMs, auto: true },
+    );
+    const baseRevision = this.requireBattleRevision();
+    await this.commitPvpAutoStep(
+      lifecycle,
+      parsedClock.decisionSeat,
+      runtime,
+      prepared,
+      baseRevision,
+      resolved.state,
+    );
+    if (resolved.outcome.result === 'timeout-loss') {
+      // 大きな時間切れの連続2回/合計3回に到達。auto stepの適用後に改めて敗北を確定する
+      // （敗北者側のchess clock残量そのものは尽きていないため、直前のevaluateDecisionは
+      // 'auto-resolve'のまま。ここで別途resolveDecisionの結果を見て終端させる）。
+      const refreshed = this.battleLifecycleRow();
+      if (refreshed && refreshed.lifecycle_state === 'active') {
+        await this.terminatePvpForTimeout(refreshed, parsedClock.decisionSeat);
+      }
+    }
   }
 
   /** crash境界を明示するno-op。testはbarrierへ差し替え、本物のDO tear-downを当てる。 */

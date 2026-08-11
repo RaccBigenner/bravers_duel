@@ -4959,3 +4959,170 @@ describe('OLG-301 MatchDO PvP core', () => {
     await expect(battle.stub.getNpcBattlePublicResult(battle.player2)).resolves.toBeNull();
   });
 });
+
+describe('OLG-303 PvP clock', () => {
+  function pvpDecks(): [DeckList, DeckList] {
+    const standard = sampleArchetypeDecks();
+    const a = standard[0]?.deck;
+    const b = standard[1]?.deck;
+    if (!a || !b) throw new Error('Expected sample decks for PvP clock tests');
+    return [a, b];
+  }
+
+  async function startPvpBattleFor(
+    player1 = principal(),
+    player2 = principal(),
+    seed = 0,
+  ): Promise<{
+    player1: MatchSessionPrincipal;
+    player2: MatchSessionPrincipal;
+    id: string;
+    stub: MatchStub;
+  }> {
+    const id = matchId('pvp-clock');
+    const stub = stubFor(id);
+    await expect(
+      stub.startPvpBattle({ player1, player2, seed, decks: pvpDecks(), rated: false }),
+    ).resolves.toEqual({ state: 'ready', created: true });
+    return { player1, player2, id, stub };
+  }
+
+  function pvpClockRow(stub: MatchStub): Promise<SqlRow | undefined> {
+    return runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<SqlRow>(`SELECT * FROM pvp_clock WHERE clock_key = 1`).toArray()[0],
+    );
+  }
+
+  function pvpClockDeadlineRow(stub: MatchStub): Promise<SqlRow | undefined> {
+    return runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT * FROM do_deadline WHERE deadline_key = 'pvp-clock'`)
+        .toArray()[0],
+    );
+  }
+
+  function principalForSeat(
+    battle: { player1: MatchSessionPrincipal; player2: MatchSessionPrincipal },
+    seatId: string,
+  ): MatchSessionPrincipal {
+    return seatId === 'player-1' ? battle.player1 : battle.player2;
+  }
+
+  it('PvP開始と同時にpvp_clock(標準preset)とdo_deadlineが起動する', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    expect(clock).toMatchObject({
+      preset: 'standard',
+      decision_kind: 'play',
+      p1_remaining_budget_ms: 8 * 60_000,
+      p2_remaining_budget_ms: 8 * 60_000,
+      p1_big_timeout_streak: 0,
+      p2_big_timeout_streak: 0,
+      p1_big_timeout_total: 0,
+      p2_big_timeout_total: 0,
+    });
+    expect(['player-1', 'player-2']).toContain(clock?.decision_seat);
+    const deadline = await pvpClockDeadlineRow(battle.stub);
+    expect(deadline).toMatchObject({ deadline_kind: 'pvp-clock' });
+    expect(typeof deadline?.due_at_ms).toBe('number');
+  });
+
+  it('規則1: チェスクロックを使い切った状態でcommandを送るとTIMEOUT敗北で終端する', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    const decisionSeat = clock?.decision_seat;
+    if (decisionSeat !== 'player-1' && decisionSeat !== 'player-2') {
+      throw new Error('Expected a valid decision seat after PvP start');
+    }
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - (8 * 60_000 + 1_000),
+      );
+    });
+    const command = npcCommand(battle.id, 0, { type: 'endPlay' });
+    const rejected = await battle.stub.applyNpcBattleCommand({
+      principal: principalForSeat(battle, decisionSeat),
+      command,
+    });
+    expect(rejected).toMatchObject({ state: 'rejected', errorCode: 'MATCH_ALREADY_TERMINAL' });
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('abandoned');
+    const expectedWinner = decisionSeat === 'player-1' ? NPC_PLAYER : HUMAN_PLAYER;
+    expect(lifecycle.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: expectedWinner,
+      reason: 'timeout',
+    });
+    // OLG-303: TIMEOUT敗北もabandonedと同じ経路でdeadlineが消え、do_deadlineへ孤児が残らない。
+    expect(await pvpClockDeadlineRow(battle.stub)).toBeUndefined();
+  });
+
+  it('自動処理: 意思決定の上限を過ぎるとalarmがendPlayを自動的に適用し試合を続ける', async () => {
+    const battle = await startPvpBattleFor();
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - 61_000,
+      );
+      state.storage.sql.exec(
+        `UPDATE do_deadline SET due_at_ms = ? WHERE deadline_key = 'pvp-clock'`,
+        Date.now() - 1,
+      );
+    });
+    await runInDurableObject(battle.stub, (instance) => (instance as MatchDO).alarm());
+
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('active');
+    const stateRow = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT revision FROM match_battle_state WHERE state_key = 1`)
+        .one(),
+    );
+    expect(stateRow.revision).toBe(1);
+    const after = await pvpClockRow(battle.stub);
+    // OLG-303: endPlay適用後の次フェーズがchargeなら(このスライスの対象外)pvp-clockの
+    // deadlineは一旦消えるが、budget/streakの数値そのものは失われず引き継がれている。
+    expect(after).toBeDefined();
+    expect(typeof after?.p1_remaining_budget_ms).toBe('number');
+    expect(typeof after?.p2_remaining_budget_ms).toBe('number');
+  });
+
+  it('自動処理の連続2回で大きな時間切れとなりTIMEOUT敗北になる', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    const decisionSeat = clock?.decision_seat;
+    if (decisionSeat !== 'player-1' && decisionSeat !== 'player-2') {
+      throw new Error('Expected a valid decision seat after PvP start');
+    }
+    const streakColumn = decisionSeat === 'player-1' ? 'p1_big_timeout_streak' : 'p2_big_timeout_streak';
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE pvp_clock SET ${streakColumn} = 1`);
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - 61_000,
+      );
+      state.storage.sql.exec(
+        `UPDATE do_deadline SET due_at_ms = ? WHERE deadline_key = 'pvp-clock'`,
+        Date.now() - 1,
+      );
+    });
+    await runInDurableObject(battle.stub, (instance) => (instance as MatchDO).alarm());
+
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('abandoned');
+    const expectedWinner = decisionSeat === 'player-1' ? NPC_PLAYER : HUMAN_PLAYER;
+    expect(lifecycle.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: expectedWinner,
+      reason: 'timeout',
+    });
+    // このauto stepでendPlayが一度は適用されてから終端しているはず（revisionが進んでいる）。
+    const stateRow = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT revision FROM match_battle_state WHERE state_key = 1`)
+        .one(),
+    );
+    expect(stateRow.revision).toBe(1);
+  });
+});

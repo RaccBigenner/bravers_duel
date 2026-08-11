@@ -594,7 +594,8 @@ export type MatchTerminalProjection =
        * になる（0=player-1, 1=player-2）。
        */
       winner: MatchProjectionPlayerIndex;
-      reason: 'player_abandoned';
+      /** OLG-303: 'timeout'は設計11.5のTIMEOUT敗北（チェスクロック使い切り／大きな時間切れ）。 */
+      reason: 'player_abandoned' | 'timeout';
     };
 
 /**
@@ -1522,8 +1523,8 @@ export function parseMatchTerminalProjection(value: unknown): MatchTerminalProje
   }
   return value.state === 'abandoned' &&
     projectionPlayer(value.winner) &&
-    value.reason === 'player_abandoned'
-    ? { state: 'abandoned', winner: value.winner, reason: 'player_abandoned' }
+    (value.reason === 'player_abandoned' || value.reason === 'timeout')
+    ? { state: 'abandoned', winner: value.winner, reason: value.reason }
     : null;
 }
 
