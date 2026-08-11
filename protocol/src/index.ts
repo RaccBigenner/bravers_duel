@@ -2081,3 +2081,119 @@ export function parseRoomResponse(value: unknown): RoomResponse | null {
   const room = parseRoomDescriptor(value.room);
   return room ? { type: 'room', viewerSeat: value.viewerSeat, room } : null;
 }
+
+/**
+ * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
+ * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
+ * ような場所分けはG5以降のスコープで、ここでは持ち込まない。
+ *
+ * 初期版はロケール単位の単一スペースのみを扱う（`locale + duel_space_id + channel_number`の
+ * うちchannel_numberはCHチャットが無いため未使用）。
+ */
+export const DUEL_SPACE_ACTOR_KINDS = ['npc', 'player'] as const;
+export type DuelSpaceActorKind = (typeof DUEL_SPACE_ACTOR_KINDS)[number];
+
+/** 対戦受付中 | 離席。「対戦中」は試合開始後にactor一覧から一旦退室させる運用のため今は持たない。 */
+export const DUEL_SPACE_ACTOR_STATUSES = ['open', 'away'] as const;
+export type DuelSpaceActorStatus = (typeof DUEL_SPACE_ACTOR_STATUSES)[number];
+
+/**
+ * 話す/観戦するはCHチャット・SpectatorProjection配線（G5、OLG-305）が前提のため未実装。
+ * 今はNPCの「対戦する」（サーバー権威のNPC戦を開始する）だけが実際に機能する。
+ * PLAYER actorは直接対戦申請（OLG-401）が無いため常に空配列になる。
+ */
+export const DUEL_SPACE_INTERACTIONS = ['battle'] as const;
+export type DuelSpaceInteraction = (typeof DUEL_SPACE_INTERACTIONS)[number];
+
+const DUEL_SPACE_ACTOR_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/;
+
+declare const duelSpaceActorIdBrand: unique symbol;
+export type DuelSpaceActorId = string & { readonly [duelSpaceActorIdBrand]: true };
+
+export function parseDuelSpaceActorId(value: unknown): DuelSpaceActorId | null {
+  return typeof value === 'string' && DUEL_SPACE_ACTOR_ID_PATTERN.test(value)
+    ? (value as DuelSpaceActorId)
+    : null;
+}
+
+export interface DuelSpaceActor {
+  actorId: DuelSpaceActorId;
+  actorKind: DuelSpaceActorKind;
+  displayName: string;
+  /** 見た目はclient側の資産（カード絵等）から解決する。ここではopaqueなキーのみ運ぶ。 */
+  portraitKey: string;
+  status: DuelSpaceActorStatus;
+  interactions: readonly DuelSpaceInteraction[];
+}
+
+export interface DuelSpaceResponse {
+  type: 'duelSpace';
+  updatedAtEpochMs: number;
+  actors: readonly DuelSpaceActor[];
+}
+
+const DUEL_SPACE_ACTOR_KEYS = [
+  'actorId',
+  'actorKind',
+  'displayName',
+  'portraitKey',
+  'status',
+  'interactions',
+] as const;
+
+function boundedText(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= maxLength;
+}
+
+function parseDuelSpaceActor(value: unknown): DuelSpaceActor | null {
+  if (!plainObject(value) || !exactKeys(value, DUEL_SPACE_ACTOR_KEYS, DUEL_SPACE_ACTOR_KEYS)) {
+    return null;
+  }
+  const actorId = parseDuelSpaceActorId(value.actorId);
+  if (
+    !actorId ||
+    (value.actorKind !== 'npc' && value.actorKind !== 'player') ||
+    !boundedText(value.displayName, 40) ||
+    !boundedText(value.portraitKey, 40) ||
+    !(DUEL_SPACE_ACTOR_STATUSES as readonly string[]).includes(value.status as string) ||
+    !Array.isArray(value.interactions) ||
+    value.interactions.length > DUEL_SPACE_INTERACTIONS.length ||
+    new Set(value.interactions).size !== value.interactions.length ||
+    !value.interactions.every((item) => (DUEL_SPACE_INTERACTIONS as readonly string[]).includes(item as string))
+  ) {
+    return null;
+  }
+  return {
+    actorId,
+    actorKind: value.actorKind,
+    displayName: value.displayName,
+    portraitKey: value.portraitKey,
+    status: value.status as DuelSpaceActorStatus,
+    interactions: value.interactions as DuelSpaceInteraction[],
+  };
+}
+
+export function parseDuelSpaceResponse(value: unknown): DuelSpaceResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      ['type', 'updatedAtEpochMs', 'actors'],
+      ['type', 'updatedAtEpochMs', 'actors'],
+    ) ||
+    value.type !== 'duelSpace' ||
+    !nonNegativeSafeInteger(value.updatedAtEpochMs) ||
+    !Array.isArray(value.actors) ||
+    value.actors.length > 200
+  ) {
+    return null;
+  }
+  const actors: DuelSpaceActor[] = [];
+  for (const raw of value.actors) {
+    const actor = parseDuelSpaceActor(raw);
+    if (!actor) return null;
+    actors.push(actor);
+  }
+  return { type: 'duelSpace', updatedAtEpochMs: value.updatedAtEpochMs, actors };
+}

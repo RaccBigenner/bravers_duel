@@ -42,6 +42,11 @@ import {
   ROOM_CODE_PATTERN,
   ROOM_STATES,
   serializeMatchSeatAuthClientFrame,
+  DUEL_SPACE_ACTOR_KINDS,
+  DUEL_SPACE_ACTOR_STATUSES,
+  DUEL_SPACE_INTERACTIONS,
+  parseDuelSpaceActorId,
+  parseDuelSpaceResponse,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1058,6 +1063,58 @@ describe('@bravers/protocol scaffold', () => {
       { ...starting, room: { ...starting.room, matchId: null } },
     ]) {
       expect(parseRoomResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-400 duel space actor一覧DTOをexact decodeする', () => {
+    expect(DUEL_SPACE_ACTOR_KINDS).toEqual(['npc', 'player']);
+    expect(DUEL_SPACE_ACTOR_STATUSES).toEqual(['open', 'away']);
+    expect(DUEL_SPACE_INTERACTIONS).toEqual(['battle']);
+
+    const npcId = parseDuelSpaceActorId('npc-slash');
+    const playerId = parseDuelSpaceActorId('player-a1b2c3d4');
+    if (!npcId || !playerId) throw new Error('Expected valid actorId fixtures');
+    for (const invalid of ['', 'A', 'Has Spaces', '-leading', 'trailing-', 'x'.repeat(65), null, 42]) {
+      expect(parseDuelSpaceActorId(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+
+    const response = {
+      type: 'duelSpace',
+      updatedAtEpochMs: 1_723_000_000_000,
+      actors: [
+        {
+          actorId: npcId,
+          actorKind: 'npc',
+          displayName: '剣聖の一閃',
+          portraitKey: '1-A003-USR',
+          status: 'open',
+          interactions: ['battle'],
+        },
+        {
+          actorId: playerId,
+          actorKind: 'player',
+          displayName: 'しろたぬきの42',
+          portraitKey: 'player',
+          status: 'open',
+          interactions: [],
+        },
+      ],
+    } as const;
+    expect(parseDuelSpaceResponse(response)).toEqual(response);
+    expect(parseDuelSpaceResponse({ ...response, actors: [] })).toEqual({ ...response, actors: [] });
+
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'duelspace' },
+      { ...response, updatedAtEpochMs: -1 },
+      { ...response, actors: [{ ...response.actors[0], extra: true }] },
+      { ...response, actors: [{ ...response.actors[0], actorKind: 'npcs' }] },
+      { ...response, actors: [{ ...response.actors[0], status: 'busy' }] },
+      { ...response, actors: [{ ...response.actors[0], interactions: ['battle', 'battle'] }] },
+      { ...response, actors: [{ ...response.actors[0], interactions: ['chat'] }] },
+      { ...response, actors: Array.from({ length: 201 }, () => response.actors[0]) },
+    ]) {
+      expect(parseDuelSpaceResponse(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });
