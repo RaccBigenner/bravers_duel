@@ -2,7 +2,7 @@
 
 **この文書はドラフトです。法務文言を含むため、CHオープンチャットの実装（OLG-501以降）に着手する前に
 racc本人のレビューを経てから確定させます。** 正本は `docs/ONLINE_SERVICE_DESIGN_2026-07-29.md` §3.4・
-§15.3・§16、実装順は `docs/G5_IMPLEMENTATION_PLAN_2026-08-07.md` Step A（OLG-500）。
+§15.3・§16、実装順はG5計画（OLG-500〜506）のStep A（OLG-500）。
 通報分類・年齢帯・保存期間の数値は `protocol/src/index.ts`（`COMMUNITY_REPORT_CATEGORIES` /
 `CHAT_AGE_BANDS` / `CHAT_MESSAGE_RETENTION_DAYS` / `MODERATION_RECORD_RETENTION_DAYS`）と
 一致させてあり、この文書だけを変更して数値がずれることのないようにする。

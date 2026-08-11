@@ -2367,7 +2367,7 @@ export function parseServiceStatusUpdateInput(value: unknown): ServiceStatusUpda
 
 /**
  * OLG-500: コミュニティガイドライン方針（通報分類・年齢帯・保存期間）。
- * `docs/ONLINE_SERVICE_DESIGN_2026-07-29.md` §3.4、`docs/G5_IMPLEMENTATION_PLAN_2026-08-07.md` Step Aの数値をそのまま固定する。
+ * `docs/ONLINE_SERVICE_DESIGN_2026-07-29.md` §3.4の数値をそのまま固定する（実装順はG5計画のStep A）。
  * CHチャット本体(OLG-501)より先に決めるべき方針のため、chat_message/chat_reportテーブルが無い今の時点でも
  * 値と判定ロジックだけを先に確定できる（OLG-406と同じ「DB配線より先に決定論ロジックを切り出す」パターン）。
  */
