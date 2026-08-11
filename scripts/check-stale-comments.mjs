@@ -124,6 +124,8 @@ export function findDeadFileReferences(files, root = ROOT) {
         // ワイルドカード・テンプレート変数・`volN` のような雛形は対象外
         if (ref.includes('*') || ref.includes('${') || ref.includes('node_modules')) continue;
         if (/\bvolN\b/.test(ref)) continue;
+        // data/wip/ は.gitignore対象のローカル作業領域で、制作中の弾が無い間は実在しない
+        if (ref.startsWith('data/wip/')) continue;
         if (existsSync(join(root, ref))) continue;
         problems.push({
           rule: 'dead-file-reference',
