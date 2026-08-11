@@ -99,6 +99,69 @@ exitの一言まとめ:
   seatに依存しない作りのはずなので、まず現状のまま2 seat目でも動くか検証してから必要分だけ拡張する）。
 - 複数タブ: OLG-114の操作権1タブ制御をplayer-2側にも同様に適用する。
 
+**2026-08-11更新**: 2つ進めた。
+1. clock判定ロジックを`server/src/match/pvpClock.ts`として純粋関数で先行実装済み（18 tests、
+   標準/ゆっくりpreset・チェスクロック・再接続猶予90s・大きな時間切れの連続/合計判定）。
+   MatchDurableObjectのcommand処理経路・自動処理タイマー・終局処理への実配線は未着手のまま
+   （次段。下記の残課題と合わせて着手するとよい）。
+2. OLG-302で既知の残課題として明記されていた`captureLifecycleAuthenticatedSockets`/
+   `deliverLifecycleTerminalProjection`（cancel/abandon直後のterminal push経路）のplayer-2欠落を
+   修正した。両メソッドをseat別に対応させ、terminal projectionをseatごとに個別に組み立てて
+   配信するよう改修（1つのprojectionを全recipientへ配信していた旧実装のまま両seat分を集めると、
+   `deliverMatchProjection`のseat検査でfail closedし両seatとも意図せずMATCH_UNAVAILABLEで
+   切断される不具合があった）。回帰テスト
+   （`server/test/matchDurableObject.test.ts`「OLG-303: PvP終端(abandon)のterminal pushは
+   seat別に配信され...」）を追加し、修正前のコードで実際にタイムアウト（両者とも終端pushを
+   受け取れない）することを確認済み。npm test全緑（server414/protocol18/engine230/web77/admin47）。
+   **残り**: pvpClock.tsのMatchDO配線（本Step Dの本題）、reconnect/複数タブのPvP player-2側での
+   実機検証。次にOLG-303へ着手する人はここから続ける。
+
+**2026-08-11更新その2**: 本Step Dの本題だったpvpClock.tsのMatchDO配線を実装した。
+- 規則1（チェスクロック）: command受理経路（`applyNpcBattleCommandExclusive`）で、actingSeatが
+  ちょうどpvp-clockの意思決定者かつ現在のphaseがdecision_kindと一致する時だけ評価する
+  （stale decision値・手番違いは評価せずfail open、既存のBATTLE_NOT_ACTING_PLAYER_TURN経路へ
+  委ねる）。budget残0ならcommandを適用せず即TIMEOUT敗北（`terminatePvpForTimeout`、
+  abandonNpcBattleと同じ'abandoned'終端パターンをreason='timeout'で再利用、OLG-404の
+  レート反映もkind判定だけなので自動的に対象になる）。
+- 自動処理（pass/skipTurnStart/endPlay）: `do_deadline`にdeadline_kind='pvp-clock'を追加し、
+  alarm()から`processPvpClockDeadline`を呼ぶ。合成actionは`prepareActorAction`を通し、
+  client commandと同じ経路（`persistAcceptedCommandResult`）ではなく専用の軽量経路
+  `commitPvpAutoStep`でcommit する（command ledger/command_count/rejection_countには一切
+  触れない設計。ただし`match_battle_step`のCHECK制約でsource='human'の行は必ずcommand_idが
+  必要なため、matchId+revisionから決定論的に導出した合成IDを持たせる）。大きな時間切れの
+  連続2回/合計3回に達したら、auto step適用直後に改めてterminatePvpForTimeoutで終端する。
+- 意思決定フェーズの対応: guard→'guard'、choice→'turnStartSkill'、play→'play'。chargeフェーズ
+  （設計11.5の「必須チャージの自動処理」）は対象外のままdeadlineだけ消え、budget/streakの
+  数値は`writePvpClockBudgetOnly`で失われずに引き継がれる。
+- ルームの「ゆっくり」preset選択UIが未実装のため、全PvPを標準preset固定で起動する
+  （Step G待ち。配線自体はpresetを引数化すればそのまま使える形）。
+- npm test全緑（server418/protocol18/engine230/web77/admin47）。新規4 tests
+  （初期化・規則1のTIMEOUT敗北・自動処理・自動処理の連続2回によるTIMEOUT敗北）。
+- **残り**: reconnect（規則2、切断猶予90秒）は未配線。理由: 現状のwebSocketClose/webSocketMessage
+  にはOLG-114の複数タブ制御はあるが「そのseatの全socketが切断された」を検出する仕組みが
+  無く、これを作るのは別スライスにした。ただし規則1（チェスクロック）は切断の有無に関係なく
+  動くため、完全切断した相手もいずれ通常のチェスクロック（最大8分）で必ず終局する
+  （規則2はこれを90秒へ短縮するだけの改善）。複数タブのPvP player-2側実機検証も未着手のまま。
+
+**2026-08-11更新その3**: G5milestoneがtasks.jsonへ割り当てられたがG2〜G4未完了で着手不可
+（既定の判断、memory記録通り。前例: commit b7d5418と同じ振替パターン）のため、Step D最後の
+残課題だった規則2（切断猶予90秒）の配線を完了した。
+- `pvp_clock`テーブルへ`p1_disconnected_at_ms`/`p2_disconnected_at_ms`（NULL=接続中）を追加。
+  `pvpClock.ts`の`applyDisconnect`/`applyReconnect`は既に純粋関数として存在していたため
+  （前回スライスで先行実装済み）、`parsePvpClockRow`のハードコード`null`をやめて実列を読むだけで
+  評価ロジック（`evaluateDecision`のisPastDisconnectGrace分岐）はそのまま動いた。
+- `webSocketClose`/`webSocketError`: 認証済みsocketの切断を検知し、同一seatの他のtab
+  （複数タブ、OLG-114）が1本でも残っていれば何もしない。全滅していれば`applyDisconnect`を
+  適用し、そのseatが現在の意思決定者ならdeadlineを`pvpClockDeadlineAtMs`
+  （通常のdecision/budget締切と「切断時刻+猶予」の早い方）で前倒しする。
+- 再接続: `webSocketMessage`の認証完了経路（`socket.serializeAttachment(authenticated)`後）で
+  `applyReconnect`を適用し、猶予中なら解除して規則1へ戻す。
+- 新規4 tests（切断でのDB記録、複数タブでの非発火、再接続でのクリア、猶予切れ時に通常の
+  60秒を待たず即座に自動処理されることの回帰確認）。npm test全緑
+  （server422/protocol19/engine230/web77）。
+- **残り**: 複数タブのPvP player-2側実機検証（Step Dの最後の項目）。ルームの「ゆっくり」preset
+  選択UIも引き続きStep G待ち。
+
 ### Step E: 共通BPと同一ペア逓減（OLG-304）— **G2のBP台帳完了待ち**
 
 - G2のownership/BP ledger（OLG-200系）が固まるまで着手しない。依存が解けたら、
