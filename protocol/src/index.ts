@@ -594,7 +594,8 @@ export type MatchTerminalProjection =
        * になる（0=player-1, 1=player-2）。
        */
       winner: MatchProjectionPlayerIndex;
-      reason: 'player_abandoned';
+      /** OLG-303: 'timeout'は設計11.5のTIMEOUT敗北（チェスクロック使い切り／大きな時間切れ）。 */
+      reason: 'player_abandoned' | 'timeout';
     };
 
 /**
@@ -1522,8 +1523,8 @@ export function parseMatchTerminalProjection(value: unknown): MatchTerminalProje
   }
   return value.state === 'abandoned' &&
     projectionPlayer(value.winner) &&
-    value.reason === 'player_abandoned'
-    ? { state: 'abandoned', winner: value.winner, reason: 'player_abandoned' }
+    (value.reason === 'player_abandoned' || value.reason === 'timeout')
+    ? { state: 'abandoned', winner: value.winner, reason: value.reason }
     : null;
 }
 
@@ -2083,6 +2084,97 @@ export function parseRoomResponse(value: unknown): RoomResponse | null {
 }
 
 /**
+ * OLG-305: 招待観戦の基礎（招待URL導線のみ。projection配信はMatchDO側の別配線）。
+ * hostだけが観戦用tokenを発行でき、そのtokenを知る人だけがread-onlyで参加できる。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 4.6（MVPは1試合20人まで、登録済みアカウントのみ）。
+ */
+export const SPECTATOR_TOKEN_LENGTH = 16;
+export const SPECTATOR_TOKEN_PATTERN = new RegExp(
+  `^[${ROOM_CODE_ALPHABET}]{${SPECTATOR_TOKEN_LENGTH}}$`,
+);
+export const ROOM_MAX_SPECTATORS = 20;
+
+export function parseSpectatorToken(value: unknown): string | null {
+  return typeof value === 'string' && SPECTATOR_TOKEN_PATTERN.test(value) ? value : null;
+}
+
+export interface RoomSpectatorInviteResponse {
+  type: 'roomSpectatorInvite';
+  code: RoomCode;
+  spectatorToken: string;
+}
+
+const ROOM_SPECTATOR_INVITE_KEYS = ['type', 'code', 'spectatorToken'] as const;
+
+export function parseRoomSpectatorInviteResponse(
+  value: unknown,
+): RoomSpectatorInviteResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATOR_INVITE_KEYS, ROOM_SPECTATOR_INVITE_KEYS) ||
+    value.type !== 'roomSpectatorInvite'
+  ) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  const spectatorToken = parseSpectatorToken(value.spectatorToken);
+  return code && spectatorToken ? { type: 'roomSpectatorInvite', code, spectatorToken } : null;
+}
+
+/** hostReady/guestReadyはspectatorに渡さない（観戦者はstate/matchIdだけ知れればよい）。 */
+export interface RoomSpectateDescriptor {
+  code: RoomCode;
+  state: RoomState;
+  matchId: MatchId | null;
+}
+
+export interface RoomSpectateResponse {
+  type: 'roomSpectate';
+  spectatorCount: number;
+  room: RoomSpectateDescriptor;
+}
+
+const ROOM_SPECTATE_DESCRIPTOR_KEYS = ['code', 'state', 'matchId'] as const;
+const ROOM_SPECTATE_RESPONSE_KEYS = ['type', 'spectatorCount', 'room'] as const;
+
+function parseRoomSpectateDescriptor(value: unknown): RoomSpectateDescriptor | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATE_DESCRIPTOR_KEYS, ROOM_SPECTATE_DESCRIPTOR_KEYS)
+  ) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  if (
+    !code ||
+    typeof value.state !== 'string' ||
+    !(ROOM_STATES as readonly string[]).includes(value.state)
+  ) {
+    return null;
+  }
+  const state = value.state as RoomState;
+  if (state === 'starting') {
+    const matchId = parseMatchId(value.matchId);
+    return matchId ? { code, state, matchId } : null;
+  }
+  return value.matchId === null ? { code, state, matchId: null } : null;
+}
+
+export function parseRoomSpectateResponse(value: unknown): RoomSpectateResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATE_RESPONSE_KEYS, ROOM_SPECTATE_RESPONSE_KEYS) ||
+    value.type !== 'roomSpectate' ||
+    !nonNegativeSafeInteger(value.spectatorCount) ||
+    value.spectatorCount > ROOM_MAX_SPECTATORS
+  ) {
+    return null;
+  }
+  const room = parseRoomSpectateDescriptor(value.room);
+  return room ? { type: 'roomSpectate', spectatorCount: value.spectatorCount, room } : null;
+}
+
+/**
  * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
  * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
  * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
@@ -2392,6 +2484,20 @@ export function parseCommunityReportCategory(value: unknown): CommunityReportCat
 }
 
 /**
+ * OLG-502: 通報の受付番号。設計§3.4「通報」+ 3002行「report受付番号...を本人が確認できる」。
+ * OLG-406(問い合わせ・意見)の`SUP-YYYYMMDD-######`と同じ形にし、対応する人が電話・チャットで
+ * 読み上げやすくする。プレフィックスだけ`RPT-`にして問い合わせの受付番号と混同しないようにする
+ * （設計3.5「プレイヤー通報とは別キューにし」の通り、両者は別物として扱う）。
+ * ここは見た目の検査だけ（存在確認・一意性はDB/呼び出し側の責務、`generateReportReceiptId`参照）。
+ */
+const REPORT_RECEIPT_ID_PATTERN = /^RPT-\d{8}-\d{6}$/;
+
+/** 通報の受付番号の見た目が正しいか(存在確認はしない) */
+export function isValidReportReceiptIdFormat(receiptId: unknown): receiptId is string {
+  return typeof receiptId === 'string' && REPORT_RECEIPT_ID_PATTERN.test(receiptId);
+}
+
+/**
  * CH投稿可能年齢の年齢帯。設計§3.4「年齢不明または低年齢プレイヤーを自由入力可能にする条件は、
  * 公開前に別途決定する」に対し、決まるまでの安全側初期値を`unconfirmed`/`underAgeRestricted`として
  * hard-codeする（G5_IMPLEMENTATION_PLAN §1論点1）。confirmedAdultOrTeen側の確認手段自体は未決定。
@@ -2438,4 +2544,152 @@ export function isModerationRecordPastRetention(
   if (resolvedAtEpochMs === null) return false;
   if (!nonNegativeSafeInteger(resolvedAtEpochMs) || !nonNegativeSafeInteger(nowEpochMs)) return false;
   return nowEpochMs - resolvedAtEpochMs >= MODERATION_RECORD_RETENTION_DAYS * MS_PER_RETENTION_DAY;
+}
+
+/**
+ * OLG-406: 問い合わせ・意見（G4）。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 249行 3.5「問い合わせ・意見」。
+ *
+ * 種別/kind判定・診断情報の同意ゲートはclient（送信前プレビュー）とserver（authoritative
+ * 検証）の両方が同じ判定をする必要があるため、他の型/parseと同じくprotocolへ置く。
+ * DB書き込み・受付番号生成（乱数を要る）はserver専用のため`server/src/support/`に残す
+ * （`server/src/support/supportTicketLogic.ts`）。元はOLG-115（招待コード）と同じ先行順序で
+ * DB/認証配線を持たない決定論的ロジックだけを先に置いたものを、実配線時にここへ移した。
+ */
+export const SUPPORT_TICKET_CATEGORIES = [
+  'bug',
+  'rule',
+  'balance',
+  'ui',
+  'account',
+  'match_trade',
+  'request',
+  'other',
+] as const;
+export type SupportTicketCategory = (typeof SUPPORT_TICKET_CATEGORIES)[number];
+
+/** 返信が必要な問い合わせと、返信不要の意見を分ける */
+export const SUPPORT_TICKET_KINDS = ['response_required', 'feedback_only'] as const;
+export type SupportTicketKind = (typeof SUPPORT_TICKET_KINDS)[number];
+
+export const SUPPORT_TICKET_BODY_MIN_LENGTH = 1;
+export const SUPPORT_TICKET_BODY_MAX_LENGTH = 4000;
+
+export const SUPPORT_TICKET_SUBMISSION_REJECTION_REASONS = [
+  'CATEGORY_INVALID',
+  'KIND_INVALID',
+  'BODY_EMPTY',
+  'BODY_TOO_LONG',
+] as const;
+export type SupportTicketSubmissionRejectionReason =
+  (typeof SUPPORT_TICKET_SUBMISSION_REJECTION_REASONS)[number];
+
+export type SupportTicketSubmissionValidation =
+  | { ok: true; body: string }
+  | { ok: false; reason: SupportTicketSubmissionRejectionReason };
+
+/**
+ * 送信内容が受理できる形か判定する(存在確認・永続化はしない)。
+ * `input.body`は前後空白を除いた長さで判定するが、返す`body`はtrim後の値
+ * (保存・表示はtrim後の値を正本にする)。
+ */
+export function validateSupportTicketSubmission(input: {
+  category?: unknown;
+  kind?: unknown;
+  body?: unknown;
+}): SupportTicketSubmissionValidation {
+  if (!(SUPPORT_TICKET_CATEGORIES as readonly unknown[]).includes(input?.category)) {
+    return { ok: false, reason: 'CATEGORY_INVALID' };
+  }
+  if (!(SUPPORT_TICKET_KINDS as readonly unknown[]).includes(input?.kind)) {
+    return { ok: false, reason: 'KIND_INVALID' };
+  }
+  const body = typeof input?.body === 'string' ? input.body.trim() : '';
+  if (body.length < SUPPORT_TICKET_BODY_MIN_LENGTH) {
+    return { ok: false, reason: 'BODY_EMPTY' };
+  }
+  if (body.length > SUPPORT_TICKET_BODY_MAX_LENGTH) {
+    return { ok: false, reason: 'BODY_TOO_LONG' };
+  }
+  return { ok: true, body };
+}
+
+/** 設計3.5「同意を得てbuild ID、OS、ブラウザ、画面サイズ、locale、通信状態を添付」の対象項目 */
+export const SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS = [
+  'buildId',
+  'os',
+  'browser',
+  'screenSize',
+  'locale',
+  'networkStatus',
+] as const;
+export type SupportTicketOptionalDiagnosticField =
+  (typeof SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS)[number];
+
+export interface SupportTicketDiagnosticContext {
+  matchId?: string | null;
+  eventSequence?: number | null;
+  buildId?: string | null;
+  os?: string | null;
+  browser?: string | null;
+  screenSize?: string | null;
+  locale?: string | null;
+  networkStatus?: string | null;
+}
+
+/**
+ * 送信前に確認できる診断情報のプレビューを作る
+ * (設計3.5「自由記述を送る前に、含まれる診断情報を確認できる」)。
+ *
+ * `context.matchId`/`context.eventSequence`(対戦中の自動添付情報)は同意の対象外で、
+ * 値があれば常に含める。`SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS`は`consent`が真の時だけ
+ * 含める。clientは送信前にこの戻り値をそのままユーザーへ見せ、送信bodyにもそのまま使う。
+ */
+export function buildSupportTicketDiagnosticSnapshot(
+  context: SupportTicketDiagnosticContext | null | undefined,
+  consent: boolean,
+): Record<string, string | number> {
+  const snapshot: Record<string, string | number> = {};
+  const ctx = context ?? {};
+  if (ctx.matchId != null && ctx.eventSequence != null) {
+    snapshot.matchId = ctx.matchId;
+    snapshot.eventSequence = ctx.eventSequence;
+  }
+  if (consent) {
+    for (const field of SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS) {
+      const value = ctx[field];
+      if (value != null) snapshot[field] = value;
+    }
+  }
+  return snapshot;
+}
+
+const SUPPORT_RECEIPT_ID_PATTERN = /^SUP-\d{8}-\d{6}$/;
+
+/** 受付番号の見た目が正しいか(存在確認はしない) */
+export function isValidSupportReceiptIdFormat(receiptId: unknown): receiptId is string {
+  return typeof receiptId === 'string' && SUPPORT_RECEIPT_ID_PATTERN.test(receiptId);
+}
+
+/** 送信後に受付番号を表示する(設計3.5)。 */
+export interface SupportTicketResponse {
+  type: 'supportTicket';
+  receiptId: string;
+  kind: SupportTicketKind;
+}
+
+const SUPPORT_TICKET_RESPONSE_KEYS = ['type', 'receiptId', 'kind'] as const;
+
+export function parseSupportTicketResponse(value: unknown): SupportTicketResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_TICKET_RESPONSE_KEYS, SUPPORT_TICKET_RESPONSE_KEYS) ||
+    value.type !== 'supportTicket' ||
+    !isValidSupportReceiptIdFormat(value.receiptId) ||
+    typeof value.kind !== 'string' ||
+    !(SUPPORT_TICKET_KINDS as readonly string[]).includes(value.kind)
+  ) {
+    return null;
+  }
+  return { type: 'supportTicket', receiptId: value.receiptId, kind: value.kind as SupportTicketKind };
 }

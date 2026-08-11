@@ -5,7 +5,9 @@ import {
   actingPlayer,
   applyActionWithCardTrace,
   checkDeckForMatchStart,
+  checkDeckForSave,
   createBattle,
+  describeDeckViolations,
   fingerprintOf,
   formatByVersionId,
   formatVersionId,
@@ -19,9 +21,59 @@ import {
   type BattleCardMutation,
   type BattleEvent,
   type BattleState,
+  type DeckLegality,
   type DeckList,
   type EndReason,
   type PlayerIndex,
+} from '@bravers/engine';
+
+// OLG-207: デッキ保存時の合法性判定はengineのcheckDeckForSave/DEFAULT_FORMATをそのまま使う。
+// server側にルールを複製しない(3か所の入口が同じ判定へ委譲するというdeckLegality.tsの設計を守る)。
+export { DEFAULT_FORMAT, checkDeckForSave, describeDeckViolations };
+export type { DeckLegality, DeckList };
+
+// OLG-202: starterの中身はengineのstarterContents()から取る。@bravers/engineの直接importは
+// このadapterからしか許されない(scripts/check-server-engine-boundary.mjs)ため、ここで中継する。
+// バトル実行そのものとは無関係だが、engineパッケージ境界の唯一のゲートという役割に相乗りする。
+export {
+  releasedStarters,
+  starterContents,
+  type StarterContentEntry,
+  type StarterDefinition,
+} from '@bravers/engine';
+
+// OLG-203/204: 追加starter購入の価格とブースターの排出テーブル/天井state machineもengine側の
+// 純粋関数(engine/src/boosterPack.ts)から取る。乱数(CSPRNG)そのものはserver側で用意する。
+export {
+  PACK_DEFINITION_ID,
+  PACK_DEFINITION_VERSION,
+  PACK_PITY_THRESHOLD,
+  PACK_PRICE_BP,
+  PACK_SLOT_COUNT,
+  STARTER_PURCHASE_PRICE_BP,
+  drawBoosterPack,
+  type BoosterDrawResult,
+  type DrawnPackSlot,
+  type PackDrawStateName,
+  type Rng,
+} from '@bravers/engine';
+
+// OLG-208〜210: NPCシングルカード店の価格表・上限・売却可否判定もengine側の純粋関数
+// (engine/src/npcBuyback.ts)から取る。台帳へのtransaction整合はserver側の仕事。
+export {
+  ACCOUNT_DAILY_BUYBACK_CAP_BP,
+  ACCOUNT_DAILY_ORACLE_BUYBACK_CAP,
+  ACCOUNT_ORACLE_PURCHASE_CAP,
+  ACCOUNT_ORACLE_PURCHASE_WINDOW_DAYS,
+  GLOBAL_DAILY_BUYBACK_CAP_BP,
+  ONBOARDING_BOUND_OBTAINED_VIA,
+  checkSellEligibility,
+  npcBuybackQuoteForPrinting,
+  npcMarketPurchaseQuoteForPrinting,
+  type NpcBuybackQuote,
+  type NpcMarketPurchaseQuote,
+  type SellEligibilityInput,
+  type SellIneligibleReason,
 } from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
@@ -49,7 +101,7 @@ import {
 
 export { parseMatchAction } from '@bravers/protocol';
 export { parseFormatVersionId } from '@bravers/engine';
-export type { DeckList, PlayerIndex } from '@bravers/engine';
+export type { PlayerIndex } from '@bravers/engine';
 
 export const ENGINE_BATTLE_ADAPTER_VERSION = 2 as const;
 export const G1_NPC_POLICY_ID = 'search-v1-keep2' as const;

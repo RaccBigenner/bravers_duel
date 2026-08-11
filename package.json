@@ -17,7 +17,7 @@
     "test:migration": "node --test scripts/migrate-card-identities.test.mjs",
     "test:publish": "node --test scripts/publish-card-set.test.mjs",
     "test:online-local": "node --test scripts/run-local-online.test.mjs scripts/verify-local-guest-account.test.mjs",
-    "test:online-schema": "node --test scripts/guest-account-migration.test.mjs scripts/secure-session-migration.test.mjs scripts/guest-activity-migration.test.mjs",
+    "test:online-schema": "node --test scripts/guest-account-migration.test.mjs scripts/secure-session-migration.test.mjs scripts/guest-activity-migration.test.mjs scripts/ownership-bp-ledger-migration.test.mjs scripts/starter-claim-migration.test.mjs scripts/booster-pack-order-migration.test.mjs scripts/saved-deck-migration.test.mjs scripts/npc-buyback-migration.test.mjs scripts/npc-market-purchase-migration.test.mjs scripts/support-ticket-migration.test.mjs",
     "test:rating-schema": "node --test scripts/rating-migration.test.mjs",
     "sim": "npm --workspace engine run sim --",
     "dev": "npm --workspace web run dev",

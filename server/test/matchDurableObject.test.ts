@@ -4876,6 +4876,68 @@ describe('OLG-301 MatchDO PvP core', () => {
     socket2.close(1000, 'done');
   });
 
+  it('OLG-303: PvP終端(abandon)のterminal pushはseat別に配信され、player-2のterminal pushにplayer-1の非公開情報が混ざらない', async () => {
+    const battle = await startPvpBattleFor();
+    const issuedP1 = await battle.stub.issueSeatToken(battle.player1);
+    const issuedP2 = await battle.stub.issueSeatToken(battle.player2);
+    if (issuedP1.state !== 'issued' || issuedP2.state !== 'issued') {
+      throw new Error('Expected issued seat tokens for both seats');
+    }
+
+    const socket1 = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    const socket2 = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    await authenticateBattle(socket1, issuedP1.seatToken);
+    await authenticateBattle(socket2, issuedP2.seatToken);
+
+    const snapshot = (await battle.stub.getNpcBattleSnapshot(
+      battle.player1,
+    )) as unknown as AuthoritativeBattleSnapshot;
+    const p1HiddenIds = [
+      ...snapshot.battleCards.players[HUMAN_PLAYER].hand,
+      ...snapshot.battleCards.players[HUMAN_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    const p2HiddenIds = [
+      ...snapshot.battleCards.players[NPC_PLAYER].hand,
+      ...snapshot.battleCards.players[NPC_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    expect(p1HiddenIds.length).toBeGreaterThan(0);
+    expect(p2HiddenIds.length).toBeGreaterThan(0);
+
+    // player-2自身がabandonする。両方のsocketが自分のseatに対応するterminal pushを受け、
+    // MATCH_ENDEDでcloseされることまで確認する（片方だけ配信漏れ/相手視点の混入が無いこと）。
+    const [transcript1, transcript2] = await Promise.all([
+      socketTranscriptUntilClose(socket1),
+      socketTranscriptUntilClose(socket2),
+      battle.stub.abandonNpcBattle({
+        principal: battle.player2,
+        reason: 'player_abandoned',
+      }),
+    ]);
+
+    const messages1 = transcript1.filter(
+      (outcome): outcome is Extract<SocketOutcome, { kind: 'message' }> => outcome.kind === 'message',
+    );
+    const messages2 = transcript2.filter(
+      (outcome): outcome is Extract<SocketOutcome, { kind: 'message' }> => outcome.kind === 'message',
+    );
+    expect(messages1.length).toBeGreaterThan(0);
+    expect(messages2.length).toBeGreaterThan(0);
+    const encoded1 = messages1.map((message) => message.data).join('\n');
+    const encoded2 = messages2.map((message) => message.data).join('\n');
+
+    for (const id of p2HiddenIds) expect(encoded1).not.toContain(id);
+    for (const id of p1HiddenIds) expect(encoded2).not.toContain(id);
+    expect(encoded1).not.toContain(battle.player2.accountId);
+    expect(encoded1).not.toContain(battle.player2.sessionId);
+    expect(encoded2).not.toContain(battle.player1.accountId);
+    expect(encoded2).not.toContain(battle.player1.sessionId);
+
+    const lastOutcome1 = transcript1[transcript1.length - 1];
+    const lastOutcome2 = transcript2[transcript2.length - 1];
+    expect(lastOutcome1?.kind).toBe('close');
+    expect(lastOutcome2?.kind).toBe('close');
+  });
+
   it('OLG-302: player-2はabandonNpcBattle/cancelNpcBattleの戻り値でも自分自身のprincipal/seatIdを受け取る（player-1固定で漏れない）', async () => {
     const battle = await startPvpBattleFor();
     const abandoned = await battle.stub.abandonNpcBattle({
@@ -4895,5 +4957,274 @@ describe('OLG-301 MatchDO PvP core', () => {
 
     await expect(battle.stub.getNpcBattleResult(battle.player2)).resolves.toBeNull();
     await expect(battle.stub.getNpcBattlePublicResult(battle.player2)).resolves.toBeNull();
+  });
+});
+
+describe('OLG-303 PvP clock', () => {
+  function pvpDecks(): [DeckList, DeckList] {
+    const standard = sampleArchetypeDecks();
+    const a = standard[0]?.deck;
+    const b = standard[1]?.deck;
+    if (!a || !b) throw new Error('Expected sample decks for PvP clock tests');
+    return [a, b];
+  }
+
+  async function startPvpBattleFor(
+    player1 = principal(),
+    player2 = principal(),
+    seed = 0,
+  ): Promise<{
+    player1: MatchSessionPrincipal;
+    player2: MatchSessionPrincipal;
+    id: string;
+    stub: MatchStub;
+  }> {
+    const id = matchId('pvp-clock');
+    const stub = stubFor(id);
+    await expect(
+      stub.startPvpBattle({ player1, player2, seed, decks: pvpDecks(), rated: false }),
+    ).resolves.toEqual({ state: 'ready', created: true });
+    return { player1, player2, id, stub };
+  }
+
+  function pvpClockRow(stub: MatchStub): Promise<SqlRow | undefined> {
+    return runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql.exec<SqlRow>(`SELECT * FROM pvp_clock WHERE clock_key = 1`).toArray()[0],
+    );
+  }
+
+  function pvpClockDeadlineRow(stub: MatchStub): Promise<SqlRow | undefined> {
+    return runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT * FROM do_deadline WHERE deadline_key = 'pvp-clock'`)
+        .toArray()[0],
+    );
+  }
+
+  function principalForSeat(
+    battle: { player1: MatchSessionPrincipal; player2: MatchSessionPrincipal },
+    seatId: string,
+  ): MatchSessionPrincipal {
+    return seatId === 'player-1' ? battle.player1 : battle.player2;
+  }
+
+  it('PvP開始と同時にpvp_clock(標準preset)とdo_deadlineが起動する', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    expect(clock).toMatchObject({
+      preset: 'standard',
+      decision_kind: 'play',
+      p1_remaining_budget_ms: 8 * 60_000,
+      p2_remaining_budget_ms: 8 * 60_000,
+      p1_big_timeout_streak: 0,
+      p2_big_timeout_streak: 0,
+      p1_big_timeout_total: 0,
+      p2_big_timeout_total: 0,
+    });
+    expect(['player-1', 'player-2']).toContain(clock?.decision_seat);
+    const deadline = await pvpClockDeadlineRow(battle.stub);
+    expect(deadline).toMatchObject({ deadline_kind: 'pvp-clock' });
+    expect(typeof deadline?.due_at_ms).toBe('number');
+  });
+
+  it('規則1: チェスクロックを使い切った状態でcommandを送るとTIMEOUT敗北で終端する', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    const decisionSeat = clock?.decision_seat;
+    if (decisionSeat !== 'player-1' && decisionSeat !== 'player-2') {
+      throw new Error('Expected a valid decision seat after PvP start');
+    }
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - (8 * 60_000 + 1_000),
+      );
+    });
+    const command = npcCommand(battle.id, 0, { type: 'endPlay' });
+    const rejected = await battle.stub.applyNpcBattleCommand({
+      principal: principalForSeat(battle, decisionSeat),
+      command,
+    });
+    expect(rejected).toMatchObject({ state: 'rejected', errorCode: 'MATCH_ALREADY_TERMINAL' });
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('abandoned');
+    const expectedWinner = decisionSeat === 'player-1' ? NPC_PLAYER : HUMAN_PLAYER;
+    expect(lifecycle.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: expectedWinner,
+      reason: 'timeout',
+    });
+    // OLG-303: TIMEOUT敗北もabandonedと同じ経路でdeadlineが消え、do_deadlineへ孤児が残らない。
+    expect(await pvpClockDeadlineRow(battle.stub)).toBeUndefined();
+  });
+
+  it('自動処理: 意思決定の上限を過ぎるとalarmがendPlayを自動的に適用し試合を続ける', async () => {
+    const battle = await startPvpBattleFor();
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - 61_000,
+      );
+      state.storage.sql.exec(
+        `UPDATE do_deadline SET due_at_ms = ? WHERE deadline_key = 'pvp-clock'`,
+        Date.now() - 1,
+      );
+    });
+    await runInDurableObject(battle.stub, (instance) => (instance as MatchDO).alarm());
+
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('active');
+    const stateRow = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT revision FROM match_battle_state WHERE state_key = 1`)
+        .one(),
+    );
+    expect(stateRow.revision).toBe(1);
+    const after = await pvpClockRow(battle.stub);
+    // OLG-303: endPlay適用後の次フェーズがchargeなら(このスライスの対象外)pvp-clockの
+    // deadlineは一旦消えるが、budget/streakの数値そのものは失われず引き継がれている。
+    expect(after).toBeDefined();
+    expect(typeof after?.p1_remaining_budget_ms).toBe('number');
+    expect(typeof after?.p2_remaining_budget_ms).toBe('number');
+  });
+
+  it('自動処理の連続2回で大きな時間切れとなりTIMEOUT敗北になる', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    const decisionSeat = clock?.decision_seat;
+    if (decisionSeat !== 'player-1' && decisionSeat !== 'player-2') {
+      throw new Error('Expected a valid decision seat after PvP start');
+    }
+    const streakColumn = decisionSeat === 'player-1' ? 'p1_big_timeout_streak' : 'p2_big_timeout_streak';
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE pvp_clock SET ${streakColumn} = 1`);
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?`,
+        Date.now() - 61_000,
+      );
+      state.storage.sql.exec(
+        `UPDATE do_deadline SET due_at_ms = ? WHERE deadline_key = 'pvp-clock'`,
+        Date.now() - 1,
+      );
+    });
+    await runInDurableObject(battle.stub, (instance) => (instance as MatchDO).alarm());
+
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('abandoned');
+    const expectedWinner = decisionSeat === 'player-1' ? NPC_PLAYER : HUMAN_PLAYER;
+    expect(lifecycle.terminalResult).toMatchObject({
+      kind: 'abandoned',
+      winner: expectedWinner,
+      reason: 'timeout',
+    });
+    // このauto stepでendPlayが一度は適用されてから終端しているはず（revisionが進んでいる）。
+    const stateRow = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT revision FROM match_battle_state WHERE state_key = 1`)
+        .one(),
+    );
+    expect(stateRow.revision).toBe(1);
+  });
+
+  it('規則2 切断: 認証済みsocketが最後の1本まで切断されるとpvp_clockに切断時刻が記録される', async () => {
+    const battle = await startPvpBattleFor();
+    const issued = await battle.stub.issueSeatToken(battle.player1);
+    if (issued.state !== 'issued') throw new Error('Expected issued seat token');
+    const socket = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    await authenticateBattle(socket, issued.seatToken);
+
+    const beforeClose = Date.now();
+    socket.close(1000, 'done');
+    // socket.closeはfire-and-forgetなので、同じDOインスタンスへの後続RPCを挟んで
+    // webSocketClose側の処理(withOperationLock内)が完了していることを保証してから読む。
+    await battle.stub.getNpcBattleLifecycle(battle.player2);
+
+    const after = await pvpClockRow(battle.stub);
+    expect(typeof after?.p1_disconnected_at_ms).toBe('number');
+    expect(Number(after?.p1_disconnected_at_ms)).toBeGreaterThanOrEqual(beforeClose);
+    // 切断していないplayer-2側はnullのまま。
+    expect(after?.p2_disconnected_at_ms).toBeNull();
+  });
+
+  it('規則2 複数タブ: 同じseatの一方のtabが切断されても、もう一方が接続中なら切断扱いにならない', async () => {
+    const battle = await startPvpBattleFor();
+    const [issuedA, issuedB] = await Promise.all([
+      battle.stub.issueSeatToken(battle.player1),
+      battle.stub.issueSeatToken(battle.player1),
+    ]);
+    if (issuedA.state !== 'issued' || issuedB.state !== 'issued') {
+      throw new Error('Expected issued seat tokens');
+    }
+    const socketA = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    const socketB = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    await authenticateBattle(socketA, issuedA.seatToken);
+    await authenticateBattle(socketB, issuedB.seatToken);
+
+    socketA.close(1000, 'done');
+    await battle.stub.getNpcBattleLifecycle(battle.player2);
+
+    const after = await pvpClockRow(battle.stub);
+    expect(after?.p1_disconnected_at_ms).toBeNull();
+
+    socketB.close(1000, 'done');
+  });
+
+  it('規則2 再接続: 切断猶予中に同じseatが再認証すると切断時刻がクリアされる', async () => {
+    const battle = await startPvpBattleFor();
+    const issued = await battle.stub.issueSeatToken(battle.player2);
+    if (issued.state !== 'issued') throw new Error('Expected issued seat token');
+    const socket = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    await authenticateBattle(socket, issued.seatToken);
+    socket.close(1000, 'done');
+    await battle.stub.getNpcBattleLifecycle(battle.player1);
+
+    const disconnected = await pvpClockRow(battle.stub);
+    expect(typeof disconnected?.p2_disconnected_at_ms).toBe('number');
+
+    const reissued = await battle.stub.issueSeatToken(battle.player2);
+    if (reissued.state !== 'issued') throw new Error('Expected reissued seat token');
+    const resumedSocket = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    await authenticateBattle(resumedSocket, reissued.seatToken);
+
+    const reconnected = await pvpClockRow(battle.stub);
+    expect(reconnected?.p2_disconnected_at_ms).toBeNull();
+
+    resumedSocket.close(1000, 'done');
+  });
+
+  it('規則2: pvp_clockに記録された切断猶予切れは、意思決定開始から60秒経っていなくても即座に自動処理される', async () => {
+    const battle = await startPvpBattleFor();
+    const clock = await pvpClockRow(battle.stub);
+    const decisionSeat = clock?.decision_seat;
+    if (decisionSeat !== 'player-1' && decisionSeat !== 'player-2') {
+      throw new Error('Expected a valid decision seat after PvP start');
+    }
+    const disconnectColumn = decisionSeat === 'player-1' ? 'p1_disconnected_at_ms' : 'p2_disconnected_at_ms';
+    await runInDurableObject(battle.stub, (_instance, state) => {
+      const now = Date.now();
+      // 意思決定はたった1秒前に始まったばかり(通常の60秒にはまだ遠く及ばない)が、
+      // 90秒の再接続猶予はとうに過ぎている状態を再現する。
+      state.storage.sql.exec(
+        `UPDATE pvp_clock SET decision_started_at_ms = ?, ${disconnectColumn} = ?`,
+        now - 1_000,
+        now - 91_000,
+      );
+      state.storage.sql.exec(
+        `UPDATE do_deadline SET due_at_ms = ? WHERE deadline_key = 'pvp-clock'`,
+        now - 1,
+      );
+    });
+    await runInDurableObject(battle.stub, (instance) => (instance as MatchDO).alarm());
+
+    const lifecycle = await battle.stub.getNpcBattleLifecycle(battle.player1);
+    expect(lifecycle.state).toBe('active');
+    const stateRow = await runInDurableObject(battle.stub, (_instance, state) =>
+      state.storage.sql
+        .exec<SqlRow>(`SELECT revision FROM match_battle_state WHERE state_key = 1`)
+        .one(),
+    );
+    // 通常なら60秒待つはずが、切断猶予切れ(規則2)により待ち時間0で即座にendPlayが
+    // 合成commitされ、revisionが進んでいる。
+    expect(stateRow.revision).toBe(1);
   });
 });
