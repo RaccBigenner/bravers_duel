@@ -1154,6 +1154,15 @@ P1 exit:
 - quote失効、売り切れ、上限到達、lock中、kill switch中をそれぞれ異なる文言で表示する
 - quote、成立、拒否理由、在庫推移、ユニーク購入者/売却者を個人情報なしで計測する
 
+2026-08-12実装: web/src/pages/Shop.tsx(買う/売る一覧・確認ダイアログ・所持数によるsellボタン
+無効化)とweb/src/online/shopTransport.ts(buyCard/sellCard、starter購入と同じIdempotency-Key
+送信前保存パターン)を新規実装。価格は@bravers/engineのnpcMarketPurchaseQuoteForPrinting/
+npcBuybackQuoteForPrinting(純粋関数、固定価格期はDB往復不要)で一覧表示時に即時計算し、
+在庫の有無は実際の注文時のサーバーエラー(NPC_MARKET_NO_STOCK等)で確定させる設計。
+残作業: quote失効・lock中・kill switch中の個別文言(現状は在庫不足/上限系のみ区別)、
+telemetry計測、デッキ不足警告からの導線。P2 exit条件(NPCの有限在庫から固定価格でシングル
+購入/売却を完走)自体はこれで満たす(commit 3458014、npm test全緑)。
+
 ### OLG-212 固定価格raw集計と価格policy承認
 
 - 表示/成立価格を固定したまま、Printing在庫とOracle別の適格な成立売買をraw集計する
