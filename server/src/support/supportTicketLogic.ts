@@ -7,9 +7,8 @@
  * ここに残すのは、乱数・DB書き込み前提でclientに置けないもの（受付番号生成）だけ。
  *
  * 仕様: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.5「問い合わせ・意見」。
- * 元は`scripts/support-tickets.mjs`（OLG-115と同じ先行順序でDB/認証配線を持たない
- * 決定論的ロジックだけを先に置いたもの）。`server/src/http/supportAccessController.ts`の
- * 実配線時にここへ移した。
+ * 元はOLG-115（招待コード）と同じ先行順序でDB/認証配線を持たない決定論的ロジックだけを
+ * 先に置いたもの。`server/src/http/supportAccessController.ts`の実配線時にここへ移した。
  */
 
 export const RECEIPT_DIGIT_COUNT = 6;

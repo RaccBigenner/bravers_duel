@@ -87,10 +87,15 @@ player-visible exit conditions:
 
 ### G4: Public Online Beta
 
-状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため、
-純粋ロジック層（`scripts/support-tickets.mjs`、種別/kind判定・診断情報の同意ゲート・
-受付番号生成）のみ先行実装済み。DB・controller・認証配線・管理画面はまだ無い
-（G2/G3完了後に着手する方針は変えない。招待コードOLG-115と同じ先行順序）。
+状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため先行実装済み。
+種別/kind判定・診断情報の同意ゲートは`protocol/src/index.ts`（client/server共有）、
+受付番号生成は`server/src/support/supportTicketLogic.ts`、DB書き込みは
+`server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
+HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
+画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
+残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
+問い合わせキューを状態/対応履歴つきで管理する画面・バトル中メニューからの導線
+（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 

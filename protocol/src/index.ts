@@ -2280,9 +2280,9 @@ export function parseQueueStatusResponse(value: unknown): QueueStatusResponse | 
  *
  * 種別/kind判定・診断情報の同意ゲートはclient（送信前プレビュー）とserver（authoritative
  * 検証）の両方が同じ判定をする必要があるため、他の型/parseと同じくprotocolへ置く。
- * DB書き込み・受付番号生成（乱数を要る）はserver専用のため`server/src/support/`に残す。
- * 元は`scripts/support-tickets.mjs`（OLG-115同様の先行ロジックのみコミット）だったものを
- * 実配線時にここへ移した。
+ * DB書き込み・受付番号生成（乱数を要る）はserver専用のため`server/src/support/`に残す
+ * （`server/src/support/supportTicketLogic.ts`）。元はOLG-115（招待コード）と同じ先行順序で
+ * DB/認証配線を持たない決定論的ロジックだけを先に置いたものを、実配線時にここへ移した。
  */
 export const SUPPORT_TICKET_CATEGORIES = [
   'bug',
