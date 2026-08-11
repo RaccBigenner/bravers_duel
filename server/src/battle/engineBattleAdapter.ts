@@ -48,6 +48,7 @@ import {
 } from '@bravers/protocol';
 
 export { parseMatchAction } from '@bravers/protocol';
+export { parseFormatVersionId } from '@bravers/engine';
 export type { DeckList, PlayerIndex } from '@bravers/engine';
 
 export const ENGINE_BATTLE_ADAPTER_VERSION = 2 as const;

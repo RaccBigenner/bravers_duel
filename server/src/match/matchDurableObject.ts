@@ -24,6 +24,8 @@ import {
 } from '@bravers/protocol';
 import { createSessionRuntimeConfig } from '../auth/sessionRuntimeConfig';
 import type { TokenDigestCandidate } from '../auth/sessionCrypto';
+import { applyPvpMatchResultToRating } from '../rating/applyMatchRating';
+import { SupabaseRatingStore, type RatingStore } from '../rating/ratingStore';
 import {
   EngineBattleAdapter,
   EngineBattleAdapterError,
@@ -35,6 +37,7 @@ import {
   createPlayerBattleProjection,
   currentEngineBattleVersions,
   g1NpcBattleInput,
+  parseFormatVersionId,
   type AppliedBattleStep,
   type AuthoritativeBattleCheckpoint,
   type AuthoritativeBattleSnapshot,
@@ -195,16 +198,21 @@ export type StartNpcBattleResult =
   | { state: 'unavailable' };
 
 /**
- * OLG-301: PvP戦の起動入力。呼び出し元はRoomCoordinatorDO想定(両者Ready後にmatchId/seedを
- * 予約して呼ぶ)。NPC戦と異なりserver内蔵fixtureではなく、両者のdeckを明示的に受け取る。
- * decks[0]がplayer-1、decks[1]がplayer-2のデッキに対応する(EngineBattleAdapter.createPvpと
- * 同じ並び)。
+ * OLG-301: PvP戦の起動入力。呼び出し元はRoomCoordinatorDO/QueueDO想定(両者Ready後に
+ * matchId/seedを予約して呼ぶ)。NPC戦と異なりserver内蔵fixtureではなく、両者のdeckを
+ * 明示的に受け取る。decks[0]がplayer-1、decks[1]がplayer-2のデッキに対応する
+ * (EngineBattleAdapter.createPvpと同じ並び)。
+ *
+ * OLG-404: `rated`はこの試合の結果をGlicko-2レートへ反映するかどうか。設計4.2の
+ * レート戦(クイック対戦)はtrue、4.3のルームマッチはfalse(「レートは付けない」)。
+ * 呼び出し元が明示的に決める(既定値は持たない。fail closedで無指定を弾く)。
  */
 export interface StartPvpBattleInput {
   player1: MatchSessionPrincipal;
   player2: MatchSessionPrincipal;
   seed: number;
   decks: [DeckList, DeckList];
+  rated: boolean;
 }
 
 export type StartPvpBattleResult = StartNpcBattleResult;
@@ -370,6 +378,8 @@ interface BattleLifecycleRow {
   session_id_p2: string | null;
   session_version_p2: number | null;
   assignment_version_p2: number | null;
+  /** OLG-404: match_kind==='pvp'の行だけ意味を持つ。npcの行は常に0(レート対象外)。 */
+  rated: number;
   seed: number;
   adapter_version: number;
   engine_version: string;
@@ -653,14 +663,15 @@ function isDeckListCandidate(value: unknown): value is DeckList {
 function validateStartPvpBattleInput(value: unknown): asserts value is StartPvpBattleInput {
   if (
     !plainObject(value) ||
-    !hasExactKeys(value, ['player1', 'player2', 'seed', 'decks']) ||
+    !hasExactKeys(value, ['player1', 'player2', 'seed', 'decks', 'rated']) ||
     !isExactPrincipal(value.player1) ||
     !isExactPrincipal(value.player2) ||
     !validBattleSeed(value.seed) ||
     !Array.isArray(value.decks) ||
     value.decks.length !== 2 ||
     !isDeckListCandidate(value.decks[0]) ||
-    !isDeckListCandidate(value.decks[1])
+    !isDeckListCandidate(value.decks[1]) ||
+    typeof value.rated !== 'boolean'
   ) {
     throw new MatchBattleError('MATCH_BATTLE_INPUT_INVALID');
   }
@@ -967,6 +978,7 @@ export class MatchDO extends DurableObject<Env> {
           session_id_p2 TEXT,
           session_version_p2 INTEGER,
           assignment_version_p2 INTEGER,
+          rated INTEGER NOT NULL DEFAULT 0,
           seed INTEGER NOT NULL,
           adapter_version INTEGER NOT NULL,
           engine_version TEXT NOT NULL,
@@ -995,6 +1007,8 @@ export class MatchDO extends DurableObject<Env> {
           ),
           CHECK (session_version_p2 IS NULL OR session_version_p2 >= 1),
           CHECK (assignment_version_p2 IS NULL OR assignment_version_p2 >= 1),
+          CHECK (rated IN (0, 1)),
+          CHECK (match_kind = 'pvp' OR rated = 0),
           CHECK (seed BETWEEN 0 AND 4294967295),
           CHECK (adapter_version >= 1),
           CHECK (started_at_ms >= 1),
@@ -1176,6 +1190,13 @@ export class MatchDO extends DurableObject<Env> {
       if (!lifecycleColumns.some((column) => column.name === 'assignment_version_p2')) {
         this.ctx.storage.sql.exec(
           `ALTER TABLE match_battle_lifecycle ADD COLUMN assignment_version_p2 INTEGER`,
+        );
+      }
+      // OLG-404: 既存行(このALTER以前に作られたDO)は全てratedを指定していないため、
+      // レート対象外(0)として扱う(既存の未レート試合を後追いでレート化しない)。
+      if (!lifecycleColumns.some((column) => column.name === 'rated')) {
+        this.ctx.storage.sql.exec(
+          `ALTER TABLE match_battle_lifecycle ADD COLUMN rated INTEGER NOT NULL DEFAULT 0`,
         );
       }
       await this.hydrateBattlePersistence();
@@ -3258,6 +3279,7 @@ export class MatchDO extends DurableObject<Env> {
         lifecycle.match_id !== matchId ||
         lifecycle.match_kind !== 'pvp' ||
         lifecycle.seed !== input.seed ||
+        lifecycle.rated !== (input.rated ? 1 : 0) ||
         !samePrincipal(lifecycle, input.player1, 'player-1') ||
         !samePrincipal(lifecycle, input.player2, 'player-2')
       ) {
@@ -3312,10 +3334,10 @@ export class MatchDO extends DurableObject<Env> {
         `INSERT INTO match_battle_lifecycle (
            lifecycle_key, match_id, lifecycle_state, match_kind, account_id, session_id,
            session_version, seat_id, assignment_version,
-           account_id_p2, session_id_p2, session_version_p2, assignment_version_p2,
+           account_id_p2, session_id_p2, session_version_p2, assignment_version_p2, rated,
            seed, adapter_version, engine_version, content_version, format_version_id,
            npc_policy_id, started_at_ms
-         ) VALUES (1, ?, 'provisioning', 'pvp', ?, ?, ?, 'player-1', NULL, ?, ?, ?, NULL,
+         ) VALUES (1, ?, 'provisioning', 'pvp', ?, ?, ?, 'player-1', NULL, ?, ?, ?, NULL, ?,
                    ?, ?, ?, ?, ?, ?, ?)`,
         matchId,
         input.player1.accountId,
@@ -3324,6 +3346,7 @@ export class MatchDO extends DurableObject<Env> {
         input.player2.accountId,
         input.player2.sessionId,
         input.player2.sessionVersion,
+        input.rated ? 1 : 0,
         input.seed,
         versions.adapterVersion,
         versions.engineVersion,
@@ -4047,7 +4070,7 @@ export class MatchDO extends DurableObject<Env> {
     return this.ctx.storage.sql.exec<BattleLifecycleRow>(
       `SELECT match_id, lifecycle_state, match_kind, account_id, session_id, session_version,
               seat_id, assignment_version, account_id_p2, session_id_p2, session_version_p2,
-              assignment_version_p2, seed, adapter_version, engine_version,
+              assignment_version_p2, rated, seed, adapter_version, engine_version,
               content_version, format_version_id, npc_policy_id, started_at_ms,
               terminal_at_ms, terminal_reason, winner, engine_end_reason, turns,
               final_state_hash, applied_actions, persistence_version
@@ -5021,7 +5044,54 @@ export class MatchDO extends DurableObject<Env> {
     this.battleRuntime = null;
     const stored = this.battleLifecycleRow();
     if (!stored) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+    // OLG-404: writeBattleTerminalのUPDATEは古いlifecycle_stateにしかヒットしないため
+    // (state不一致ならMATCH_BATTLE_STATE_INVALIDで例外)、ここに到達した時点でこの試合は
+    // ちょうど一度だけ終端へ遷移した。レート反映もその一度きりのタイミングで試みる。
+    await this.recordRatingForTerminalIfApplicable(stored, terminal);
     return stored;
+  }
+
+  /** OLG-404: 差し替え可能にするための生成点。本番は毎回新規のSupabaseRatingStoreを作る。 */
+  private createRatingStore(): RatingStore {
+    const config = createSessionRuntimeConfig(this.env);
+    return new SupabaseRatingStore(config.storeCredential);
+  }
+
+  /**
+   * OLG-404: レート戦(match_kind==='pvp' && rated)が実際に決着した時だけGlicko-2レートへ
+   * 反映する。'cancelled'（試合開始前の取消、常にwinner=null）はレート対象外。
+   * 'finished'/'abandoned'はTIMEOUT敗北も含め通常の敗北と同じに扱う（設計4.2）。
+   *
+   * レート更新はサーバー確定済みの対戦結果そのものには影響させない。ネットワーク障害等で
+   * 失敗しても対戦の終端は既にコミット済みなので、ここでは握りつぶす
+   * （再送の仕組みは次の増分の課題として残す）。
+   */
+  private async recordRatingForTerminalIfApplicable(
+    lifecycle: BattleLifecycleRow,
+    terminal: NpcBattleTerminalResult,
+  ): Promise<void> {
+    if (
+      lifecycle.match_kind !== 'pvp' ||
+      lifecycle.rated !== 1 ||
+      (terminal.kind !== 'finished' && terminal.kind !== 'abandoned') ||
+      !lifecycle.account_id_p2
+    ) {
+      return;
+    }
+    const parsedFormat = parseFormatVersionId(lifecycle.format_version_id);
+    if (!parsedFormat) return;
+    try {
+      const store = this.createRatingStore();
+      await applyPvpMatchResultToRating(store, {
+        matchId: lifecycle.match_id,
+        formatId: parsedFormat.formatId,
+        accountIdA: lifecycle.account_id,
+        accountIdB: lifecycle.account_id_p2,
+        winnerSeat: terminal.winner,
+      });
+    } catch {
+      // 上記コメントの通り、意図して握りつぶす。
+    }
   }
 
   private upsertTerminalReleaseDeadline(
