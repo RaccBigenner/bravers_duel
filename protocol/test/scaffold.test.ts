@@ -47,6 +47,14 @@ import {
   DUEL_SPACE_INTERACTIONS,
   parseDuelSpaceActorId,
   parseDuelSpaceResponse,
+  SUPPORT_TICKET_CATEGORIES,
+  SUPPORT_TICKET_KINDS,
+  SUPPORT_TICKET_BODY_MAX_LENGTH,
+  SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS,
+  buildSupportTicketDiagnosticSnapshot,
+  isValidSupportReceiptIdFormat,
+  parseSupportTicketResponse,
+  validateSupportTicketSubmission,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1115,6 +1123,126 @@ describe('@bravers/protocol scaffold', () => {
       { ...response, actors: Array.from({ length: 201 }, () => response.actors[0]) },
     ]) {
       expect(parseDuelSpaceResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406 validateSupportTicketSubmission: 全種別・全kindを受理しtrim後のbodyを返す', () => {
+    for (const category of SUPPORT_TICKET_CATEGORIES) {
+      for (const kind of SUPPORT_TICKET_KINDS) {
+        const result = validateSupportTicketSubmission({
+          category,
+          kind,
+          body: '  対戦中にカードが引けません  ',
+        });
+        expect(result, `${category}/${kind}`).toEqual({ ok: true, body: '対戦中にカードが引けません' });
+      }
+    }
+  });
+
+  it('OLG-406 validateSupportTicketSubmission: 未知/欠落したcategory・kindを拒否する', () => {
+    const valid = { category: 'bug', kind: 'response_required', body: '本文' } as const;
+    expect(validateSupportTicketSubmission({ ...valid, category: 'unknown' })).toEqual({
+      ok: false,
+      reason: 'CATEGORY_INVALID',
+    });
+    expect(validateSupportTicketSubmission({})).toEqual({ ok: false, reason: 'CATEGORY_INVALID' });
+    expect(validateSupportTicketSubmission(null as never)).toEqual({
+      ok: false,
+      reason: 'CATEGORY_INVALID',
+    });
+    expect(validateSupportTicketSubmission({ ...valid, kind: 'urgent' })).toEqual({
+      ok: false,
+      reason: 'KIND_INVALID',
+    });
+  });
+
+  it('OLG-406 validateSupportTicketSubmission: 空/空白のみ・未指定・非文字列はBODY_EMPTY', () => {
+    const base = { category: 'bug', kind: 'response_required' } as const;
+    expect(validateSupportTicketSubmission({ ...base, body: '' })).toEqual({
+      ok: false,
+      reason: 'BODY_EMPTY',
+    });
+    expect(validateSupportTicketSubmission({ ...base, body: '   ' })).toEqual({
+      ok: false,
+      reason: 'BODY_EMPTY',
+    });
+    expect(validateSupportTicketSubmission(base)).toEqual({ ok: false, reason: 'BODY_EMPTY' });
+    expect(validateSupportTicketSubmission({ ...base, body: 123 })).toEqual({
+      ok: false,
+      reason: 'BODY_EMPTY',
+    });
+  });
+
+  it('OLG-406 validateSupportTicketSubmission: 上限ちょうどは受理、超過はBODY_TOO_LONG', () => {
+    const base = { category: 'bug', kind: 'response_required' } as const;
+    const exact = 'あ'.repeat(SUPPORT_TICKET_BODY_MAX_LENGTH);
+    expect(validateSupportTicketSubmission({ ...base, body: exact }).ok).toBe(true);
+    const over = 'あ'.repeat(SUPPORT_TICKET_BODY_MAX_LENGTH + 1);
+    expect(validateSupportTicketSubmission({ ...base, body: over })).toEqual({
+      ok: false,
+      reason: 'BODY_TOO_LONG',
+    });
+  });
+
+  it('OLG-406 buildSupportTicketDiagnosticSnapshot: 同意の有無で任意項目の採否が変わる', () => {
+    const context = {
+      buildId: 'b1',
+      os: 'iOS',
+      browser: 'Safari',
+      screenSize: '390x844',
+      locale: 'ja-JP',
+      networkStatus: '4g',
+    };
+    expect(buildSupportTicketDiagnosticSnapshot(context, false)).toEqual({});
+    const snapshot = buildSupportTicketDiagnosticSnapshot(context, true);
+    for (const field of SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS) {
+      expect(snapshot[field]).toBe(context[field]);
+    }
+  });
+
+  it('OLG-406 buildSupportTicketDiagnosticSnapshot: 対戦中情報は同意に関わらず両方揃った時だけ含む', () => {
+    expect(buildSupportTicketDiagnosticSnapshot({ matchId: 'match-1', eventSequence: 42 }, false)).toEqual({
+      matchId: 'match-1',
+      eventSequence: 42,
+    });
+    expect(buildSupportTicketDiagnosticSnapshot({ matchId: 'match-1', eventSequence: 42 }, true)).toEqual({
+      matchId: 'match-1',
+      eventSequence: 42,
+    });
+    expect(buildSupportTicketDiagnosticSnapshot({ matchId: 'match-1' }, false)).toEqual({});
+    expect(buildSupportTicketDiagnosticSnapshot({ eventSequence: 1 }, false)).toEqual({});
+    expect(buildSupportTicketDiagnosticSnapshot(undefined, true)).toEqual({});
+    expect(buildSupportTicketDiagnosticSnapshot(null, false)).toEqual({});
+  });
+
+  it('OLG-406 isValidSupportReceiptIdFormat/parseSupportTicketResponse: 受付番号の形を検査する', () => {
+    for (const bad of [
+      'sup-20260807-000000',
+      'SUP-2026087-000000',
+      'SUP-20260807-00000',
+      'SUP-20260807-0000000',
+      '',
+      null,
+      undefined,
+      42,
+    ]) {
+      expect(isValidSupportReceiptIdFormat(bad), String(bad)).toBe(false);
+    }
+    expect(isValidSupportReceiptIdFormat('SUP-20260807-000001')).toBe(true);
+
+    const response = {
+      type: 'supportTicket',
+      receiptId: 'SUP-20260807-000001',
+      kind: 'response_required',
+    } as const;
+    expect(parseSupportTicketResponse(response)).toEqual(response);
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'support' },
+      { ...response, receiptId: 'SUP-20260807-00001' },
+      { ...response, kind: 'urgent' },
+    ]) {
+      expect(parseSupportTicketResponse(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });
