@@ -271,10 +271,9 @@ Web UIでの設定（上記手順2の旧版）は、CLIが何らかの理由で�
 出ていないか）を同じ手順で確認し、値が残っていれば別の文字列を一度コピーして上書きする
 （上の手順7参照）。
 
-なお現在デプロイ済みのSecretは`GITHUB_TOKEN`（旧単一トークン方式の名残）のみで、
-コード（`admin/functions/_github.ts`）は既に`GITHUB_PRIVATE_TOKEN`/`GITHUB_PUBLIC_TOKEN`の
-2本体制を前提にしている。トークン発行後にこの2本を設定するまでは`GITHUB_TOKEN`は未使用のまま
-残る（削除は任意、上書き事故を避けるため今回は触っていない）。
+コード（`admin/functions/_github.ts`）は`GITHUB_PRIVATE_TOKEN`/`GITHUB_PUBLIC_TOKEN`の
+2本体制を前提にしている。旧単一トークン方式の名残だった`GITHUB_TOKEN`は2026-08-11に
+GitHub側でrevoke・Cloudflare Secretも削除済み（[`TOKEN_LEDGER.md`](TOKEN_LEDGER.md)参照）。
 
 ## 管理画面のプログラムを直したときも同じ
 
