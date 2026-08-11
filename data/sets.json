@@ -10,6 +10,16 @@
       "status": "released",
       "releasedAt": "2026-07-01",
       "codename": ""
+    },
+    {
+      "vol": 999,
+      "themeNo": 999,
+      "themeName": "内部動作確認",
+      "themeSubtitle": "公開パイプライン検証用（本編ではありません）",
+      "packType": "Normal",
+      "releasedAt": "",
+      "codename": "",
+      "status": "released"
     }
   ]
 }

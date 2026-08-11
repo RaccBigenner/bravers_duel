@@ -4,9 +4,11 @@
  */
 import type { CardEffect } from './types';
 import { VOL1_EFFECTS } from './vol1';
+import { VOL999_EFFECTS } from './vol999';
 
 const MODULES: readonly Readonly<Record<string, CardEffect>>[] = [
   VOL1_EFFECTS,
+  VOL999_EFFECTS,
 ];
 const releasedEffects: Record<string, CardEffect> = Object.create(null);
 for (const moduleEffects of MODULES) {

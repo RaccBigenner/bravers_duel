@@ -1,7 +1,5 @@
 [
   {
-    "oracleId": "1-A001",
-    "printingId": "1-A001-LSR",
     "vol": 1,
     "code": "A001",
     "rarity": "LSR",
@@ -16,11 +14,11 @@
       "雷",
       "氷",
       "補"
-    ]
+    ],
+    "oracleId": "1-A001",
+    "printingId": "1-A001-LSR"
   },
   {
-    "oracleId": "1-A002",
-    "printingId": "1-A002-LSR",
     "vol": 1,
     "code": "A002",
     "rarity": "LSR",
@@ -35,11 +33,11 @@
       "竜",
       "竜",
       "竜"
-    ]
+    ],
+    "oracleId": "1-A002",
+    "printingId": "1-A002-LSR"
   },
   {
-    "oracleId": "1-A003",
-    "printingId": "1-A003-USR",
     "vol": 1,
     "code": "A003",
     "rarity": "USR",
@@ -53,11 +51,11 @@
       "斬",
       "聖",
       "雷"
-    ]
+    ],
+    "oracleId": "1-A003",
+    "printingId": "1-A003-USR"
   },
   {
-    "oracleId": "1-A004",
-    "printingId": "1-A004-USR",
     "vol": 1,
     "code": "A004",
     "rarity": "USR",
@@ -73,11 +71,11 @@
       "闇",
       "闇",
       "闇"
-    ]
+    ],
+    "oracleId": "1-A004",
+    "printingId": "1-A004-USR"
   },
   {
-    "oracleId": "1-A005",
-    "printingId": "1-A005-USR",
     "vol": 1,
     "code": "A005",
     "rarity": "USR",
@@ -91,11 +89,11 @@
       "斬",
       "突",
       "打"
-    ]
+    ],
+    "oracleId": "1-A005",
+    "printingId": "1-A005-USR"
   },
   {
-    "oracleId": "1-A006",
-    "printingId": "1-A006-USR",
     "vol": 1,
     "code": "A006",
     "rarity": "USR",
@@ -108,11 +106,11 @@
     "attribute": [
       "闇",
       "獣"
-    ]
+    ],
+    "oracleId": "1-A006",
+    "printingId": "1-A006-USR"
   },
   {
-    "oracleId": "1-A007",
-    "printingId": "1-A007-SSR",
     "vol": 1,
     "code": "A007",
     "rarity": "SSR",
@@ -126,11 +124,11 @@
       "斬",
       "斬",
       "炎"
-    ]
+    ],
+    "oracleId": "1-A007",
+    "printingId": "1-A007-SSR"
   },
   {
-    "oracleId": "1-A008",
-    "printingId": "1-A008-SSR",
     "vol": 1,
     "code": "A008",
     "rarity": "SSR",
@@ -144,11 +142,11 @@
       "氷",
       "氷",
       "氷"
-    ]
+    ],
+    "oracleId": "1-A008",
+    "printingId": "1-A008-SSR"
   },
   {
-    "oracleId": "1-A009",
-    "printingId": "1-A009-SR",
     "vol": 1,
     "code": "A009",
     "rarity": "SR",
@@ -161,11 +159,11 @@
     "attribute": [
       "闇",
       "射"
-    ]
+    ],
+    "oracleId": "1-A009",
+    "printingId": "1-A009-SR"
   },
   {
-    "oracleId": "1-A010",
-    "printingId": "1-A010-SR",
     "vol": 1,
     "code": "A010",
     "rarity": "SR",
@@ -179,11 +177,11 @@
       "木",
       "射",
       "聖"
-    ]
+    ],
+    "oracleId": "1-A010",
+    "printingId": "1-A010-SR"
   },
   {
-    "oracleId": "1-A011",
-    "printingId": "1-A011-SR",
     "vol": 1,
     "code": "A011",
     "rarity": "SR",
@@ -197,11 +195,11 @@
       "突",
       "突",
       "飛"
-    ]
+    ],
+    "oracleId": "1-A011",
+    "printingId": "1-A011-SR"
   },
   {
-    "oracleId": "1-A012",
-    "printingId": "1-A012-SR",
     "vol": 1,
     "code": "A012",
     "rarity": "SR",
@@ -215,11 +213,11 @@
       "斬",
       "守",
       "闇"
-    ]
+    ],
+    "oracleId": "1-A012",
+    "printingId": "1-A012-SR"
   },
   {
-    "oracleId": "1-A013",
-    "printingId": "1-A013-SR",
     "vol": 1,
     "code": "A013",
     "rarity": "SR",
@@ -232,11 +230,11 @@
     "attribute": [
       "炎",
       "氷"
-    ]
+    ],
+    "oracleId": "1-A013",
+    "printingId": "1-A013-SR"
   },
   {
-    "oracleId": "1-A014",
-    "printingId": "1-A014-SR",
     "vol": 1,
     "code": "A014",
     "rarity": "SR",
@@ -246,11 +244,11 @@
     "flavorText": "",
     "size": "normal",
     "hp": 7,
-    "attribute": []
+    "attribute": [],
+    "oracleId": "1-A014",
+    "printingId": "1-A014-SR"
   },
   {
-    "oracleId": "1-A015",
-    "printingId": "1-A015-SR",
     "vol": 1,
     "code": "A015",
     "rarity": "SR",
@@ -263,11 +261,11 @@
     "attribute": [
       "風",
       "土"
-    ]
+    ],
+    "oracleId": "1-A015",
+    "printingId": "1-A015-SR"
   },
   {
-    "oracleId": "1-A016",
-    "printingId": "1-A016-SR",
     "vol": 1,
     "code": "A016",
     "rarity": "SR",
@@ -280,11 +278,11 @@
     "attribute": [
       "補",
       "炎"
-    ]
+    ],
+    "oracleId": "1-A016",
+    "printingId": "1-A016-SR"
   },
   {
-    "oracleId": "1-A017",
-    "printingId": "1-A017-R",
     "vol": 1,
     "code": "A017",
     "rarity": "R",
@@ -297,11 +295,11 @@
     "attribute": [
       "打",
       "木"
-    ]
+    ],
+    "oracleId": "1-A017",
+    "printingId": "1-A017-R"
   },
   {
-    "oracleId": "1-A018",
-    "printingId": "1-A018-R",
     "vol": 1,
     "code": "A018",
     "rarity": "R",
@@ -314,11 +312,11 @@
     "attribute": [
       "守",
       "氷"
-    ]
+    ],
+    "oracleId": "1-A018",
+    "printingId": "1-A018-R"
   },
   {
-    "oracleId": "1-A019",
-    "printingId": "1-A019-R",
     "vol": 1,
     "code": "A019",
     "rarity": "R",
@@ -332,11 +330,11 @@
       "聖",
       "聖",
       "聖"
-    ]
+    ],
+    "oracleId": "1-A019",
+    "printingId": "1-A019-R"
   },
   {
-    "oracleId": "1-A020",
-    "printingId": "1-A020-R",
     "vol": 1,
     "code": "A020",
     "rarity": "R",
@@ -350,11 +348,11 @@
       "打",
       "竜",
       "飛"
-    ]
+    ],
+    "oracleId": "1-A020",
+    "printingId": "1-A020-R"
   },
   {
-    "oracleId": "1-A021",
-    "printingId": "1-A021-R",
     "vol": 1,
     "code": "A021",
     "rarity": "R",
@@ -368,11 +366,11 @@
       "雷",
       "氷",
       "土"
-    ]
+    ],
+    "oracleId": "1-A021",
+    "printingId": "1-A021-R"
   },
   {
-    "oracleId": "1-A022",
-    "printingId": "1-A022-R",
     "vol": 1,
     "code": "A022",
     "rarity": "R",
@@ -386,11 +384,11 @@
       "飛",
       "風",
       "獣"
-    ]
+    ],
+    "oracleId": "1-A022",
+    "printingId": "1-A022-R"
   },
   {
-    "oracleId": "1-A023",
-    "printingId": "1-A023-R",
     "vol": 1,
     "code": "A023",
     "rarity": "R",
@@ -403,11 +401,11 @@
     "attribute": [
       "聖",
       "土"
-    ]
+    ],
+    "oracleId": "1-A023",
+    "printingId": "1-A023-R"
   },
   {
-    "oracleId": "1-A024",
-    "printingId": "1-A024-R",
     "vol": 1,
     "code": "A024",
     "rarity": "R",
@@ -419,11 +417,11 @@
     "hp": 10,
     "attribute": [
       "補"
-    ]
+    ],
+    "oracleId": "1-A024",
+    "printingId": "1-A024-R"
   },
   {
-    "oracleId": "1-A025",
-    "printingId": "1-A025-SR",
     "vol": 1,
     "code": "A025",
     "rarity": "SR",
@@ -434,11 +432,11 @@
     "addAttribute": [
       "斬",
       "斬"
-    ]
+    ],
+    "oracleId": "1-A025",
+    "printingId": "1-A025-SR"
   },
   {
-    "oracleId": "1-A026",
-    "printingId": "1-A026-SR",
     "vol": 1,
     "code": "A026",
     "rarity": "SR",
@@ -448,11 +446,11 @@
     "flavorText": "",
     "addAttribute": [
       "守"
-    ]
+    ],
+    "oracleId": "1-A026",
+    "printingId": "1-A026-SR"
   },
   {
-    "oracleId": "1-A027",
-    "printingId": "1-A027-R",
     "vol": 1,
     "code": "A027",
     "rarity": "R",
@@ -463,11 +461,11 @@
     "addAttribute": [
       "闇",
       "闇"
-    ]
+    ],
+    "oracleId": "1-A027",
+    "printingId": "1-A027-R"
   },
   {
-    "oracleId": "1-A028",
-    "printingId": "1-A028-R",
     "vol": 1,
     "code": "A028",
     "rarity": "R",
@@ -478,11 +476,11 @@
     "addAttribute": [
       "土",
       "木"
-    ]
+    ],
+    "oracleId": "1-A028",
+    "printingId": "1-A028-R"
   },
   {
-    "oracleId": "1-A029",
-    "printingId": "1-A029-C",
     "vol": 1,
     "code": "A029",
     "rarity": "C",
@@ -490,11 +488,11 @@
     "type": "equipment",
     "effectText": "自分のターンの終わりにHPを1回復。",
     "flavorText": "",
-    "addAttribute": []
+    "addAttribute": [],
+    "oracleId": "1-A029",
+    "printingId": "1-A029-C"
   },
   {
-    "oracleId": "1-A030",
-    "printingId": "1-A030-C",
     "vol": 1,
     "code": "A030",
     "rarity": "C",
@@ -502,11 +500,11 @@
     "type": "equipment",
     "effectText": "体力を+2。",
     "flavorText": "",
-    "addAttribute": []
+    "addAttribute": [],
+    "oracleId": "1-A030",
+    "printingId": "1-A030-C"
   },
   {
-    "oracleId": "1-A031",
-    "printingId": "1-A031-C",
     "vol": 1,
     "code": "A031",
     "rarity": "C",
@@ -517,11 +515,11 @@
     "addAttribute": [
       "聖",
       "打"
-    ]
+    ],
+    "oracleId": "1-A031",
+    "printingId": "1-A031-C"
   },
   {
-    "oracleId": "1-A032",
-    "printingId": "1-A032-C",
     "vol": 1,
     "code": "A032",
     "rarity": "C",
@@ -531,55 +529,55 @@
     "flavorText": "",
     "addAttribute": [
       "補"
-    ]
+    ],
+    "oracleId": "1-A032",
+    "printingId": "1-A032-C"
   },
   {
-    "oracleId": "1-A033",
-    "printingId": "1-A033-SR",
     "vol": 1,
     "code": "A033",
     "rarity": "SR",
     "name": "新たな地平線",
     "type": "field",
     "effectText": "全てのキャラクターが使うスキルの消費APが-1。",
-    "flavorText": ""
+    "flavorText": "",
+    "oracleId": "1-A033",
+    "printingId": "1-A033-SR"
   },
   {
-    "oracleId": "1-A034",
-    "printingId": "1-A034-SR",
     "vol": 1,
     "code": "A034",
     "rarity": "SR",
     "name": "大乱戦",
     "type": "field",
     "effectText": "そのプレイヤーのキャラクターが3枚生存しているなら、アクター変更時に1枚飛ばして変更する。",
-    "flavorText": ""
+    "flavorText": "",
+    "oracleId": "1-A034",
+    "printingId": "1-A034-SR"
   },
   {
-    "oracleId": "1-A035",
-    "printingId": "1-A035-R",
     "vol": 1,
     "code": "A035",
     "rarity": "R",
     "name": "剣の墓場",
     "type": "field",
     "effectText": "全てのキャラクターに斬属性を追加。",
-    "flavorText": ""
+    "flavorText": "",
+    "oracleId": "1-A035",
+    "printingId": "1-A035-R"
   },
   {
-    "oracleId": "1-A036",
-    "printingId": "1-A036-R",
     "vol": 1,
     "code": "A036",
     "rarity": "R",
     "name": "激闘",
     "type": "field",
     "effectText": "全てのプレイヤーはドローフェーズに1枚多く引く。",
-    "flavorText": ""
+    "flavorText": "",
+    "oracleId": "1-A036",
+    "printingId": "1-A036-R"
   },
   {
-    "oracleId": "1-A037",
-    "printingId": "1-A037-USR",
     "vol": 1,
     "code": "A037",
     "rarity": "USR",
@@ -593,11 +591,11 @@
       "竜"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A037",
+    "printingId": "1-A037-USR"
   },
   {
-    "oracleId": "1-A038",
-    "printingId": "1-A038-USR",
     "vol": 1,
     "code": "A038",
     "rarity": "USR",
@@ -610,11 +608,11 @@
       "闇"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A038",
+    "printingId": "1-A038-USR"
   },
   {
-    "oracleId": "1-A039",
-    "printingId": "1-A039-USR",
     "vol": 1,
     "code": "A039",
     "rarity": "USR",
@@ -628,11 +626,11 @@
       "斬"
     ],
     "baseValue": 0,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A039",
+    "printingId": "1-A039-USR"
   },
   {
-    "oracleId": "1-A040",
-    "printingId": "1-A040-USR",
     "vol": 1,
     "code": "A040",
     "rarity": "USR",
@@ -647,11 +645,11 @@
       "聖"
     ],
     "baseValue": 2,
-    "valueType": "heal"
+    "valueType": "heal",
+    "oracleId": "1-A040",
+    "printingId": "1-A040-USR"
   },
   {
-    "oracleId": "1-A041",
-    "printingId": "1-A041-SR",
     "vol": 1,
     "code": "A041",
     "rarity": "SR",
@@ -664,11 +662,11 @@
       "炎"
     ],
     "baseValue": 13,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A041",
+    "printingId": "1-A041-SR"
   },
   {
-    "oracleId": "1-A042",
-    "printingId": "1-A042-SR",
     "vol": 1,
     "code": "A042",
     "rarity": "SR",
@@ -681,11 +679,11 @@
       "竜"
     ],
     "baseValue": 10,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A042",
+    "printingId": "1-A042-SR"
   },
   {
-    "oracleId": "1-A043",
-    "printingId": "1-A043-SR",
     "vol": 1,
     "code": "A043",
     "rarity": "SR",
@@ -698,11 +696,11 @@
       "射"
     ],
     "baseValue": 8,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A043",
+    "printingId": "1-A043-SR"
   },
   {
-    "oracleId": "1-A044",
-    "printingId": "1-A044-SR",
     "vol": 1,
     "code": "A044",
     "rarity": "SR",
@@ -715,11 +713,11 @@
       "突"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A044",
+    "printingId": "1-A044-SR"
   },
   {
-    "oracleId": "1-A045",
-    "printingId": "1-A045-SR",
     "vol": 1,
     "code": "A045",
     "rarity": "SR",
@@ -733,11 +731,11 @@
       "雷"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A045",
+    "printingId": "1-A045-SR"
   },
   {
-    "oracleId": "1-A046",
-    "printingId": "1-A046-SR",
     "vol": 1,
     "code": "A046",
     "rarity": "SR",
@@ -751,11 +749,11 @@
       "闇"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A046",
+    "printingId": "1-A046-SR"
   },
   {
-    "oracleId": "1-A047",
-    "printingId": "1-A047-SR",
     "vol": 1,
     "code": "A047",
     "rarity": "SR",
@@ -768,11 +766,11 @@
       "獣"
     ],
     "baseValue": 6,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A047",
+    "printingId": "1-A047-SR"
   },
   {
-    "oracleId": "1-A048",
-    "printingId": "1-A048-SR",
     "vol": 1,
     "code": "A048",
     "rarity": "SR",
@@ -786,11 +784,11 @@
       "聖"
     ],
     "baseValue": 7,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A048",
+    "printingId": "1-A048-SR"
   },
   {
-    "oracleId": "1-A049",
-    "printingId": "1-A049-SR",
     "vol": 1,
     "code": "A049",
     "rarity": "SR",
@@ -804,11 +802,11 @@
       "風"
     ],
     "baseValue": 0,
-    "valueType": "heal"
+    "valueType": "heal",
+    "oracleId": "1-A049",
+    "printingId": "1-A049-SR"
   },
   {
-    "oracleId": "1-A050",
-    "printingId": "1-A050-SR",
     "vol": 1,
     "code": "A050",
     "rarity": "SR",
@@ -822,11 +820,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A050",
+    "printingId": "1-A050-SR"
   },
   {
-    "oracleId": "1-A051",
-    "printingId": "1-A051-SR",
     "vol": 1,
     "code": "A051",
     "rarity": "SR",
@@ -839,11 +837,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A051",
+    "printingId": "1-A051-SR"
   },
   {
-    "oracleId": "1-A052",
-    "printingId": "1-A052-SR",
     "vol": 1,
     "code": "A052",
     "rarity": "SR",
@@ -857,11 +855,11 @@
       "打"
     ],
     "baseValue": 0,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A052",
+    "printingId": "1-A052-SR"
   },
   {
-    "oracleId": "1-A053",
-    "printingId": "1-A053-R",
     "vol": 1,
     "code": "A053",
     "rarity": "R",
@@ -874,11 +872,11 @@
       "風"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A053",
+    "printingId": "1-A053-R"
   },
   {
-    "oracleId": "1-A054",
-    "printingId": "1-A054-R",
     "vol": 1,
     "code": "A054",
     "rarity": "R",
@@ -891,11 +889,11 @@
       "炎"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A054",
+    "printingId": "1-A054-R"
   },
   {
-    "oracleId": "1-A055",
-    "printingId": "1-A055-R",
     "vol": 1,
     "code": "A055",
     "rarity": "R",
@@ -909,11 +907,11 @@
       "土"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A055",
+    "printingId": "1-A055-R"
   },
   {
-    "oracleId": "1-A056",
-    "printingId": "1-A056-R",
     "vol": 1,
     "code": "A056",
     "rarity": "R",
@@ -926,11 +924,11 @@
       "竜"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A056",
+    "printingId": "1-A056-R"
   },
   {
-    "oracleId": "1-A057",
-    "printingId": "1-A057-R",
     "vol": 1,
     "code": "A057",
     "rarity": "R",
@@ -943,11 +941,11 @@
       "打"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A057",
+    "printingId": "1-A057-R"
   },
   {
-    "oracleId": "1-A058",
-    "printingId": "1-A058-R",
     "vol": 1,
     "code": "A058",
     "rarity": "R",
@@ -960,11 +958,11 @@
       "雷"
     ],
     "baseValue": 8,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A058",
+    "printingId": "1-A058-R"
   },
   {
-    "oracleId": "1-A059",
-    "printingId": "1-A059-R",
     "vol": 1,
     "code": "A059",
     "rarity": "R",
@@ -977,11 +975,11 @@
       "斬"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A059",
+    "printingId": "1-A059-R"
   },
   {
-    "oracleId": "1-A060",
-    "printingId": "1-A060-R",
     "vol": 1,
     "code": "A060",
     "rarity": "R",
@@ -995,11 +993,11 @@
       "土"
     ],
     "baseValue": 10,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A060",
+    "printingId": "1-A060-R"
   },
   {
-    "oracleId": "1-A061",
-    "printingId": "1-A061-R",
     "vol": 1,
     "code": "A061",
     "rarity": "R",
@@ -1013,11 +1011,11 @@
       "風"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A061",
+    "printingId": "1-A061-R"
   },
   {
-    "oracleId": "1-A062",
-    "printingId": "1-A062-R",
     "vol": 1,
     "code": "A062",
     "rarity": "R",
@@ -1031,11 +1029,11 @@
       "雷"
     ],
     "baseValue": 10,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A062",
+    "printingId": "1-A062-R"
   },
   {
-    "oracleId": "1-A063",
-    "printingId": "1-A063-R",
     "vol": 1,
     "code": "A063",
     "rarity": "R",
@@ -1049,11 +1047,11 @@
       "氷"
     ],
     "baseValue": 9,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A063",
+    "printingId": "1-A063-R"
   },
   {
-    "oracleId": "1-A064",
-    "printingId": "1-A064-R",
     "vol": 1,
     "code": "A064",
     "rarity": "R",
@@ -1067,11 +1065,11 @@
       "聖"
     ],
     "baseValue": 8,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A064",
+    "printingId": "1-A064-R"
   },
   {
-    "oracleId": "1-A065",
-    "printingId": "1-A065-R",
     "vol": 1,
     "code": "A065",
     "rarity": "R",
@@ -1084,11 +1082,11 @@
       "射"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A065",
+    "printingId": "1-A065-R"
   },
   {
-    "oracleId": "1-A066",
-    "printingId": "1-A066-R",
     "vol": 1,
     "code": "A066",
     "rarity": "R",
@@ -1101,11 +1099,11 @@
       "氷"
     ],
     "baseValue": 3,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A066",
+    "printingId": "1-A066-R"
   },
   {
-    "oracleId": "1-A067",
-    "printingId": "1-A067-R",
     "vol": 1,
     "code": "A067",
     "rarity": "R",
@@ -1119,11 +1117,11 @@
       "風"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A067",
+    "printingId": "1-A067-R"
   },
   {
-    "oracleId": "1-A068",
-    "printingId": "1-A068-R",
     "vol": 1,
     "code": "A068",
     "rarity": "R",
@@ -1137,11 +1135,11 @@
       "炎"
     ],
     "baseValue": 8,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A068",
+    "printingId": "1-A068-R"
   },
   {
-    "oracleId": "1-A069",
-    "printingId": "1-A069-R",
     "vol": 1,
     "code": "A069",
     "rarity": "R",
@@ -1155,11 +1153,11 @@
       "氷"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A069",
+    "printingId": "1-A069-R"
   },
   {
-    "oracleId": "1-A070",
-    "printingId": "1-A070-R",
     "vol": 1,
     "code": "A070",
     "rarity": "R",
@@ -1173,11 +1171,11 @@
       "闇"
     ],
     "baseValue": 6,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A070",
+    "printingId": "1-A070-R"
   },
   {
-    "oracleId": "1-A071",
-    "printingId": "1-A071-R",
     "vol": 1,
     "code": "A071",
     "rarity": "R",
@@ -1191,11 +1189,11 @@
       "打"
     ],
     "baseValue": 8,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A071",
+    "printingId": "1-A071-R"
   },
   {
-    "oracleId": "1-A072",
-    "printingId": "1-A072-R",
     "vol": 1,
     "code": "A072",
     "rarity": "R",
@@ -1208,11 +1206,11 @@
       "射"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A072",
+    "printingId": "1-A072-R"
   },
   {
-    "oracleId": "1-A073",
-    "printingId": "1-A073-R",
     "vol": 1,
     "code": "A073",
     "rarity": "R",
@@ -1225,11 +1223,11 @@
       "突"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A073",
+    "printingId": "1-A073-R"
   },
   {
-    "oracleId": "1-A074",
-    "printingId": "1-A074-R",
     "vol": 1,
     "code": "A074",
     "rarity": "R",
@@ -1242,11 +1240,11 @@
       "木"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A074",
+    "printingId": "1-A074-R"
   },
   {
-    "oracleId": "1-A075",
-    "printingId": "1-A075-R",
     "vol": 1,
     "code": "A075",
     "rarity": "R",
@@ -1259,11 +1257,11 @@
       "闇"
     ],
     "baseValue": 5,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A075",
+    "printingId": "1-A075-R"
   },
   {
-    "oracleId": "1-A076",
-    "printingId": "1-A076-R",
     "vol": 1,
     "code": "A076",
     "rarity": "R",
@@ -1277,11 +1275,11 @@
       "木"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A076",
+    "printingId": "1-A076-R"
   },
   {
-    "oracleId": "1-A077",
-    "printingId": "1-A077-R",
     "vol": 1,
     "code": "A077",
     "rarity": "R",
@@ -1295,11 +1293,11 @@
       "獣"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A077",
+    "printingId": "1-A077-R"
   },
   {
-    "oracleId": "1-A078",
-    "printingId": "1-A078-R",
     "vol": 1,
     "code": "A078",
     "rarity": "R",
@@ -1313,11 +1311,11 @@
       "闇"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A078",
+    "printingId": "1-A078-R"
   },
   {
-    "oracleId": "1-A079",
-    "printingId": "1-A079-R",
     "vol": 1,
     "code": "A079",
     "rarity": "R",
@@ -1330,11 +1328,11 @@
       "守"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A079",
+    "printingId": "1-A079-R"
   },
   {
-    "oracleId": "1-A080",
-    "printingId": "1-A080-R",
     "vol": 1,
     "code": "A080",
     "rarity": "R",
@@ -1348,11 +1346,11 @@
       "雷"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A080",
+    "printingId": "1-A080-R"
   },
   {
-    "oracleId": "1-A081",
-    "printingId": "1-A081-R",
     "vol": 1,
     "code": "A081",
     "rarity": "R",
@@ -1365,11 +1363,11 @@
       "竜"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A081",
+    "printingId": "1-A081-R"
   },
   {
-    "oracleId": "1-A082",
-    "printingId": "1-A082-R",
     "vol": 1,
     "code": "A082",
     "rarity": "R",
@@ -1382,11 +1380,11 @@
       "闇"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A082",
+    "printingId": "1-A082-R"
   },
   {
-    "oracleId": "1-A083",
-    "printingId": "1-A083-R",
     "vol": 1,
     "code": "A083",
     "rarity": "R",
@@ -1399,11 +1397,11 @@
       "斬"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A083",
+    "printingId": "1-A083-R"
   },
   {
-    "oracleId": "1-A084",
-    "printingId": "1-A084-R",
     "vol": 1,
     "code": "A084",
     "rarity": "R",
@@ -1417,11 +1415,11 @@
       "木"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A084",
+    "printingId": "1-A084-R"
   },
   {
-    "oracleId": "1-A085",
-    "printingId": "1-A085-R",
     "vol": 1,
     "code": "A085",
     "rarity": "R",
@@ -1435,11 +1433,11 @@
       "斬"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A085",
+    "printingId": "1-A085-R"
   },
   {
-    "oracleId": "1-A086",
-    "printingId": "1-A086-UC",
     "vol": 1,
     "code": "A086",
     "rarity": "UC",
@@ -1452,11 +1450,11 @@
       "聖"
     ],
     "baseValue": 5,
-    "valueType": "heal"
+    "valueType": "heal",
+    "oracleId": "1-A086",
+    "printingId": "1-A086-UC"
   },
   {
-    "oracleId": "1-A087",
-    "printingId": "1-A087-UC",
     "vol": 1,
     "code": "A087",
     "rarity": "UC",
@@ -1469,11 +1467,11 @@
       "獣"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A087",
+    "printingId": "1-A087-UC"
   },
   {
-    "oracleId": "1-A088",
-    "printingId": "1-A088-UC",
     "vol": 1,
     "code": "A088",
     "rarity": "UC",
@@ -1486,11 +1484,11 @@
       "守"
     ],
     "baseValue": 1,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A088",
+    "printingId": "1-A088-UC"
   },
   {
-    "oracleId": "1-A089",
-    "printingId": "1-A089-UC",
     "vol": 1,
     "code": "A089",
     "rarity": "UC",
@@ -1503,11 +1501,11 @@
       "射"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A089",
+    "printingId": "1-A089-UC"
   },
   {
-    "oracleId": "1-A090",
-    "printingId": "1-A090-UC",
     "vol": 1,
     "code": "A090",
     "rarity": "UC",
@@ -1520,11 +1518,11 @@
       "打"
     ],
     "baseValue": 9,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A090",
+    "printingId": "1-A090-UC"
   },
   {
-    "oracleId": "1-A091",
-    "printingId": "1-A091-UC",
     "vol": 1,
     "code": "A091",
     "rarity": "UC",
@@ -1537,11 +1535,11 @@
       "守"
     ],
     "baseValue": 7,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A091",
+    "printingId": "1-A091-UC"
   },
   {
-    "oracleId": "1-A092",
-    "printingId": "1-A092-UC",
     "vol": 1,
     "code": "A092",
     "rarity": "UC",
@@ -1554,11 +1552,11 @@
       "風"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A092",
+    "printingId": "1-A092-UC"
   },
   {
-    "oracleId": "1-A093",
-    "printingId": "1-A093-UC",
     "vol": 1,
     "code": "A093",
     "rarity": "UC",
@@ -1571,11 +1569,11 @@
       "突"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A093",
+    "printingId": "1-A093-UC"
   },
   {
-    "oracleId": "1-A094",
-    "printingId": "1-A094-UC",
     "vol": 1,
     "code": "A094",
     "rarity": "UC",
@@ -1588,11 +1586,11 @@
       "竜"
     ],
     "baseValue": 7,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A094",
+    "printingId": "1-A094-UC"
   },
   {
-    "oracleId": "1-A095",
-    "printingId": "1-A095-UC",
     "vol": 1,
     "code": "A095",
     "rarity": "UC",
@@ -1605,11 +1603,11 @@
       "獣"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A095",
+    "printingId": "1-A095-UC"
   },
   {
-    "oracleId": "1-A096",
-    "printingId": "1-A096-UC",
     "vol": 1,
     "code": "A096",
     "rarity": "UC",
@@ -1623,11 +1621,11 @@
       "射"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A096",
+    "printingId": "1-A096-UC"
   },
   {
-    "oracleId": "1-A097",
-    "printingId": "1-A097-UC",
     "vol": 1,
     "code": "A097",
     "rarity": "UC",
@@ -1641,11 +1639,11 @@
       "炎"
     ],
     "baseValue": 6,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A097",
+    "printingId": "1-A097-UC"
   },
   {
-    "oracleId": "1-A098",
-    "printingId": "1-A098-UC",
     "vol": 1,
     "code": "A098",
     "rarity": "UC",
@@ -1659,11 +1657,11 @@
       "炎"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A098",
+    "printingId": "1-A098-UC"
   },
   {
-    "oracleId": "1-A099",
-    "printingId": "1-A099-UC",
     "vol": 1,
     "code": "A099",
     "rarity": "UC",
@@ -1676,11 +1674,11 @@
       "風"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A099",
+    "printingId": "1-A099-UC"
   },
   {
-    "oracleId": "1-A100",
-    "printingId": "1-A100-UC",
     "vol": 1,
     "code": "A100",
     "rarity": "UC",
@@ -1693,11 +1691,11 @@
       "木"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A100",
+    "printingId": "1-A100-UC"
   },
   {
-    "oracleId": "1-A101",
-    "printingId": "1-A101-UC",
     "vol": 1,
     "code": "A101",
     "rarity": "UC",
@@ -1710,11 +1708,11 @@
       "土"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A101",
+    "printingId": "1-A101-UC"
   },
   {
-    "oracleId": "1-A102",
-    "printingId": "1-A102-UC",
     "vol": 1,
     "code": "A102",
     "rarity": "UC",
@@ -1727,11 +1725,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A102",
+    "printingId": "1-A102-UC"
   },
   {
-    "oracleId": "1-A103",
-    "printingId": "1-A103-UC",
     "vol": 1,
     "code": "A103",
     "rarity": "UC",
@@ -1745,11 +1743,11 @@
       "雷"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A103",
+    "printingId": "1-A103-UC"
   },
   {
-    "oracleId": "1-A104",
-    "printingId": "1-A104-UC",
     "vol": 1,
     "code": "A104",
     "rarity": "UC",
@@ -1762,11 +1760,11 @@
       "土"
     ],
     "baseValue": 5,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A104",
+    "printingId": "1-A104-UC"
   },
   {
-    "oracleId": "1-A105",
-    "printingId": "1-A105-UC",
     "vol": 1,
     "code": "A105",
     "rarity": "UC",
@@ -1779,11 +1777,11 @@
       "聖"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A105",
+    "printingId": "1-A105-UC"
   },
   {
-    "oracleId": "1-A106",
-    "printingId": "1-A106-UC",
     "vol": 1,
     "code": "A106",
     "rarity": "UC",
@@ -1796,11 +1794,11 @@
       "聖"
     ],
     "baseValue": 1,
-    "valueType": "heal"
+    "valueType": "heal",
+    "oracleId": "1-A106",
+    "printingId": "1-A106-UC"
   },
   {
-    "oracleId": "1-A107",
-    "printingId": "1-A107-UC",
     "vol": 1,
     "code": "A107",
     "rarity": "UC",
@@ -1813,11 +1811,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A107",
+    "printingId": "1-A107-UC"
   },
   {
-    "oracleId": "1-A108",
-    "printingId": "1-A108-UC",
     "vol": 1,
     "code": "A108",
     "rarity": "UC",
@@ -1830,11 +1828,11 @@
       "氷"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A108",
+    "printingId": "1-A108-UC"
   },
   {
-    "oracleId": "1-A109",
-    "printingId": "1-A109-UC",
     "vol": 1,
     "code": "A109",
     "rarity": "UC",
@@ -1847,11 +1845,11 @@
       "木"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A109",
+    "printingId": "1-A109-UC"
   },
   {
-    "oracleId": "1-A110",
-    "printingId": "1-A110-UC",
     "vol": 1,
     "code": "A110",
     "rarity": "UC",
@@ -1865,11 +1863,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A110",
+    "printingId": "1-A110-UC"
   },
   {
-    "oracleId": "1-A111",
-    "printingId": "1-A111-UC",
     "vol": 1,
     "code": "A111",
     "rarity": "UC",
@@ -1882,11 +1880,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A111",
+    "printingId": "1-A111-UC"
   },
   {
-    "oracleId": "1-A112",
-    "printingId": "1-A112-C",
     "vol": 1,
     "code": "A112",
     "rarity": "C",
@@ -1899,11 +1897,11 @@
       "聖"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A112",
+    "printingId": "1-A112-C"
   },
   {
-    "oracleId": "1-A113",
-    "printingId": "1-A113-C",
     "vol": 1,
     "code": "A113",
     "rarity": "C",
@@ -1916,11 +1914,11 @@
       "炎"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A113",
+    "printingId": "1-A113-C"
   },
   {
-    "oracleId": "1-A114",
-    "printingId": "1-A114-C",
     "vol": 1,
     "code": "A114",
     "rarity": "C",
@@ -1933,11 +1931,11 @@
       "氷"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A114",
+    "printingId": "1-A114-C"
   },
   {
-    "oracleId": "1-A115",
-    "printingId": "1-A115-C",
     "vol": 1,
     "code": "A115",
     "rarity": "C",
@@ -1950,11 +1948,11 @@
       "雷"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A115",
+    "printingId": "1-A115-C"
   },
   {
-    "oracleId": "1-A116",
-    "printingId": "1-A116-C",
     "vol": 1,
     "code": "A116",
     "rarity": "C",
@@ -1967,11 +1965,11 @@
       "打"
     ],
     "baseValue": 5,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A116",
+    "printingId": "1-A116-C"
   },
   {
-    "oracleId": "1-A117",
-    "printingId": "1-A117-C",
     "vol": 1,
     "code": "A117",
     "rarity": "C",
@@ -1984,11 +1982,11 @@
       "闇"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A117",
+    "printingId": "1-A117-C"
   },
   {
-    "oracleId": "1-A118",
-    "printingId": "1-A118-C",
     "vol": 1,
     "code": "A118",
     "rarity": "C",
@@ -2001,11 +1999,11 @@
       "竜"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A118",
+    "printingId": "1-A118-C"
   },
   {
-    "oracleId": "1-A119",
-    "printingId": "1-A119-C",
     "vol": 1,
     "code": "A119",
     "rarity": "C",
@@ -2019,11 +2017,11 @@
       "氷"
     ],
     "baseValue": 6,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A119",
+    "printingId": "1-A119-C"
   },
   {
-    "oracleId": "1-A120",
-    "printingId": "1-A120-C",
     "vol": 1,
     "code": "A120",
     "rarity": "C",
@@ -2036,11 +2034,11 @@
       "突"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A120",
+    "printingId": "1-A120-C"
   },
   {
-    "oracleId": "1-A121",
-    "printingId": "1-A121-C",
     "vol": 1,
     "code": "A121",
     "rarity": "C",
@@ -2053,11 +2051,11 @@
       "木"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A121",
+    "printingId": "1-A121-C"
   },
   {
-    "oracleId": "1-A122",
-    "printingId": "1-A122-C",
     "vol": 1,
     "code": "A122",
     "rarity": "C",
@@ -2070,11 +2068,11 @@
       "守"
     ],
     "baseValue": 6,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A122",
+    "printingId": "1-A122-C"
   },
   {
-    "oracleId": "1-A123",
-    "printingId": "1-A123-C",
     "vol": 1,
     "code": "A123",
     "rarity": "C",
@@ -2087,11 +2085,11 @@
       "斬"
     ],
     "baseValue": 3,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A123",
+    "printingId": "1-A123-C"
   },
   {
-    "oracleId": "1-A124",
-    "printingId": "1-A124-C",
     "vol": 1,
     "code": "A124",
     "rarity": "C",
@@ -2104,11 +2102,11 @@
       "突"
     ],
     "baseValue": 3,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A124",
+    "printingId": "1-A124-C"
   },
   {
-    "oracleId": "1-A125",
-    "printingId": "1-A125-C",
     "vol": 1,
     "code": "A125",
     "rarity": "C",
@@ -2122,11 +2120,11 @@
       "獣"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A125",
+    "printingId": "1-A125-C"
   },
   {
-    "oracleId": "1-A126",
-    "printingId": "1-A126-C",
     "vol": 1,
     "code": "A126",
     "rarity": "C",
@@ -2140,11 +2138,11 @@
       "打"
     ],
     "baseValue": 2,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A126",
+    "printingId": "1-A126-C"
   },
   {
-    "oracleId": "1-A127",
-    "printingId": "1-A127-C",
     "vol": 1,
     "code": "A127",
     "rarity": "C",
@@ -2157,11 +2155,11 @@
       "打"
     ],
     "baseValue": 0,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A127",
+    "printingId": "1-A127-C"
   },
   {
-    "oracleId": "1-A128",
-    "printingId": "1-A128-C",
     "vol": 1,
     "code": "A128",
     "rarity": "C",
@@ -2174,11 +2172,11 @@
       "斬"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A128",
+    "printingId": "1-A128-C"
   },
   {
-    "oracleId": "1-A129",
-    "printingId": "1-A129-C",
     "vol": 1,
     "code": "A129",
     "rarity": "C",
@@ -2191,11 +2189,11 @@
       "突"
     ],
     "baseValue": 3,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A129",
+    "printingId": "1-A129-C"
   },
   {
-    "oracleId": "1-A130",
-    "printingId": "1-A130-C",
     "vol": 1,
     "code": "A130",
     "rarity": "C",
@@ -2208,11 +2206,11 @@
       "聖"
     ],
     "baseValue": 3,
-    "valueType": "heal"
+    "valueType": "heal",
+    "oracleId": "1-A130",
+    "printingId": "1-A130-C"
   },
   {
-    "oracleId": "1-A131",
-    "printingId": "1-A131-C",
     "vol": 1,
     "code": "A131",
     "rarity": "C",
@@ -2225,11 +2223,11 @@
       "突"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A131",
+    "printingId": "1-A131-C"
   },
   {
-    "oracleId": "1-A132",
-    "printingId": "1-A132-C",
     "vol": 1,
     "code": "A132",
     "rarity": "C",
@@ -2243,11 +2241,11 @@
       "木"
     ],
     "baseValue": 4,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A132",
+    "printingId": "1-A132-C"
   },
   {
-    "oracleId": "1-A133",
-    "printingId": "1-A133-C",
     "vol": 1,
     "code": "A133",
     "rarity": "C",
@@ -2260,11 +2258,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A133",
+    "printingId": "1-A133-C"
   },
   {
-    "oracleId": "1-A134",
-    "printingId": "1-A134-C",
     "vol": 1,
     "code": "A134",
     "rarity": "C",
@@ -2277,11 +2275,11 @@
       "雷"
     ],
     "baseValue": 1,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A134",
+    "printingId": "1-A134-C"
   },
   {
-    "oracleId": "1-A135",
-    "printingId": "1-A135-C",
     "vol": 1,
     "code": "A135",
     "rarity": "C",
@@ -2294,11 +2292,11 @@
       "守"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A135",
+    "printingId": "1-A135-C"
   },
   {
-    "oracleId": "1-A136",
-    "printingId": "1-A136-C",
     "vol": 1,
     "code": "A136",
     "rarity": "C",
@@ -2312,11 +2310,11 @@
       "飛"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A136",
+    "printingId": "1-A136-C"
   },
   {
-    "oracleId": "1-A137",
-    "printingId": "1-A137-C",
     "vol": 1,
     "code": "A137",
     "rarity": "C",
@@ -2329,11 +2327,11 @@
       "飛"
     ],
     "baseValue": 0,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A137",
+    "printingId": "1-A137-C"
   },
   {
-    "oracleId": "1-A138",
-    "printingId": "1-A138-C",
     "vol": 1,
     "code": "A138",
     "rarity": "C",
@@ -2346,11 +2344,11 @@
       "射"
     ],
     "baseValue": 1,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A138",
+    "printingId": "1-A138-C"
   },
   {
-    "oracleId": "1-A139",
-    "printingId": "1-A139-C",
     "vol": 1,
     "code": "A139",
     "rarity": "C",
@@ -2363,11 +2361,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A139",
+    "printingId": "1-A139-C"
   },
   {
-    "oracleId": "1-A140",
-    "printingId": "1-A140-C",
     "vol": 1,
     "code": "A140",
     "rarity": "C",
@@ -2380,11 +2378,11 @@
       "守"
     ],
     "baseValue": 2,
-    "valueType": "guard"
+    "valueType": "guard",
+    "oracleId": "1-A140",
+    "printingId": "1-A140-C"
   },
   {
-    "oracleId": "1-A141",
-    "printingId": "1-A141-C",
     "vol": 1,
     "code": "A141",
     "rarity": "C",
@@ -2397,11 +2395,11 @@
       "飛"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A141",
+    "printingId": "1-A141-C"
   },
   {
-    "oracleId": "1-A142",
-    "printingId": "1-A142-C",
     "vol": 1,
     "code": "A142",
     "rarity": "C",
@@ -2414,11 +2412,11 @@
       "獣"
     ],
     "baseValue": 0,
-    "valueType": "attack"
+    "valueType": "attack",
+    "oracleId": "1-A142",
+    "printingId": "1-A142-C"
   },
   {
-    "oracleId": "1-A143",
-    "printingId": "1-A143-C",
     "vol": 1,
     "code": "A143",
     "rarity": "C",
@@ -2431,11 +2429,11 @@
       "補"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A143",
+    "printingId": "1-A143-C"
   },
   {
-    "oracleId": "1-A144",
-    "printingId": "1-A144-C",
     "vol": 1,
     "code": "A144",
     "rarity": "C",
@@ -2448,6 +2446,20 @@
       "飛"
     ],
     "baseValue": 0,
-    "valueType": "support"
+    "valueType": "support",
+    "oracleId": "1-A144",
+    "printingId": "1-A144-C"
+  },
+  {
+    "vol": 999,
+    "code": "A001",
+    "rarity": "C",
+    "name": "内部動作確認カード",
+    "type": "field",
+    "effectText": "",
+    "flavorText": "（本編には登場しません。公開パイプライン検証のための弾です）",
+    "order": 0,
+    "oracleId": "999-A001",
+    "printingId": "999-A001-C"
   }
 ]
