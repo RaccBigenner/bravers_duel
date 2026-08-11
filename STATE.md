@@ -293,6 +293,18 @@
   本番ビルドには出ない）でheadless Chromiumから確認しscreenshots/olg-207-*.pngへ保存済み。
   Docker実stack受入（実DBでのpgTAP実行、`server/test/db/saved_deck.test.sql`）は
   既存G2実装と同様に未検証のまま。残るG2作業（NPCシングル市場OLG-208〜213）は未着手。
+- **OLG-103（development bindings）とOLG-112（LINE/Google linking）を2026-08-12にcherry-pick統合**。
+  孤立ブランチ`ship/jmsoqs1km128`に残っていたOLG-103土台（`.github/workflows/deploy-development.yml`・
+  `scripts/smoke-development.mjs`）とOLG-112のOIDC/PKCE純粋層・DB migration/RPC・provider network層/
+  RPC storeを本流へ統合し、**OLG-112のcontroller配線**（`server/src/http/identityLinkController.ts`、
+  `POST /auth/link/{provider}/start`・`GET /auth/callback/{provider}`）を新規実装した。
+  vitest 21件追加、root `npm test`・`tsc --noEmit`緑（詳細は`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
+  OLG-112節）。残るのはGoogle/LINEの実OAuth client登録（社長決裁待ち、質問箱2026-08-11登録・未回答）と
+  web UI（連携ボタン・連携済み表示）のみ
+- 2026-08-12、このMacでDocker互換ランタイム（colima）が一時的に使えたが、作業中にディスク逼迫で
+  このセッションのworktree自体が削除された（`bravers-duel-worktree-disk-pressure`と同じ症状）。
+  commit済みの成果はbranch refで無事だったため`git worktree add`で復旧した。次にDocker実stackへ
+  触るセッションは、着手前に`docker ps`で他セッションの使用状況とディスク空き容量を必ず確認すること
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）

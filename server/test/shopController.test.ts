@@ -124,6 +124,9 @@ function fakeLedgerStore(overrides: Partial<OwnershipBpLedgerStore> = {}): Owner
     async buyCardInstanceFromNpc() {
       throw new Error('not used by shopController tests');
     },
+    async recordAdminAuditLog() {
+      throw new Error('not used by shopController tests');
+    },
     ...overrides,
   };
 }

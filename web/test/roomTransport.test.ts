@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { DeckList } from '@bravers/engine';
 import {
   BrowserRoomTransport,
   RoomTransportError,
 } from '../src/online/roomTransport';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from '../src/online/matchTransport';
+
+const TEST_DECK: DeckList = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
 
 function roomBody(overrides: Partial<{ code: string; state: string; hostReady: boolean; guestReady: boolean; matchId: string | null; viewerSeat: string }> = {}) {
   return {
@@ -53,13 +56,14 @@ describe('OLG-300 Step G: roomTransport', () => {
       },
     });
     await transport.joinRoom('abcdef');
-    await transport.markReady('abcdef');
+    await transport.markReady('abcdef', TEST_DECK);
     await transport.roomState('abcdef');
     expect(calls.map((c) => [c.input, c.init.method])).toEqual([
       ['/rooms/abcdef/join', 'POST'],
       ['/rooms/abcdef/ready', 'POST'],
       ['/rooms/abcdef', 'GET'],
     ]);
+    expect(JSON.parse(String(calls[1]?.init.body))).toEqual({ deck: TEST_DECK });
   });
 
   it('サーバーの{error}コードをRoomTransportErrorへ写す', async () => {

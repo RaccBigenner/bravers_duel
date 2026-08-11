@@ -1,4 +1,5 @@
 import { parseRoomResponse, type RoomResponse } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from './matchTransport';
 
 /**
@@ -19,6 +20,8 @@ export type RoomErrorCode =
   | 'SESSION_INTEGRITY_FAILURE'
   | 'RATE_LIMITED'
   | 'ROOM_ACCESS_UNAVAILABLE'
+  /** OLG-301: room更新自体は成功したがMatchDO.startPvpBattleが失敗した。ready再送で回復する。 */
+  | 'ROOM_MATCH_START_UNAVAILABLE'
   | 'NETWORK';
 
 const KNOWN_ROOM_ERROR_CODES: readonly RoomErrorCode[] = [
@@ -29,6 +32,7 @@ const KNOWN_ROOM_ERROR_CODES: readonly RoomErrorCode[] = [
   'ROOM_CODE_EXHAUSTED',
   'SESSION_REQUIRED',
   'SESSION_INTEGRITY_FAILURE',
+  'ROOM_MATCH_START_UNAVAILABLE',
 ];
 
 export class RoomTransportError extends Error {
@@ -114,7 +118,11 @@ async function parseRoomBody(response: Response): Promise<RoomResponse> {
   return parsed;
 }
 
-async function post(dependencies: RoomTransportDependencies, path: string): Promise<Response> {
+async function post(
+  dependencies: RoomTransportDependencies,
+  path: string,
+  body: string = '{}',
+): Promise<Response> {
   try {
     return await dependencies.fetch(path, {
       method: 'POST',
@@ -122,7 +130,7 @@ async function post(dependencies: RoomTransportDependencies, path: string): Prom
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
-      body: '{}',
+      body,
     });
   } catch {
     throw new RoomTransportError('NETWORK');
@@ -147,7 +155,8 @@ async function get(dependencies: RoomTransportDependencies, path: string): Promi
 export interface RoomTransport {
   createRoom(): Promise<RoomResponse>;
   joinRoom(code: string): Promise<RoomResponse>;
-  markReady(code: string): Promise<RoomResponse>;
+  /** OLG-301: 自seatのdeckを渡す。room.state==='starting'になった回はサーバー側がMatchDOを起動する。 */
+  markReady(code: string, deck: DeckList): Promise<RoomResponse>;
   roomState(code: string): Promise<RoomResponse>;
 }
 
@@ -166,8 +175,12 @@ export class BrowserRoomTransport implements RoomTransport {
     return parseRoomBody(response);
   }
 
-  async markReady(code: string): Promise<RoomResponse> {
-    const response = await post(this.dependencies, `/rooms/${encodeURIComponent(code)}/ready`);
+  async markReady(code: string, deck: DeckList): Promise<RoomResponse> {
+    const response = await post(
+      this.dependencies,
+      `/rooms/${encodeURIComponent(code)}/ready`,
+      JSON.stringify({ deck }),
+    );
     if (response.status !== 200) throw await classifyErrorResponse(response);
     return parseRoomBody(response);
   }

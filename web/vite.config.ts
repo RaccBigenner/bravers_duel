@@ -27,6 +27,14 @@ export default defineConfig({
       '/auth': onlineProxy(),
       '/me': onlineProxy(),
       '/matches': onlineProxy(true),
+      // OLG-300以降で増えたオンライン機能のHTTP入口。matchesと同じくWorkerへ流す
+      // （/matchesだけwsを立てるのは対戦本体だけがWebSocketを使うため、他は全てHTTPのみ）。
+      '/rooms': onlineProxy(),
+      '/queue': onlineProxy(),
+      '/duelspace': onlineProxy(),
+      '/collection': onlineProxy(),
+      '/status': onlineProxy(),
+      '/support': onlineProxy(),
     },
   },
 });

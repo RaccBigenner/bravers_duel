@@ -16,6 +16,7 @@ export type CardInstanceState =
   | 'TRADE_ESCROW'
   | 'MATCH_LOCKED'
   | 'SYSTEM_STOCK'
+  | 'SYSTEM_STOCK_ARCHIVE'
   | 'FROZEN'
   | 'REVOKED';
 
@@ -180,6 +181,20 @@ export type BuyCardInstanceFromNpcResult =
   | { outcome: 'account_oracle_purchase_cap_exceeded'; boughtRecently: number }
   | { outcome: 'insufficient_balance'; balance: number };
 
+// OLG-209残り: SYSTEM_SEED batch・日次SELLABLE/ARCHIVE振り分けの「何を・誰が・なぜ」を残す
+// 汎用監査ログ(server/migrations/20260812110000_npc_stock_seed_archive.sql)。
+// reference_type+reference_idが同じ再送はreplay、内容が食い違えば例外(fail closed)。
+export interface RecordAdminAuditLogInput {
+  action: string;
+  actor: string;
+  reason: string;
+  referenceType: string;
+  referenceId: string;
+  detail: Record<string, unknown>;
+}
+
+export type RecordAdminAuditLogResult = { outcome: 'recorded' | 'replay'; auditId: number };
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
@@ -189,6 +204,7 @@ export interface OwnershipBpLedgerStore {
   finalizePackOrder(input: FinalizePackOrderInput): Promise<FinalizePackOrderResult>;
   sellCardInstanceToNpc(input: SellCardInstanceToNpcInput): Promise<SellCardInstanceToNpcResult>;
   buyCardInstanceFromNpc(input: BuyCardInstanceFromNpcInput): Promise<BuyCardInstanceFromNpcResult>;
+  recordAdminAuditLog(input: RecordAdminAuditLogInput): Promise<RecordAdminAuditLogResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -245,6 +261,13 @@ function finish(value: string): string {
 
 function boundedText(value: string, max: number): string {
   if (typeof value !== 'string' || value.length < 1 || value.length > max) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
+  }
+  return value;
+}
+
+function jsonObject(value: Record<string, unknown>): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_CONFIG_INVALID');
   }
   return value;
@@ -325,6 +348,7 @@ const CARD_INSTANCE_STATES: readonly CardInstanceState[] = [
   'TRADE_ESCROW',
   'MATCH_LOCKED',
   'SYSTEM_STOCK',
+  'SYSTEM_STOCK_ARCHIVE',
   'FROZEN',
   'REVOKED',
 ];
@@ -686,5 +710,22 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
       instanceId: responseUuid(value.instance_id),
       balanceAfter: responseNonNegativeInteger(value.balance_after),
     };
+  }
+
+  async recordAdminAuditLog(input: RecordAdminAuditLogInput): Promise<RecordAdminAuditLogResult> {
+    const value = object(
+      await this.#rpc('record_admin_audit_log', {
+        p_action: code(input.action),
+        p_actor: boundedText(input.actor, 128),
+        p_reason: boundedText(input.reason, 1000),
+        p_reference_type: code(input.referenceType),
+        p_reference_id: boundedText(input.referenceId, 128),
+        p_detail: jsonObject(input.detail),
+      }),
+    );
+    if (value.state !== 'recorded' && value.state !== 'replay') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return { outcome: value.state, auditId: responsePositiveInteger(value.audit_id) };
   }
 }

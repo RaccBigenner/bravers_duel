@@ -647,7 +647,113 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - **残り**: Docker互換ランタイム上で上記migration・pgTAP・GoTrue live smokeを実行する。
   ここを通すまでOLG-111をdoneにしない
 
-- OLG-112 LINE/Google linking
+#### OLG-112 LINE/Google linking
+
+状態: **controllerまで実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store・
+HTTP controller）・web UIと実OAuth client登録が未着手**（2026-08-12）
+
+設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
+一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
+Google providerやSupabase側`auth.identities`には委譲せず、Workerが自前でAuthorization Code +
+PKCEを終端し、`public.external_identity`をこのゲームの正本にする（Supabase Authはanonymous
+signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない。tokenをbrowserへ渡さない
+既存方針8.4と矛盾するため）。
+
+- **完了**: `server/src/auth/externalIdentityLinking.ts`（network/DB非依存の純粋層）
+  - PKCE `code_verifier`（32byte CSPRNGのbase64url、43文字）と`code_challenge`（S256、
+    RFC 7636 Appendix Bのknown-answerで固定）
+  - OAuth `state`とOIDC `nonce`用の32byte opaque token生成
+  - `verifyOidcIdToken`: alg allowlist（RS256/ES256のみ、`none`・HS256等の対称鍵claimは
+    署名検証前にfail closed）、issuer完全一致、audience（複数audなら`azp`必須）、nonce
+    一致、exp/iatの期限・鮮度（±60秒skew、iatは発行から600秒以内）、subject形式を検証し
+    `{issuer, subject, email, emailVerified}`を返す。emailは表示用途のみで一致判定に使わない
+  - vitest 18件（RS256/ES256往復、alg拒否、署名改ざん、issuer/audience/nonce不一致、
+    期限切れ/未来すぎるiat、malformed token、email欠落時のnull/false）が`server`ワークスペース
+    テストでgreen
+- **完了**: `server/migrations/20260808150000_external_identity_linking.sql`
+  - `public.external_identity`: `(issuer, subject)` unique（設計8.3の一意条件そのもの、
+    メール一致では自動マージしない）・`(account_id, provider)` unique（1account 1provider
+    1件、差し替えはunlink実装後）。`account`と同じくRLS有効＋直接grantなし、
+    `service_role`もSELECTのみ
+  - `public.identity_link_attempt`: `guest_bootstrap_attempt`と同型の10分TTL・二段階claim。
+    `state`はHMAC digestのみ保存（生値は持たない）、`nonce`/PKCE `code_verifier`は
+    token交換に生値が要るため平文列（credentialではなく単一使用の短命token、
+    `app_session`と同水準のData API遮断で保護）
+  - RPC 3種（すべてSECURITY DEFINER・空search_path・直接executeは`revoke all`）:
+    `begin_identity_link_attempt`（provider allowlist・同一account+providerの前回attemptを
+    使い捨て・既にlink済みなら`PROVIDER_ALREADY_LINKED`で早期拒否）、
+    `claim_identity_link_attempt`（stateをdigestで突合し単一使用でnonce/code_verifierを返す。
+    二重callbackは`LINK_ATTEMPT_NOT_FOUND`）、`finalize_identity_link`（`(issuer, subject)`が
+    他accountへ既にlink済みなら`IDENTITY_ALREADY_LINKED_ELSEWHERE`で拒否、同一accountへの
+    再送は冪等成功。成功時に`account.is_anonymous=false`・`retention_protected=true`・
+    設計8.4の新規link直後クールダウン`identity_link_cooldown_until`を同一transactionで書く）
+  - 静的guard: `scripts/external-identity-linking-migration.test.mjs`（`test:online-schema`）。
+    実stack受入pgTAP: `server/test/db/external_identity_linking.test.sql`（36 assertion、
+    happy path・二重claim拒否・他account衝突拒否・期限切れ拒否・入力検証を検査）
+  - **残余リスク**: pgTAP(36 assertion)はまだ実stackで未実行。OLG-102/111/113のDocker/Colima
+    受入と同じ着地点で待機中。次にDocker実stackが使えるセッションでの受入をここへ残す
+  - 意図的なスコープ外: 「最後の回復可能な認証手段は削除不可」（設計8.4）は、削除できる
+    unlink経路が存在しないこの段階では検査対象がない。unlink実装時に同じmigration方針
+    （SECURITY DEFINER RPC・fail closed）で追加する
+  - 2026-08-11補足: 上記2層は孤立ブランチ(ship/jmskhgcab119)に残っていたのを本流へ
+    cherry-pick統合した。以後は本流だけを正本として進める
+- **完了（2026-08-11）**: `server/src/auth/externalIdentityProvider.ts`（Google/LINEの
+  OIDC provider向けnetwork層）
+  - `oidcProviderConfig`: 両providerの既知endpoint（authorization/token/jwks_uri）を固定値で
+    持つ。discovery document（`/.well-known/openid-configuration`）はfetchしない
+    （値が変わりにくい2 providerに限った判断。providerが増えたらdiscovery fetchへ切り替える）
+  - `buildAuthorizationUrl`: `response_type=code`・PKCE `code_challenge_method=S256`・
+    state/nonceを積んだauthorize URLを組み立てる純粋関数。redirect_uriはhttps必須
+  - `resolveProviderVerificationKey`: id_tokenのheaderを（署名検証なしで）読んで`kid`を選び、
+    JWKSから一致する鍵を1件返す。選鍵にしか使わず、実検証は`verifyOidcIdToken`が署名込みで行う
+  - `exchangeAuthorizationCode`: Authorization Code + PKCEをtoken endpointへ
+    `application/x-www-form-urlencoded`で送り、`id_token`だけを取り出す
+  - すべて`deadlineFetch.ts`の期限付きfetch規約に従う。vitest 14件（endpoint・PKCE query
+    構築・kid選択・JWKS/token exchangeの失敗系）がgreen
+- **完了（2026-08-11）**: `server/src/auth/externalIdentityLinkStore.ts`（RPC 3種のHTTP wrapper）
+  - `supabaseSessionStore.ts`と同じ`#rpc`規約（apikey/Authorization=secretKey、応答長上限、
+    SQLの`raise exception`messageをallowlistでcode化しそれ以外は`IDENTITY_LINK_STORE_UNAVAILABLE`
+    へ潰す＝内部reasonを漏らさない）。vitest 12件がgreen
+- **完了（2026-08-12）**: `server/src/http/identityLinkController.ts`（controller配線）
+  - `POST /auth/link/{provider}/start`（自front-endからのfetch専用の内部path）: 既存sessionを
+    `resolvePrincipal`（他controllerと同じ`resolveSessionCandidates`経由の検証）で確認し、
+    `generatePkceCodeVerifier`/`generateLinkAttemptToken`でPKCE code_verifier・state・nonceを作る。
+    stateは`tokenDigestHex(token, 'link_state', activeHmac)`でdigest化してから`beginLinkAttempt`へ
+    渡し、生値はDBへ保存しない。`buildAuthorizationUrl`のredirect先を`{ redirectUrl }`としてJSONで
+    返す。`validateUnsafeAuthRequest`（POST・exact Origin・custom header必須）をそのまま使う
+  - `GET /auth/callback/{provider}`: **pathはGoogle/LINE developer consoleへ登録済みのredirect
+    URIそのもの**（`https://dev-play.racc.games/auth/callback/{google,line}`等、質問箱
+    2026-08-11T14:31登録・同日14:40「今すぐ登録する」で承諾済み。design docの旧案
+    `/auth/link/{provider}/callback`はこの外部commitmentと食い違っていたため、実装時に修正した）。
+    `authRequest.ts`に新設した`validateAuthCallbackRequest`（`target.origin === appOrigin`・
+    `method === 'GET'`・username/password/hash無しだけを見る。Google/LINEドメインからの
+    top-level navigationはSec-Fetch-Site/custom headerを送れないため）で受け、`code`/`state`の形を
+    検査してから`tokenDigestCandidates`（key rotation跨ぎのbounded候補、bootstrap/sessionと同じ形）
+    で`claimLinkAttempt`→claimedのprovider一致確認→`exchangeAuthorizationCode`→
+    `resolveProviderVerificationKey`→`verifyOidcIdToken`→`finalizeLink`の順に処理する。CSRF対策は
+    OAuth標準どおりstateパラメータの照合に委ねる
+  - 成功・失敗いずれもtoken等の機微値を一切含まない`?identityLink=success|error&provider=...&code=...`
+    のquery flagだけでapp originへ302 redirectする（web UIはこれを読んで表示する、web UI自体は
+    まだ未着手）。設計判断: 設計8.4の「直近再認証必須」は、匿名accountにpassword等の別認証
+    手段が無く、opaque session tokenが毎request DB照合される既存方針のため、有効なsession
+    principalの存在をもって満たすものとした（将来step-up認証が要る段階で拡張する）
+  - `sessionCrypto.ts`の`TokenDigestPurpose`へ`'link_state'`を追加。vitest 21件
+    （start: origin/session/body検証・PROVIDER_ALREADY_LINKED・PROVIDER_LINK_UNAVAILABLE、
+    callback: provider denied・不正code/state・LINK_ATTEMPT_NOT_FOUND・provider不一致・
+    token交換/id_token検証/finalize失敗の各errorコード伝播・成功時のredirect/finalize引数）が
+    `server`ワークスペーステストでgreen。root `npm test`・`tsc --noEmit`も緑
+  - 設計判断は孤立ブランチ(ship/jmsoqs1km128)に残っていたのを本流へcherry-pick統合した上で追記
+- **未着手**:
+  - Google/LINEの実OAuth client（client_id/secret）は実資源作成なので、Docker/Colima判断と同じく
+    社長のアカウント・課金判断が要る。質問箱2026-08-11登録・同日「今すぐ登録する」で承諾済みだが、
+    値は社長がCloudflare Workers secretへ直接入力する運用（こちらへは渡さない）のため、secret名の
+    案内手順をまだ用意していない。設定が無い環境ではcontrollerが`PROVIDER_LINK_UNAVAILABLE`で
+    fail closedするだけで既存routeに影響しない。ここが揃うまでlive smoke・pgTAP実stack受入
+    （OLG-102/111/113と同じDocker/Colima待ち）はできない
+  - web UI: 連携ボタン（LINE主/Google副、設計8.1）、controllerの`identityLink`query flagを
+    読んで表示する連携済み画面。既存の認証UI自体が無いため、この段階では新規実装になる
+- 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
+  連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
 
 #### OLG-113 secure session/seat token
 
@@ -1125,6 +1231,28 @@ P1 exit:
 | USR | 360 BP | 80 BP | 2 |
 | LSR | 480 BP | 110 BP | 1 |
 
+進捗(2026-08-12): SYSTEM_SEED batch承認(理由/承認者必須・期間別hard cap判定)とSELLABLE⇔ARCHIVE
+振り分け(2倍超過分を新しい個体から優先archive、不足分をARCHIVEの古い個体から復帰)の純粋ロジックを
+`engine/src/npcBuyback.ts`の`planSystemSeedBatch`/`planDailyStockAdjustment`として実装、
+24 testsで検査済み(`engine/test/npcBuyback.test.ts`)。card_instance migration側のstate
+（`card_instance.state`に`SYSTEM_STOCK_ARCHIVE`を追加、`issue_card_instance`/`transfer_card_instance`を
+create or replaceで対応）と、汎用の運営監査ログ`admin_audit_log`テーブル+`record_admin_audit_log`RPC
+(`server/migrations/20260812110000_npc_stock_seed_archive.sql`)も実装済み(pgTAP検証は
+`server/test/db/npc_stock_seed_archive.test.sql`に用意、静的検査は`test:online-schema`に配線)。
+
+続けて、この計画をDBへ反映する薄い配線層`server/src/ledger/npcStockOps.ts`の
+`runSystemSeedBatch`/`runDailyStockAdjustment`を実装(`batchId`から決定的instance_idを導くため
+同じbatchIdの再送は同じ個体に収束する。日次振り分けは移動対象が0件なら監査ログを残さず、
+`transferCardInstance`が`state_mismatch`を返した個体は`failed`に積んで処理を続行する)、
+7 testsで検査済み(`server/test/npcStockOps.test.ts`)。npm test全緑(server572/engine291)。
+
+残作業: 毎日04:00 JSTのrestock cronジョブ(Cloudflare Workers Cron Triggers、
+このworkerにはまだ`scheduled()`ハンドラ自体が無い)・SYSTEM_SEED実行の管理画面/CLI導線
+(運営認証の設計が未着手)。hard cap自体の具体的な数値(何個体/何日)はまだracc決定事項として
+残っている(呼び出し側が`hardCapPerWindow`を渡す設計にして先送りした)。この2点はDBへ実際に
+書き込む前の運用判断(誰が・いつ・いくつ)が必要なため、コード側の土台(このファイル一式)を
+先に固めてここで止めた。
+
 ### OLG-210 atomic quote/order
 
 - 購入quoteは`printingId`、単価、数量、観測時在庫数、期限、価格versionを返すが、
@@ -1153,6 +1281,15 @@ P1 exit:
 - スマホは片手で確認と確定ができ、PCではカード詳細と在庫を同時表示する
 - quote失効、売り切れ、上限到達、lock中、kill switch中をそれぞれ異なる文言で表示する
 - quote、成立、拒否理由、在庫推移、ユニーク購入者/売却者を個人情報なしで計測する
+
+2026-08-12実装: web/src/pages/Shop.tsx(買う/売る一覧・確認ダイアログ・所持数によるsellボタン
+無効化)とweb/src/online/shopTransport.ts(buyCard/sellCard、starter購入と同じIdempotency-Key
+送信前保存パターン)を新規実装。価格は@bravers/engineのnpcMarketPurchaseQuoteForPrinting/
+npcBuybackQuoteForPrinting(純粋関数、固定価格期はDB往復不要)で一覧表示時に即時計算し、
+在庫の有無は実際の注文時のサーバーエラー(NPC_MARKET_NO_STOCK等)で確定させる設計。
+残作業: quote失効・lock中・kill switch中の個別文言(現状は在庫不足/上限系のみ区別)、
+telemetry計測、デッキ不足警告からの導線。P2 exit条件(NPCの有限在庫から固定価格でシングル
+購入/売却を完走)自体はこれで満たす(commit 3458014、npm test全緑)。
 
 ### OLG-212 固定価格raw集計と価格policy承認
 
@@ -1192,7 +1329,15 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 ## 7. Milestone P3: ルームPvP
 
 - OLG-300 招待URL/6文字code
-- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema
+- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema。
+  RoomCoordinatorDO.markReadyが両者揃った回（以後の再送も含め冪等に）`battleStart`材料
+  （両principal/seed/decks）を返し、`roomAccessController.ts`の`/rooms/:code/ready`が
+  それをそのまま`MatchDO.startPvpBattle`へ橋渡しする配線まで実装済み（deckはclientから
+  自seat分だけ受け取る、他seatの代理送信は不可）。Web側もApp.tsx→RoomLobby→
+  recoveryMachine.connectRoomMatchでroom.state==='starting'から実際のWS接続まで配線済み
+  （reload後の再発見はpvpMatchHint.ts）。deck自体は専用の選択UIがまだ無く、
+  customDeck（DeckBuilder）があればそれを、無ければsampleArchetypeDecksの先頭を暫定で
+  使う（どのデッキを持ち込むか選ぶUIは別増分）。
 - OLG-302 2 seat / 2端末でOLG-124 projection契約を再検証する漏洩検査
 - OLG-303 clock（標準/ゆっくりpreset・設計: 4.3）/reconnect/複数タブ
 - OLG-304 共通BPと同一ペア逓減

@@ -116,6 +116,9 @@ function fakeStore(
     async buyCardInstanceFromNpc() {
       throw new Error('not used by boosterIssuance');
     },
+    async recordAdminAuditLog() {
+      throw new Error('not used by boosterIssuance');
+    },
     ...overrides,
   };
 }
