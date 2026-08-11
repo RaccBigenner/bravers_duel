@@ -55,7 +55,7 @@ export function QuickMatch({
       transport.join().then(
         (response) => {
           if (cancelled) return;
-          if (response.state === 'matched' && !matchedNotified.current) {
+          if (response.state === 'matched' && response.matchId && response.seat && !matchedNotified.current) {
             matchedNotified.current = true;
             setWaiting(false);
             setError(null);
