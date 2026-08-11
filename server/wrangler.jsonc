@@ -34,6 +34,10 @@
       {
         "name": "DUEL_SPACE_DO",
         "class_name": "DuelSpaceDO"
+      },
+      {
+        "name": "QUEUE_DO",
+        "class_name": "QueueDO"
       }
     ]
   },
@@ -51,6 +55,10 @@
       "storage": "sqlite"
     },
     "DuelSpaceDO": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "QueueDO": {
       "type": "durable-object",
       "storage": "sqlite"
     }

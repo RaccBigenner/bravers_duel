@@ -2197,3 +2197,48 @@ export function parseDuelSpaceResponse(value: unknown): DuelSpaceResponse | null
   }
   return { type: 'duelSpace', updatedAtEpochMs: value.updatedAtEpochMs, actors };
 }
+
+/**
+ * OLG-402: クイック対戦の待ち行列とサーバー自動マッチング。
+ * 設計: docs/ONLINE_IMPLEMENTATION_BACKLOG.md 8章（P4: OLG-402）、
+ * docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 2981行「待機者なし/相手が待機中」。
+ *
+ * OLG-300のroom（招待コード単位）と違い、queueは相手を選べない自動組み合わせのため
+ * codeを持たない。`state:'matched'`になった時点でmatchId/seatを一度だけ確定し、
+ * room同様に対戦本体（MatchDO.startPvpBattle）への実際の橋渡しは別増分の責務とする。
+ */
+export const QUEUE_STATES = ['waiting', 'matched'] as const;
+export type QueueState = (typeof QUEUE_STATES)[number];
+
+/** 待ち行列内でどちら側として組まれたか（room の host/guest に相当。先着/後着の別）。 */
+export type QueueSeatId = 'first' | 'second';
+
+export interface QueueResponse {
+  type: 'queue';
+  state: QueueState;
+  /** state==='matched'の時だけ埋まる。MatchDOはこのIDでPvP対戦を開始する（OLG-301）。 */
+  matchId: MatchId | null;
+  seat: QueueSeatId | null;
+}
+
+const QUEUE_RESPONSE_KEYS = ['type', 'state', 'matchId', 'seat'] as const;
+
+export function parseQueueResponse(value: unknown): QueueResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, QUEUE_RESPONSE_KEYS, QUEUE_RESPONSE_KEYS) ||
+    value.type !== 'queue' ||
+    typeof value.state !== 'string' ||
+    !(QUEUE_STATES as readonly string[]).includes(value.state)
+  ) {
+    return null;
+  }
+  const state = value.state as QueueState;
+  if (state === 'matched') {
+    const matchId = parseMatchId(value.matchId);
+    if (!matchId || (value.seat !== 'first' && value.seat !== 'second')) return null;
+    return { type: 'queue', state, matchId, seat: value.seat };
+  }
+  if (value.matchId !== null || value.seat !== null) return null;
+  return { type: 'queue', state, matchId: null, seat: null };
+}

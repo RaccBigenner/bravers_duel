@@ -9,12 +9,14 @@ export function Home({
   onGallery,
   onRoomLobby,
   onDuelSpace,
+  onQuickMatch,
   recovery,
 }: {
   onBattle: () => void;
   onGallery: () => void;
   onRoomLobby: () => void;
   onDuelSpace: () => void;
+  onQuickMatch: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -48,6 +50,10 @@ export function Home({
           <button className="big-btn secondary" onClick={onDuelSpace}>
             デュエルスペース
             <span className="btn-note">開発中</span>
+          </button>
+          <button className="big-btn secondary" onClick={onQuickMatch}>
+            クイック対戦
+            <span className="btn-note">自動で相手を探す（開発中）</span>
           </button>
           <button className="big-btn secondary" onClick={onRoomLobby}>
             友達と対戦
