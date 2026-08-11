@@ -117,4 +117,25 @@ describe('OLG-402: queueTransport', () => {
     await expect(transport.join()).rejects.toBeInstanceOf(QueueTransportError);
     await expect(transport.join()).rejects.toMatchObject({ code: 'NETWORK' });
   });
+
+  it('statusはsame-origin POST /queue/statusを送りpresenceへ解釈する', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserQueueTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ type: 'queueStatus', presence: 'available' });
+      },
+    });
+    const result = await transport.status();
+    expect(result).toEqual({ type: 'queueStatus', presence: 'available' });
+    expect(calls[0]?.input).toBe('/queue/status');
+    expect(calls[0]?.init).toMatchObject({ method: 'POST', body: '{}', credentials: 'same-origin' });
+  });
+
+  it('statusの破損bodyはfail closedでQUEUE_ACCESS_UNAVAILABLEにする', async () => {
+    const transport = new BrowserQueueTransport({
+      fetch: async () => jsonResponse({ type: 'queueStatus', presence: 'unknown' }),
+    });
+    await expect(transport.status()).rejects.toMatchObject({ code: 'QUEUE_ACCESS_UNAVAILABLE' });
+  });
 });

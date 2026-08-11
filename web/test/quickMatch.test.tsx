@@ -1,4 +1,4 @@
-import { parseMatchId, type QueueResponse } from '@bravers/protocol';
+import { parseMatchId, type QueueResponse, type QueueStatusResponse } from '@bravers/protocol';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuickMatch } from '../src/pages/QuickMatch';
@@ -9,13 +9,17 @@ if (!MATCH_ID) throw new Error('invalid fixture matchId');
 
 const WAITING: QueueResponse = { type: 'queue', state: 'waiting', matchId: null, seat: null };
 const MATCHED: QueueResponse = { type: 'queue', state: 'matched', matchId: MATCH_ID, seat: 'first' };
+const STATUS_NONE: QueueStatusResponse = { type: 'queueStatus', presence: 'none' };
+const STATUS_AVAILABLE: QueueStatusResponse = { type: 'queueStatus', presence: 'available' };
 
 class FakeQueueTransport implements QueueTransport {
   joinImpl: () => Promise<QueueResponse> = async () => WAITING;
   cancelImpl: () => Promise<void> = async () => undefined;
-  calls: { join: number; cancel: number } = { join: 0, cancel: 0 };
+  statusImpl: () => Promise<QueueStatusResponse> = async () => STATUS_NONE;
+  calls: { join: number; cancel: number; status: number } = { join: 0, cancel: 0, status: 0 };
   join(): Promise<QueueResponse> { this.calls.join += 1; return this.joinImpl(); }
   cancel(): Promise<void> { this.calls.cancel += 1; return this.cancelImpl(); }
+  status(): Promise<QueueStatusResponse> { this.calls.status += 1; return this.statusImpl(); }
 }
 
 function findByText(renderer: ReactTestRenderer, text: string) {
@@ -115,6 +119,45 @@ describe('OLG-402: QuickMatch', () => {
     renderer = null;
     await flush();
     expect(transport.calls.cancel).toBe(1);
+  });
+
+  it('OLG-403: マウント時にstatusを一度読み、相手が待機中ならバッジを出す', async () => {
+    const transport = new FakeQueueTransport();
+    transport.statusImpl = async () => STATUS_AVAILABLE;
+    act(() => {
+      renderer = create(
+        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+      );
+    });
+    await flush();
+    expect(transport.calls.status).toBe(1);
+    expect(findByText(renderer!, '相手が待機中')).toHaveLength(1);
+  });
+
+  it('OLG-403: 待機者がいなければ「待機者なし」バッジを出す', async () => {
+    const transport = new FakeQueueTransport();
+    transport.statusImpl = async () => STATUS_NONE;
+    act(() => {
+      renderer = create(
+        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+      );
+    });
+    await flush();
+    expect(findByText(renderer!, '待機者なし')).toHaveLength(1);
+  });
+
+  it('OLG-403: statusの取得に失敗してもバッジを出さないだけで待機自体は続ける', async () => {
+    const transport = new FakeQueueTransport();
+    transport.statusImpl = async () => { throw new QueueTransportError('NETWORK'); };
+    act(() => {
+      renderer = create(
+        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+      );
+    });
+    await flush();
+    expect(findByText(renderer!, '待機者なし')).toHaveLength(0);
+    expect(findByText(renderer!, '相手が待機中')).toHaveLength(0);
+    expect(findByText(renderer!, '対戦相手を探しています…')).toHaveLength(1);
   });
 
   it('通信エラー時は待機表示を保ったままエラーメッセージを出す（画面を真っ白にしない）', async () => {

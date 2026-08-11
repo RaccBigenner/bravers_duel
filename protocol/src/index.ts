@@ -2242,3 +2242,34 @@ export function parseQueueResponse(value: unknown): QueueResponse | null {
   if (value.matchId !== null || value.seat !== null) return null;
   return { type: 'queue', state, matchId: null, seat: null };
 }
+
+/**
+ * OLG-403: 参加前の「待機者なし/相手が待機中」表示（G4）。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 375行「2段階表示」。
+ *
+ * 名前・レート・デッキ・所属CH・低人数時の正確な人数は出さない、という設計方針のため
+ * 2値のみ返す。人数・待ち時間中央値の表示は将来のOLG-404以降で拡張する余地として残す。
+ */
+export const QUEUE_STATUS_PRESENCES = ['none', 'available'] as const;
+export type QueueStatusPresence = (typeof QUEUE_STATUS_PRESENCES)[number];
+
+export interface QueueStatusResponse {
+  type: 'queueStatus';
+  /** 'none': 待機者なし（今参加すると待つ可能性がある）。'available': 相手が待機中（すぐ始められそう）。 */
+  presence: QueueStatusPresence;
+}
+
+const QUEUE_STATUS_RESPONSE_KEYS = ['type', 'presence'] as const;
+
+export function parseQueueStatusResponse(value: unknown): QueueStatusResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, QUEUE_STATUS_RESPONSE_KEYS, QUEUE_STATUS_RESPONSE_KEYS) ||
+    value.type !== 'queueStatus' ||
+    typeof value.presence !== 'string' ||
+    !(QUEUE_STATUS_PRESENCES as readonly string[]).includes(value.presence)
+  ) {
+    return null;
+  }
+  return { type: 'queueStatus', presence: value.presence as QueueStatusPresence };
+}

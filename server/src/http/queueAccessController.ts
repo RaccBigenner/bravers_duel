@@ -1,4 +1,4 @@
-import { parseQueueResponse } from '@bravers/protocol';
+import { parseQueueResponse, parseQueueStatusResponse } from '@bravers/protocol';
 import {
   clearOpaqueCookie,
   parseOpaqueCookie,
@@ -25,6 +25,7 @@ import {
   type QueueBindings,
   type QueueCoordinatorPort,
   type QueueJoinResult,
+  type QueueStatusResult,
 } from '../queue/queueDurableObject';
 import {
   AuthRequestError,
@@ -34,13 +35,15 @@ import {
 } from './authRequest';
 
 /**
- * OLG-402: クイック対戦の待ち行列のHTTP入口。`roomAccessController.ts`/
+ * OLG-402/OLG-403: クイック対戦の待ち行列のHTTP入口。`roomAccessController.ts`/
  * `duelSpaceAccessController.ts`と同じ形（dependency injection・exact validators・
- * fail-closed）に揃える。両pathともPOST限定（副作用を持つためCSRF対策検証を通す）。
+ * fail-closed）に揃える。全pathともPOST限定（join/cancelは副作用を持つためCSRF対策検証を
+ * 通す必要があり、statusは読み取り専用だが同じ検証経路に揃えるためPOSTに統一する）。
  */
 
 const JOIN_PATH = '/queue/join';
 const CANCEL_PATH = '/queue/cancel';
+const STATUS_PATH = '/queue/status';
 
 export interface QueueAccessBindings extends SessionRuntimeBindings, QueueBindings {}
 
@@ -119,9 +122,14 @@ function joinResultBody(result: QueueJoinResult): Record<string, unknown> {
   return { type: 'queue', state: 'waiting', matchId: null, seat: null };
 }
 
-function route(pathname: string): { kind: 'join' | 'cancel' } | null {
+function statusResultBody(result: QueueStatusResult): Record<string, unknown> {
+  return { type: 'queueStatus', presence: result.presence };
+}
+
+function route(pathname: string): { kind: 'join' | 'cancel' | 'status' } | null {
   if (pathname === JOIN_PATH) return { kind: 'join' };
   if (pathname === CANCEL_PATH) return { kind: 'cancel' };
+  if (pathname === STATUS_PATH) return { kind: 'status' };
   return null;
 }
 
@@ -159,6 +167,12 @@ export function createQueueAccessRequestHandler(
       if (matched.kind === 'cancel') {
         await stub.cancel(actionInput(principal));
         return new Response(null, { status: 204, headers: responseHeaders() });
+      }
+
+      if (matched.kind === 'status') {
+        const result = await stub.status(actionInput(principal));
+        const parsed = parseQueueStatusResponse(statusResultBody(result));
+        return parsed ? queueJson(parsed, 200) : unavailable();
       }
 
       const result = await stub.join(actionInput(principal));
