@@ -10,6 +10,7 @@ export function Home({
   onRoomLobby,
   onDuelSpace,
   onQuickMatch,
+  onSupport,
   recovery,
 }: {
   onBattle: () => void;
@@ -17,6 +18,7 @@ export function Home({
   onRoomLobby: () => void;
   onDuelSpace: () => void;
   onQuickMatch: () => void;
+  onSupport: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -64,6 +66,9 @@ export function Home({
           </button>
           <button className="big-btn secondary" onClick={onGallery}>
             カード一覧
+          </button>
+          <button className="big-btn secondary" onClick={onSupport}>
+            お問い合わせ・ご意見
           </button>
         </div>
         <p className="home-note">
