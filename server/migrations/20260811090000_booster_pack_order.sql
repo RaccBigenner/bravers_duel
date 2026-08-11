@@ -28,6 +28,21 @@ alter table public.pack_pity_counter enable row level security;
 revoke all on table public.pack_pity_counter from public, anon, authenticated, service_role;
 grant select on table public.pack_pity_counter to service_role;
 
+-- PostgreSQLのCHECK制約は式の中にサブクエリ(select ... from ...)を直接書けない
+-- ("cannot use subquery in check constraint")。配列の各要素を検査するには関数へ包む必要がある
+-- (関数呼び出し自体は制約式としては単なる関数呼び出しであり、中身がsubqueryでも許可される)。
+create or replace function public.pack_order_valid_printing_ids(ids text[])
+returns boolean
+language sql
+immutable
+as $$
+  select ids is null or coalesce(
+    bool_and(printing_id ~ '^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$'),
+    true
+  )
+  from unnest(ids) as printing_id;
+$$;
+
 create table public.pack_order (
   reference_id text primary key,
   account_id uuid not null references public.account (account_id),
@@ -65,11 +80,7 @@ create table public.pack_order (
     )
   ),
   constraint pack_order_drawn_printing_ids_format check (
-    drawn_printing_ids is null
-    or (
-      select bool_and(printing_id ~ '^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$')
-      from unnest(drawn_printing_ids) as printing_id
-    )
+    public.pack_order_valid_printing_ids(drawn_printing_ids)
   )
 );
 
