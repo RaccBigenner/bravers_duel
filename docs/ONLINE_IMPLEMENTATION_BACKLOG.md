@@ -1125,6 +1125,14 @@ P1 exit:
 | USR | 360 BP | 80 BP | 2 |
 | LSR | 480 BP | 110 BP | 1 |
 
+進捗(2026-08-12): SYSTEM_SEED batch承認(理由/承認者必須・期間別hard cap判定)とSELLABLE⇔ARCHIVE
+振り分け(2倍超過分を新しい個体から優先archive、不足分をARCHIVEの古い個体から復帰)の純粋ロジックを
+`engine/src/npcBuyback.ts`の`planSystemSeedBatch`/`planDailyStockAdjustment`として実装、
+24 testsで検査済み(`engine/test/npcBuyback.test.ts`)。残作業: card_instance migration側の
+state（`SYSTEM_STOCK`のSELLABLE/ARCHIVE区分）・admin_audit_logへの記録・毎日04:00 JSTの
+restock cronジョブ・SYSTEM_SEED実行の管理画面/CLI導線。hard cap自体の具体的な数値(何個体/何日)は
+まだracc決定事項として残っている(呼び出し側が`hardCapPerWindow`を渡す設計にして先送りした)。
+
 ### OLG-210 atomic quote/order
 
 - 購入quoteは`printingId`、単価、数量、観測時在庫数、期限、価格versionを返すが、
