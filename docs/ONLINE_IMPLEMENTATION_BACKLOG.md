@@ -1128,10 +1128,24 @@ P1 exit:
 進捗(2026-08-12): SYSTEM_SEED batch承認(理由/承認者必須・期間別hard cap判定)とSELLABLE⇔ARCHIVE
 振り分け(2倍超過分を新しい個体から優先archive、不足分をARCHIVEの古い個体から復帰)の純粋ロジックを
 `engine/src/npcBuyback.ts`の`planSystemSeedBatch`/`planDailyStockAdjustment`として実装、
-24 testsで検査済み(`engine/test/npcBuyback.test.ts`)。残作業: card_instance migration側の
-state（`SYSTEM_STOCK`のSELLABLE/ARCHIVE区分）・admin_audit_logへの記録・毎日04:00 JSTの
-restock cronジョブ・SYSTEM_SEED実行の管理画面/CLI導線。hard cap自体の具体的な数値(何個体/何日)は
-まだracc決定事項として残っている(呼び出し側が`hardCapPerWindow`を渡す設計にして先送りした)。
+24 testsで検査済み(`engine/test/npcBuyback.test.ts`)。card_instance migration側のstate
+（`card_instance.state`に`SYSTEM_STOCK_ARCHIVE`を追加、`issue_card_instance`/`transfer_card_instance`を
+create or replaceで対応）と、汎用の運営監査ログ`admin_audit_log`テーブル+`record_admin_audit_log`RPC
+(`server/migrations/20260812110000_npc_stock_seed_archive.sql`)も実装済み(pgTAP検証は
+`server/test/db/npc_stock_seed_archive.test.sql`に用意、静的検査は`test:online-schema`に配線)。
+
+続けて、この計画をDBへ反映する薄い配線層`server/src/ledger/npcStockOps.ts`の
+`runSystemSeedBatch`/`runDailyStockAdjustment`を実装(`batchId`から決定的instance_idを導くため
+同じbatchIdの再送は同じ個体に収束する。日次振り分けは移動対象が0件なら監査ログを残さず、
+`transferCardInstance`が`state_mismatch`を返した個体は`failed`に積んで処理を続行する)、
+7 testsで検査済み(`server/test/npcStockOps.test.ts`)。npm test全緑(server572/engine291)。
+
+残作業: 毎日04:00 JSTのrestock cronジョブ(Cloudflare Workers Cron Triggers、
+このworkerにはまだ`scheduled()`ハンドラ自体が無い)・SYSTEM_SEED実行の管理画面/CLI導線
+(運営認証の設計が未着手)。hard cap自体の具体的な数値(何個体/何日)はまだracc決定事項として
+残っている(呼び出し側が`hardCapPerWindow`を渡す設計にして先送りした)。この2点はDBへ実際に
+書き込む前の運用判断(誰が・いつ・いくつ)が必要なため、コード側の土台(このファイル一式)を
+先に固めてここで止めた。
 
 ### OLG-210 atomic quote/order
 

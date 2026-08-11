@@ -54,6 +54,9 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async buyCardInstanceFromNpc() {
       throw new Error('buyCardInstanceFromNpc not stubbed');
     },
+    async recordAdminAuditLog() {
+      throw new Error('recordAdminAuditLog not stubbed');
+    },
     ...overrides,
   };
 }
