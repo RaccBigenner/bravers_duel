@@ -8,11 +8,13 @@ export function Home({
   onBattle,
   onGallery,
   onRoomLobby,
+  onDuelSpace,
   recovery,
 }: {
   onBattle: () => void;
   onGallery: () => void;
   onRoomLobby: () => void;
+  onDuelSpace: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -42,6 +44,10 @@ export function Home({
           <button className="big-btn primary" onClick={onBattle}>
             バトル
             <span className="btn-note">CPUと対戦</span>
+          </button>
+          <button className="big-btn secondary" onClick={onDuelSpace}>
+            デュエルスペース
+            <span className="btn-note">NPC・プレイヤーと対戦（開発中）</span>
           </button>
           <button className="big-btn secondary" onClick={onRoomLobby}>
             友達と対戦

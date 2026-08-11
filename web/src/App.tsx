@@ -8,6 +8,7 @@ import { BattleLogPage } from './pages/BattleLog';
 import { DeckBuilder, type CustomDeck } from './pages/DeckBuilder';
 import { DeckSelect } from './pages/DeckSelect';
 import { Gallery } from './pages/Gallery';
+import { DuelSpace } from './pages/DuelSpace';
 import { Home } from './pages/Home';
 import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
@@ -16,6 +17,7 @@ import { RecoveryBanner } from './online/RecoveryBanner';
 import { resolveOnlineLocale } from './online/recoveryMessages';
 import { useMatchRecovery } from './online/useMatchRecovery';
 import { createBrowserRoomTransport } from './online/roomTransport';
+import { createBrowserDuelSpaceTransport } from './online/duelSpaceTransport';
 import { ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
@@ -35,6 +37,7 @@ type View =
   | { name: 'builder' }
   | { name: 'battle'; setup: BattleSetup; nonce: number }
   | { name: 'onlineBattle' }
+  | { name: 'duelSpace' }
   | { name: 'roomLobby'; initialCode: string | null }
   | { name: 'sharedLog'; log: SharedLog };
 
@@ -44,6 +47,8 @@ export function App() {
   const recovery = useMatchRecovery();
   const roomTransportRef = useRef<ReturnType<typeof createBrowserRoomTransport>>();
   if (!roomTransportRef.current) roomTransportRef.current = createBrowserRoomTransport();
+  const duelSpaceTransportRef = useRef<ReturnType<typeof createBrowserDuelSpaceTransport>>();
+  if (!duelSpaceTransportRef.current) duelSpaceTransportRef.current = createBrowserDuelSpaceTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -106,6 +111,7 @@ export function App() {
           onBattle={() => setView({ name: 'deckSelect' })}
           onGallery={() => setView({ name: 'gallery' })}
           onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
+          onDuelSpace={() => setView({ name: 'duelSpace' })}
           recovery={recoveryBanner}
         />
       );
@@ -180,6 +186,7 @@ export function App() {
             onBattle={() => setView({ name: 'deckSelect' })}
             onGallery={() => setView({ name: 'gallery' })}
             onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
+            onDuelSpace={() => setView({ name: 'duelSpace' })}
             recovery={recoveryBanner}
           />
         );
@@ -213,6 +220,19 @@ export function App() {
             // 301が入ったらここでmatchIdを使い実際の対戦画面へ遷移する。
             logEvent('room_ready', { matchId, viewerSeat });
           }}
+          onExit={() => setView({ name: 'home' })}
+        />
+      );
+    case 'duelSpace':
+      return (
+        <DuelSpace
+          transport={duelSpaceTransportRef.current}
+          onStartNpcBattle={() =>
+            recovery.controller.startNpc().then((ready) => {
+              if (ready) setView({ name: 'onlineBattle' });
+              return ready;
+            })
+          }
           onExit={() => setView({ name: 'home' })}
         />
       );
