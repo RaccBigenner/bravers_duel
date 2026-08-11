@@ -6,13 +6,18 @@ import { excludeForPlayer, rollEnemy } from './randomEnemy';
 import { Battle } from './pages/Battle';
 import { BattleLogPage } from './pages/BattleLog';
 import { DeckBuilder, type CustomDeck } from './pages/DeckBuilder';
+import { DeckDraft } from './pages/DeckDraft';
 import { DeckSelect } from './pages/DeckSelect';
 import { Gallery } from './pages/Gallery';
 import { DuelSpace } from './pages/DuelSpace';
 import { Home } from './pages/Home';
+import { MyDecks } from './pages/MyDecks';
 import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
+import { StarterSelect } from './pages/StarterSelect';
+import type { SavedDeckSummary } from './online/deckTransport';
+import { SupportForm } from './pages/SupportForm';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { StatusBanner } from './online/StatusBanner';
@@ -23,6 +28,7 @@ import { createBrowserRoomTransport } from './online/roomTransport';
 import { createBrowserDuelSpaceTransport } from './online/duelSpaceTransport';
 import { createBrowserQueueTransport } from './online/queueTransport';
 import { createBrowserStatusTransport } from './online/statusTransport';
+import { createBrowserSupportTicketTransport } from './online/supportTicketTransport';
 import { ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
@@ -45,6 +51,10 @@ type View =
   | { name: 'duelSpace' }
   | { name: 'roomLobby'; initialCode: string | null }
   | { name: 'quickMatch' }
+  | { name: 'starterSelect' }
+  | { name: 'myDecks' }
+  | { name: 'deckDraft'; editing: SavedDeckSummary | null }
+  | { name: 'support' }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
@@ -60,6 +70,8 @@ export function App() {
   const statusTransportRef = useRef<ReturnType<typeof createBrowserStatusTransport>>();
   if (!statusTransportRef.current) statusTransportRef.current = createBrowserStatusTransport();
   const serviceStatus = useServiceStatus(statusTransportRef.current);
+  const supportTransportRef = useRef<ReturnType<typeof createBrowserSupportTicketTransport>>();
+  if (!supportTransportRef.current) supportTransportRef.current = createBrowserSupportTicketTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -125,12 +137,33 @@ export function App() {
             onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
             onDuelSpace={() => setView({ name: 'duelSpace' })}
             onQuickMatch={() => setView({ name: 'quickMatch' })}
+            onStarterSelect={() => setView({ name: 'starterSelect' })}
+            onMyDecks={() => setView({ name: 'myDecks' })}
+            onSupport={() => setView({ name: 'support' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
         );
       case 'gallery':
         return <Gallery onBack={() => setView({ name: 'home' })} />;
+      case 'starterSelect':
+        return <StarterSelect onBack={() => setView({ name: 'home' })} />;
+      case 'myDecks':
+        return (
+          <MyDecks
+            onBack={() => setView({ name: 'home' })}
+            onCreateNew={() => setView({ name: 'deckDraft', editing: null })}
+            onEdit={(deck) => setView({ name: 'deckDraft', editing: deck })}
+          />
+        );
+      case 'deckDraft':
+        return (
+          <DeckDraft
+            existing={view.editing}
+            onBack={() => setView({ name: 'myDecks' })}
+            onSaved={() => setView({ name: 'myDecks' })}
+          />
+        );
       case 'deckSelect':
         return (
           <DeckSelect
@@ -202,6 +235,7 @@ export function App() {
               onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
               onDuelSpace={() => setView({ name: 'duelSpace' })}
               onQuickMatch={() => setView({ name: 'quickMatch' })}
+              onSupport={() => setView({ name: 'support' })}
               recovery={recoveryBanner}
               disabledFeatures={serviceStatus.disabledFeatures}
             />
@@ -261,6 +295,13 @@ export function App() {
               // （seat token発行〜WS接続）はRoomLobbyと同じく別増分の責務。記録のみ。
               logEvent('queue_matched', { matchId, seat });
             }}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'support':
+        return (
+          <SupportForm
+            transport={supportTransportRef.current}
             onExit={() => setView({ name: 'home' })}
           />
         );

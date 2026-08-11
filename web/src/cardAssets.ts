@@ -1,7 +1,8 @@
 /**
  * カードデザイン用の素材マッピング（旧プロトタイプの card_widget.dart を移植）
  */
-import type { Card, Rarity } from '@bravers/engine';
+import type { Attribute, Card, CharacterCard, Rarity } from '@bravers/engine';
+import { RARITIES } from '@bravers/engine';
 import kiraTexture from './assets/kira_diamond.webp';
 
 /**
@@ -92,6 +93,45 @@ export function valueTypeLabel(valueType: string): string {
 /** 画像が全面に敷かれるレアリティ（キャラクター用） */
 export function isFullArt(rarity: Rarity): boolean {
   return rarity === 'USR' || rarity === 'SSR' || rarity === 'LSR';
+}
+
+// ---- 属性 → 装飾色（デッキ箱の縁・帯などカード絵に紐づく演出用） -------------
+
+/** 属性ごとの装飾色（濃淡2色）。カード絵の配色と同じ扱いなので、UI共通パレットとは別に決めてよい */
+const ATTRIBUTE_COLOR: Record<Attribute, readonly [string, string]> = {
+  斬: ['#e0555a', '#7a2226'],
+  突: ['#5a78e0', '#22307a'],
+  打: ['#e0a35a', '#7a521f'],
+  射: ['#5ac97a', '#1f6b3a'],
+  飛: ['#5ac9c9', '#1f6b6b'],
+  炎: ['#ff7a3a', '#8a2e0f'],
+  氷: ['#5ecbf2', '#1a5878'],
+  雷: ['#e0c840', '#7a6512'],
+  風: ['#78d9a8', '#1f6b4b'],
+  土: ['#b4834a', '#5f421f'],
+  木: ['#7ac25a', '#33611f'],
+  聖: ['#e8d08a', '#7a672f'],
+  闇: ['#8a5ad0', '#3a1f6b'],
+  竜: ['#c04a4a', '#5a1a1a'],
+  獣: ['#c98a4a', '#5f3a17'],
+  補: ['#4ac9b0', '#1a6b5a'],
+  守: ['#7a8bb0', '#33415f'],
+};
+
+/** 属性→装飾色（[明, 暗]）。未知の属性・属性なしは既定のグレー系を返す */
+export function attributeColor(attribute: Attribute | undefined): readonly [string, string] {
+  if (attribute && attribute in ATTRIBUTE_COLOR) return ATTRIBUTE_COLOR[attribute];
+  return ['#8a93b0', '#3a4058'];
+}
+
+/** カード群の中から「表紙」に使う1枚を選ぶ（キャラクターの中で最もレアリティが高いもの） */
+export function pickCoverCharacter(cards: Card[]): CharacterCard | null {
+  let best: CharacterCard | null = null;
+  for (const card of cards) {
+    if (card.type !== 'character') continue;
+    if (!best || RARITIES.indexOf(card.rarity) > RARITIES.indexOf(best.rarity)) best = card;
+  }
+  return best;
 }
 
 // ---- キラ（ホロ）加工 ------------------------------------------------------

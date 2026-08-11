@@ -127,6 +127,7 @@ export function RecoveryPreview({ mode }: { mode: 'offer' | 'playing' }) {
       onRoomLobby={() => undefined}
       onDuelSpace={() => undefined}
       onQuickMatch={() => undefined}
+      onSupport={() => undefined}
       recovery={(
         <RecoveryBanner
           snapshot={{
