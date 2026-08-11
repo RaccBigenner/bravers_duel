@@ -58,6 +58,31 @@ export function validateSafeAuthRequest(request: Request, appOrigin: string): vo
   if (request.method !== 'GET') rejectRequest();
 }
 
+/**
+ * OAuth/OIDC callbackはprovider(Google/LINE)ドメインからのtop-level navigationで届くため、
+ * Sec-Fetch-Site: same-originや固定custom headerは送られない（cross-site由来のredirectは
+ * どちらも送れない）。ここではorigin/method/URLの形だけを見て、CSRF対策はOAuth標準どおり
+ * `state`パラメータの照合（呼び出し側でHMAC digest突合・単一使用・TTL）に委ねる。
+ */
+export function validateAuthCallbackRequest(request: Request, appOrigin: string): URL {
+  let target: URL;
+  try {
+    target = new URL(request.url);
+  } catch {
+    rejectRequest();
+  }
+  if (
+    target.origin !== appOrigin ||
+    target.username !== '' ||
+    target.password !== '' ||
+    target.hash !== '' ||
+    request.method !== 'GET'
+  ) {
+    rejectRequest();
+  }
+  return target;
+}
+
 /** Browser WebSocketはcustom headerを設定できないため、exact Originを必須にする。 */
 export function validateWebSocketAuthRequest(
   request: Request,

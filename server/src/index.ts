@@ -1,5 +1,6 @@
 import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
+import { handleIdentityLinkRequest } from './http/identityLinkController';
 import { handleCollectionRequest } from './http/collectionController';
 import { handleDeckRequest } from './http/deckController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
@@ -90,6 +91,9 @@ export default {
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;
+
+    const identityLinkResponse = await handleIdentityLinkRequest(request, env);
+    if (identityLinkResponse) return identityLinkResponse;
 
     return json({ error: 'NOT_FOUND' }, { status: 404 });
   },
