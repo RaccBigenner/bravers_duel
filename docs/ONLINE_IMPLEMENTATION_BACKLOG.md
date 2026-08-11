@@ -1192,7 +1192,15 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 ## 7. Milestone P3: ルームPvP
 
 - OLG-300 招待URL/6文字code
-- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema
+- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema。
+  RoomCoordinatorDO.markReadyが両者揃った回（以後の再送も含め冪等に）`battleStart`材料
+  （両principal/seed/decks）を返し、`roomAccessController.ts`の`/rooms/:code/ready`が
+  それをそのまま`MatchDO.startPvpBattle`へ橋渡しする配線まで実装済み（deckはclientから
+  自seat分だけ受け取る、他seatの代理送信は不可）。Web側もApp.tsx→RoomLobby→
+  recoveryMachine.connectRoomMatchでroom.state==='starting'から実際のWS接続まで配線済み
+  （reload後の再発見はpvpMatchHint.ts）。deck自体は専用の選択UIがまだ無く、
+  customDeck（DeckBuilder）があればそれを、無ければsampleArchetypeDecksの先頭を暫定で
+  使う（どのデッキを持ち込むか選ぶUIは別増分）。
 - OLG-302 2 seat / 2端末でOLG-124 projection契約を再検証する漏洩検査
 - OLG-303 clock（標準/ゆっくりpreset・設計: 4.3）/reconnect/複数タブ
 - OLG-304 共通BPと同一ペア逓減

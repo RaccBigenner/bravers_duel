@@ -1,8 +1,11 @@
 import { parseMatchId, type RoomResponse, type RoomSeatId } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RoomLobby } from '../src/pages/RoomLobby';
 import { RoomTransportError, type RoomTransport } from '../src/online/roomTransport';
+
+const TEST_DECK: DeckList = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
 
 function room(overrides: Partial<RoomResponse['room']> = {}, viewerSeat: RoomSeatId = 'host'): RoomResponse {
   return {
@@ -21,7 +24,7 @@ function room(overrides: Partial<RoomResponse['room']> = {}, viewerSeat: RoomSea
 class FakeRoomTransport implements RoomTransport {
   createRoomImpl: () => Promise<RoomResponse> = async () => room();
   joinRoomImpl: (code: string) => Promise<RoomResponse> = async () => room({}, 'guest');
-  markReadyImpl: (code: string) => Promise<RoomResponse> = async () => room({ hostReady: true, state: 'waiting_for_ready' });
+  markReadyImpl: (code: string, deck: DeckList) => Promise<RoomResponse> = async () => room({ hostReady: true, state: 'waiting_for_ready' });
   roomStateImpl: (code: string) => Promise<RoomResponse> = async () => room();
   calls: { createRoom: number; joinRoom: string[]; markReady: string[]; roomState: string[] } = {
     createRoom: 0,
@@ -31,7 +34,7 @@ class FakeRoomTransport implements RoomTransport {
   };
   createRoom(): Promise<RoomResponse> { this.calls.createRoom += 1; return this.createRoomImpl(); }
   joinRoom(code: string): Promise<RoomResponse> { this.calls.joinRoom.push(code); return this.joinRoomImpl(code); }
-  markReady(code: string): Promise<RoomResponse> { this.calls.markReady.push(code); return this.markReadyImpl(code); }
+  markReady(code: string, deck: DeckList): Promise<RoomResponse> { this.calls.markReady.push(code); return this.markReadyImpl(code, deck); }
   roomState(code: string): Promise<RoomResponse> { this.calls.roomState.push(code); return this.roomStateImpl(code); }
 }
 
@@ -70,7 +73,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
     const transport = new FakeRoomTransport();
     act(() => {
       renderer = create(
-        <RoomLobby transport={transport} onRoomReady={() => undefined} onExit={() => undefined} />,
+        <RoomLobby transport={transport} deck={TEST_DECK} onRoomReady={() => undefined} onExit={() => undefined} />,
       );
     });
     expect(() => button(renderer!, 'ルームを作る')).not.toThrow();
@@ -81,7 +84,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
     const transport = new FakeRoomTransport();
     act(() => {
       renderer = create(
-        <RoomLobby transport={transport} onRoomReady={() => undefined} onExit={() => undefined} />,
+        <RoomLobby transport={transport} deck={TEST_DECK} onRoomReady={() => undefined} onExit={() => undefined} />,
       );
     });
     act(() => { button(renderer!, 'ルームを作る').props.onClick(); });
@@ -98,6 +101,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
       renderer = create(
         <RoomLobby
           transport={transport}
+          deck={TEST_DECK}
           initialCode="ZZZZZZ"
           onRoomReady={() => undefined}
           onExit={() => undefined}
@@ -114,7 +118,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
     const transport = new FakeRoomTransport();
     act(() => {
       renderer = create(
-        <RoomLobby transport={transport} onRoomReady={() => undefined} onExit={() => undefined} />,
+        <RoomLobby transport={transport} deck={TEST_DECK} onRoomReady={() => undefined} onExit={() => undefined} />,
       );
     });
     act(() => { button(renderer!, 'ルームを作る').props.onClick(); });
@@ -140,6 +144,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
       renderer = create(
         <RoomLobby
           transport={transport}
+          deck={TEST_DECK}
           pollIntervalMs={1_000}
           onRoomReady={() => undefined}
           onExit={() => undefined}
@@ -168,6 +173,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
       renderer = create(
         <RoomLobby
           transport={transport}
+          deck={TEST_DECK}
           pollIntervalMs={1_000}
           onRoomReady={onRoomReady}
           onExit={() => undefined}
@@ -190,6 +196,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
       renderer = create(
         <RoomLobby
           transport={transport}
+          deck={TEST_DECK}
           pollIntervalMs={1_000}
           onRoomReady={() => undefined}
           onExit={() => undefined}
@@ -207,7 +214,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
     transport.joinRoomImpl = async () => { throw new RoomTransportError('ROOM_FULL', 409); };
     act(() => {
       renderer = create(
-        <RoomLobby transport={transport} initialCode="AAAAAA" onRoomReady={() => undefined} onExit={() => undefined} />,
+        <RoomLobby transport={transport} deck={TEST_DECK} initialCode="AAAAAA" onRoomReady={() => undefined} onExit={() => undefined} />,
       );
     });
     act(() => { button(renderer!, 'コードで参加する').props.onClick(); });
