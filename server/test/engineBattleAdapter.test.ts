@@ -15,6 +15,7 @@ import {
   parseMatchId,
   parseMatchPlayerProjection,
   parseMatchRevision,
+  parseMatchSpectatorProjection,
   type BattleCardId,
   type MatchAction,
 } from '@bravers/protocol';
@@ -25,6 +26,7 @@ import {
   HUMAN_PLAYER,
   NPC_PLAYER,
   createPlayerBattleProjection,
+  createSpectatorBattleProjection,
   g1NpcBattleInput,
   matchActionFromEngineAction,
   parseMatchAction,
@@ -897,6 +899,132 @@ describe('OLG-121 engine battle adapter', () => {
       terminal: { state: 'cancelled', winner: null, reason: 'server_cancelled' },
     });
     expect(cancelledProjection.legalActions).toEqual([]);
+    expect(adapter.authoritativeSnapshot()).toEqual(authoritativeBefore);
+  });
+
+  it('OLG-305 観戦者projectionは両者handをhidden化しbattleCardIdを一切出さない', () => {
+    const adapter = EngineBattleAdapter.create(g1NpcBattleInput(23), sequentialBattleCardIds());
+    const authoritativeBefore = adapter.authoritativeSnapshot();
+    const checkpoint = adapter.authoritativeCheckpoint();
+    const matchId = parseMatchId('spectator-projection-test');
+    const revision = parseMatchRevision(adapter.commandRevision());
+    if (!matchId || revision === null) throw new Error('Expected projection metadata');
+
+    const projection = createSpectatorBattleProjection(checkpoint, {
+      matchId,
+      revision,
+      eventSequence: checkpoint.stepCount,
+      contentVersion: authoritativeBefore.header.contentVersion,
+      formatVersionId: authoritativeBefore.header.formatVersionId,
+      terminal: null,
+    });
+    expect(parseMatchSpectatorProjection(projection)).toEqual(projection);
+    // 相手だけでなく自分側の座席という概念自体が無いため、両者のhandが常にhidden。
+    expect(projection.players[0].hand).toEqual({
+      visibility: 'hidden',
+      count: checkpoint.battleCards.players[0].hand.length,
+    });
+    expect(projection.players[1].hand).toEqual({
+      visibility: 'hidden',
+      count: checkpoint.battleCards.players[1].hand.length,
+    });
+    const encoded = JSON.stringify(projection);
+    expect(encoded).not.toContain('battleCardId');
+    expect(encoded).not.toContain('viewerSeat');
+    expect(encoded).not.toContain('legalActions');
+    for (const player of [0, 1] as const) {
+      for (const card of [
+        ...checkpoint.battleCards.players[player].hand,
+        ...checkpoint.battleCards.players[player].deck,
+        ...checkpoint.battleCards.players[player].ap,
+      ]) {
+        expect(encoded).not.toContain(card.battleCardId);
+      }
+    }
+    const hiddenCanaryCheckpoint = structuredClone(checkpoint);
+    for (const player of [0, 1] as const) {
+      if (hiddenCanaryCheckpoint.battleCards.players[player].ap.length === 0) {
+        const stateCard = hiddenCanaryCheckpoint.state.players[player].deck.pop();
+        const identity = hiddenCanaryCheckpoint.battleCards.players[player].deck.pop();
+        if (!stateCard || !identity || stateCard !== identity.printingId) {
+          throw new Error('Expected movable hidden AP fixture');
+        }
+        hiddenCanaryCheckpoint.state.players[player].ap.push(stateCard);
+        hiddenCanaryCheckpoint.battleCards.players[player].ap.push(identity);
+      }
+    }
+    const hiddenZones = ([0, 1] as const).flatMap((player) => [
+      {
+        identities: hiddenCanaryCheckpoint.battleCards.players[player].hand,
+        printingIds: hiddenCanaryCheckpoint.state.players[player].hand,
+      },
+      {
+        identities: hiddenCanaryCheckpoint.battleCards.players[player].deck,
+        printingIds: hiddenCanaryCheckpoint.state.players[player].deck,
+      },
+      {
+        identities: hiddenCanaryCheckpoint.battleCards.players[player].ap,
+        printingIds: hiddenCanaryCheckpoint.state.players[player].ap,
+      },
+    ]);
+    const hiddenCanaries = hiddenZones.map((zone, index) => {
+      const card = zone.identities[0];
+      if (!card) throw new Error('Expected hidden card fixture');
+      const battleCardId = parsedId(`bc_${(0xdddd - index).toString(16).padStart(32, '0')}`);
+      const printingId = `SECRET-SPECTATOR-HIDDEN-${index}`;
+      card.battleCardId = battleCardId;
+      card.printingId = printingId;
+      zone.printingIds[0] = printingId;
+      return { battleCardId, printingId };
+    });
+    const hiddenCanaryProjection = createSpectatorBattleProjection(hiddenCanaryCheckpoint, {
+      matchId,
+      revision,
+      eventSequence: hiddenCanaryCheckpoint.stepCount,
+      contentVersion: authoritativeBefore.header.contentVersion,
+      formatVersionId: authoritativeBefore.header.formatVersionId,
+      terminal: { state: 'cancelled', winner: null, reason: 'server_cancelled' },
+    });
+    const hiddenCanaryEncoded = JSON.stringify(hiddenCanaryProjection);
+    for (const canary of hiddenCanaries) {
+      expect(hiddenCanaryEncoded).not.toContain(canary.battleCardId);
+      expect(hiddenCanaryEncoded).not.toContain(canary.printingId);
+    }
+    for (const forbiddenKey of [
+      'seed',
+      'rngState',
+      'header',
+      'stateHash',
+      'identityHash',
+      'steps',
+      'events',
+      'lifecycle',
+      'assignmentVersion',
+      'instanceId',
+      'battleCards',
+      'log',
+      'effectDepth',
+      'viewerSeat',
+      'viewerPlayer',
+      'legalActions',
+    ]) {
+      expect(encoded).not.toContain(`"${forbiddenKey}"`);
+    }
+    const driftedCheckpoint = structuredClone(checkpoint);
+    const driftedHiddenCard = driftedCheckpoint.battleCards.players[1].hand[0];
+    if (!driftedHiddenCard) throw new Error('Expected hidden drift fixture');
+    driftedHiddenCard.printingId = 'SECRET-SPECTATOR-LEDGER-DRIFT';
+    expectAdapterError(
+      () => createSpectatorBattleProjection(driftedCheckpoint, {
+        matchId,
+        revision,
+        eventSequence: driftedCheckpoint.stepCount,
+        contentVersion: authoritativeBefore.header.contentVersion,
+        formatVersionId: authoritativeBefore.header.formatVersionId,
+        terminal: null,
+      }),
+      'BATTLE_IDENTITY_INVALID',
+    );
     expect(adapter.authoritativeSnapshot()).toEqual(authoritativeBefore);
   });
 
