@@ -37,6 +37,28 @@ describe('OLG-205 ShopOrderStorage', () => {
     expect(storage.readPending()).toEqual(order);
   });
 
+  it('書いたものをそのまま読み戻せる(npc-market-buy)', () => {
+    const storage = new ShopOrderStorage(new MemoryStorage());
+    const order: PendingShopOrder = {
+      kind: 'npc-market-buy',
+      idempotencyKey: 'buy-1',
+      printingId: '1-C001-XYZ',
+    };
+    storage.writePending(order);
+    expect(storage.readPending()).toEqual(order);
+  });
+
+  it('書いたものをそのまま読み戻せる(npc-buyback-sell)', () => {
+    const storage = new ShopOrderStorage(new MemoryStorage());
+    const order: PendingShopOrder = {
+      kind: 'npc-buyback-sell',
+      idempotencyKey: 'sell-1',
+      printingId: '1-C001-XYZ',
+    };
+    storage.writePending(order);
+    expect(storage.readPending()).toEqual(order);
+  });
+
   it('何も書かれていなければnull', () => {
     const storage = new ShopOrderStorage(new MemoryStorage());
     expect(storage.readPending()).toBeNull();
@@ -70,6 +92,18 @@ describe('OLG-205 ShopOrderStorage', () => {
     expect(storage.readPending()).toBeNull();
 
     memory.setItem(key, JSON.stringify({ kind: 'unknown-kind' }));
+    expect(storage.readPending()).toBeNull();
+
+    memory.setItem(
+      key,
+      JSON.stringify({ kind: 'npc-market-buy', idempotencyKey: 'ok', printingId: 'not-a-printing-id' }),
+    );
+    expect(storage.readPending()).toBeNull();
+
+    memory.setItem(
+      key,
+      JSON.stringify({ kind: 'npc-buyback-sell', idempotencyKey: 'ok', printingId: '1-C001-XYZ', extra: 1 }),
+    );
     expect(storage.readPending()).toBeNull();
   });
 

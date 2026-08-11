@@ -15,6 +15,7 @@ import { MyDecks } from './pages/MyDecks';
 import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
+import { Shop } from './pages/Shop';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
@@ -54,6 +55,7 @@ type View =
   | { name: 'starterSelect' }
   | { name: 'myDecks' }
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
+  | { name: 'shop' }
   | { name: 'support' }
   | { name: 'sharedLog'; log: SharedLog };
 
@@ -144,6 +146,7 @@ export function App() {
             onQuickMatch={() => setView({ name: 'quickMatch' })}
             onStarterSelect={() => setView({ name: 'starterSelect' })}
             onMyDecks={() => setView({ name: 'myDecks' })}
+            onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
@@ -169,6 +172,8 @@ export function App() {
             onSaved={() => setView({ name: 'myDecks' })}
           />
         );
+      case 'shop':
+        return <Shop onBack={() => setView({ name: 'home' })} />;
       case 'deckSelect':
         return (
           <DeckSelect
