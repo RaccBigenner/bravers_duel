@@ -158,8 +158,10 @@ networkなしのcontainerへmountする。WIP checkout全体や資格情報はmo
 下の「3本とも有効期限つき」の運用（切れてもWIPを保全し同じ最小権限で差し替えるだけ）と両立する。
 次回ローテーション目安は発行日+90日（今回発行なら2026-11月上旬ごろ）。
 
-旧 `GITHUB_TOKEN` は2026-07-25発行・30日期限（2026-08-24ごろ）だが、
-両リポwrite権限を1本に持つ旧構成なので、新しい3本へ移行後にrevokeする。
+旧 `GITHUB_TOKEN` は2026-07-25発行・30日期限（2026-08-24ごろ）だったが、
+両リポwrite権限を1本に持つ旧構成だったため、新しい3本への移行後の2026-08-11に
+GitHub側でrevoke・Cloudflare Secretも削除済み。設定値とrevoke履歴は
+[`TOKEN_LEDGER.md`](TOKEN_LEDGER.md)を見る。
 
 ### 更新のしかた
 
@@ -269,10 +271,9 @@ Web UIでの設定（上記手順2の旧版）は、CLIが何らかの理由で�
 出ていないか）を同じ手順で確認し、値が残っていれば別の文字列を一度コピーして上書きする
 （上の手順7参照）。
 
-なお現在デプロイ済みのSecretは`GITHUB_TOKEN`（旧単一トークン方式の名残）のみで、
-コード（`admin/functions/_github.ts`）は既に`GITHUB_PRIVATE_TOKEN`/`GITHUB_PUBLIC_TOKEN`の
-2本体制を前提にしている。トークン発行後にこの2本を設定するまでは`GITHUB_TOKEN`は未使用のまま
-残る（削除は任意、上書き事故を避けるため今回は触っていない）。
+コード（`admin/functions/_github.ts`）は`GITHUB_PRIVATE_TOKEN`/`GITHUB_PUBLIC_TOKEN`の
+2本体制を前提にしている。旧単一トークン方式の名残だった`GITHUB_TOKEN`は2026-08-11に
+GitHub側でrevoke・Cloudflare Secretも削除済み（[`TOKEN_LEDGER.md`](TOKEN_LEDGER.md)参照）。
 
 ## 管理画面のプログラムを直したときも同じ
 
