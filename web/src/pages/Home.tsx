@@ -47,7 +47,7 @@ export function Home({
           </button>
           <button className="big-btn secondary" onClick={onDuelSpace}>
             デュエルスペース
-            <span className="btn-note">NPC・プレイヤーと対戦（開発中）</span>
+            <span className="btn-note">開発中</span>
           </button>
           <button className="big-btn secondary" onClick={onRoomLobby}>
             友達と対戦
