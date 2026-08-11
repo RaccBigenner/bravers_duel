@@ -9,6 +9,7 @@ import { handleQueueAccessRequest } from './http/queueAccessController';
 import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
 import { handleShopRequest } from './http/shopController';
 import { handleSupportAccessRequest } from './http/supportAccessController';
+import { handleSupportAdminAccessRequest } from './http/supportAdminAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
@@ -87,6 +88,9 @@ export default {
 
     const supportResponse = await handleSupportAccessRequest(request, env);
     if (supportResponse) return supportResponse;
+
+    const supportAdminResponse = await handleSupportAdminAccessRequest(request, env);
+    if (supportAdminResponse) return supportAdminResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

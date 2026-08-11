@@ -94,9 +94,16 @@ player-visible exit conditions:
 `server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
-残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
-問い合わせキューを状態/対応履歴つきで管理する画面・バトル中メニューからの導線
-（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
+管理画面キュー(一覧・状態遷移・対応履歴)のAPI層も実装済み: `support_audit`テーブルと
+`list_support_tickets`/`update_support_ticket_status` RPC
+（`server/migrations/20260812100000_support_ticket_admin.sql`）、
+HTTP入口は`server/src/http/supportAdminAccessController.ts`
+（POST /support/admin/tickets/list, POST /support/admin/tickets/status）。
+`serviceStatusAccessController.ts`(OLG-407)と同じ固定bearer token方式
+（`SUPPORT_TICKET_ADMIN_TOKEN`、共通実装は`server/src/http/adminBearerToken.ts`）で、
+管理者ロール・管理画面本体は新たに作らない縮小範囲の判断。
+残るのは返信スレッド（support_message）・このAPIを叩く管理画面Web UI・
+バトル中メニューからの導線（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 
