@@ -121,6 +121,9 @@ function fakeLedgerStore(overrides: Partial<OwnershipBpLedgerStore> = {}): Owner
     async sellCardInstanceToNpc() {
       throw new Error('not used by shopController tests');
     },
+    async buyCardInstanceFromNpc() {
+      throw new Error('not used by shopController tests');
+    },
     ...overrides,
   };
 }
@@ -203,7 +206,15 @@ function sellRequest(options: Partial<RequestOptions> = {}): Request {
   });
 }
 
-describe('OLG-203/204/208 shop controller', () => {
+function buyRequest(options: Partial<RequestOptions> = {}): Request {
+  return shopRequest({
+    path: '/me/cards/buy',
+    body: '{"printingId":"1-A030-C"}',
+    ...options,
+  });
+}
+
+describe('OLG-203/204/208/210 shop controller', () => {
   it('未知のpathはnullを返し他のcontrollerへ委譲する', async () => {
     const flow = testFlow();
     const response = await flow.handle(
@@ -486,6 +497,102 @@ describe('OLG-203/204/208 shop controller', () => {
     );
     const extra = await flow.handle(
       sellRequest({
+        cookie: `bd_session_local=${SESSION_TOKEN}`,
+        body: '{"printingId":"1-A030-C","instanceId":"x"}',
+      }),
+      localBindings(),
+    );
+
+    expect(missing?.status).toBe(400);
+    expect(extra?.status).toBe(400);
+  });
+
+  it('NPCシングル購入: 成功でレアリティ別販売価格を課金しinstanceId/balanceAfterを返す', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const buyCardInstanceFromNpc = vi.fn(async () => ({
+      outcome: 'settled' as const,
+      instanceId: 'inst-2',
+      balanceAfter: 9_985,
+    }));
+    const ledgerStore = fakeLedgerStore({ buyCardInstanceFromNpc });
+    const flow = testFlow(sessionStore, ledgerStore);
+
+    const response = await flow.handle(
+      buyRequest({ cookie: `bd_session_local=${SESSION_TOKEN}` }),
+      localBindings(),
+    );
+
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ instanceId: 'inst-2', priceBp: 15, balanceAfter: 9_985 });
+    expect(buyCardInstanceFromNpc).toHaveBeenCalledWith(
+      expect.objectContaining({ accountId: ACCOUNT_ID, printingId: '1-A030-C', oracleId: '1-A030', priceBp: 15 }),
+    );
+  });
+
+  it('NPCシングル購入: 未知のprintingIdは400、実在するがカード辞書に無いprintingIdは404', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const flow = testFlow(sessionStore, fakeLedgerStore());
+
+    const malformed = await flow.handle(
+      buyRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{"printingId":"not-a-printing-id"}' }),
+      localBindings(),
+    );
+    const notFound = await flow.handle(
+      buyRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{"printingId":"9-Z999-C"}' }),
+      localBindings(),
+    );
+
+    expect(malformed?.status).toBe(400);
+    expect(notFound?.status).toBe(404);
+    expect(await notFound?.json()).toEqual({ error: 'PRINTING_NOT_FOUND' });
+  });
+
+  it.each([
+    ['no_stock', { outcome: 'no_stock' as const }, 409, { error: 'NPC_MARKET_NO_STOCK' }],
+    [
+      'account_oracle_purchase_cap_exceeded',
+      { outcome: 'account_oracle_purchase_cap_exceeded' as const, boughtRecently: 5 },
+      409,
+      { error: 'NPC_MARKET_ACCOUNT_ORACLE_PURCHASE_CAP_EXCEEDED', boughtRecently: 5 },
+    ],
+    [
+      'insufficient_balance',
+      { outcome: 'insufficient_balance' as const, balance: 10 },
+      409,
+      { error: 'BP_INSUFFICIENT_BALANCE', balance: 10 },
+    ],
+  ] as const)('NPCシングル購入: %sは409で理由別のエラーコードを返す', async (_label, outcome, status, expected) => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const ledgerStore = fakeLedgerStore({ buyCardInstanceFromNpc: async () => outcome });
+    const flow = testFlow(sessionStore, ledgerStore);
+
+    const response = await flow.handle(
+      buyRequest({ cookie: `bd_session_local=${SESSION_TOKEN}` }),
+      localBindings(),
+    );
+
+    expect(response?.status).toBe(status);
+    expect(await response?.json()).toEqual(expected);
+  });
+
+  it('NPCシングル購入のbodyはprintingId以外・余剰keyを拒否する', async () => {
+    const sessionStore = fakeSessionStore({
+      resolveSessionCandidates: vi.fn(async () => principal),
+    });
+    const flow = testFlow(sessionStore);
+
+    const missing = await flow.handle(
+      buyRequest({ cookie: `bd_session_local=${SESSION_TOKEN}`, body: '{}' }),
+      localBindings(),
+    );
+    const extra = await flow.handle(
+      buyRequest({
         cookie: `bd_session_local=${SESSION_TOKEN}`,
         body: '{"printingId":"1-A030-C","instanceId":"x"}',
       }),

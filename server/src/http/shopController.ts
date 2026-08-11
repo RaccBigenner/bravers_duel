@@ -1,8 +1,8 @@
 /**
- * OLG-203/204/208: 追加starter購入(1200 BP)・ブースター開封(150 BP)・
- * NPC固定買取への売却のHTTPルート。
+ * OLG-203/204/208/210: 追加starter購入(1200 BP)・ブースター開封(150 BP)・
+ * NPC固定買取への売却・NPCシングル購入のHTTPルート。
  *
- * どれも同じ形の再送安全性を要求する: 2回タップ/2回送信しても課金・発行・売却は1回だけになる。
+ * どれも同じ形の再送安全性を要求する: 2回タップ/2回送信しても課金・発行・売却/購入は1回だけになる。
  * クライアントは`Idempotency-Key`ヘッダーへ1回の注文ごとに新しい値を振り、サーバーは
  * それをaccountIdで束縛したreferenceIdへ変換してOLG-200のBP台帳へ渡す
  * (server/src/ledger/starterPurchase.ts・boosterIssuance.ts・npcBuyback.ts)。
@@ -34,7 +34,7 @@ import {
 } from '../ledger/ownershipBpLedgerStore';
 import { OpenBoosterError, openBooster } from '../ledger/boosterIssuance';
 import { PurchaseStarterError, purchaseStarter } from '../ledger/starterPurchase';
-import { SellCardToNpcError, sellCardToNpc } from '../ledger/npcBuyback';
+import { BuyCardFromNpcError, SellCardToNpcError, buyCardFromNpc, sellCardToNpc } from '../ledger/npcBuyback';
 import { releasedStarters, type StarterDefinition } from '../battle/engineBattleAdapter';
 import {
   AuthRequestError,
@@ -46,6 +46,7 @@ import {
 const STARTER_PURCHASE_PATH = '/me/starter/purchase';
 const BOOSTER_OPEN_PATH = '/me/booster/open';
 const NPC_BUYBACK_SELL_PATH = '/me/cards/sell';
+const NPC_MARKET_BUY_PATH = '/me/cards/buy';
 const STARTER_ID_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
 const PRINTING_ID_PATTERN = /^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$/;
 const IDEMPOTENCY_KEY_HEADER = 'Idempotency-Key';
@@ -134,10 +135,12 @@ function route(pathname: string):
   | { kind: 'starter-purchase'; method: 'POST' }
   | { kind: 'booster-open'; method: 'POST' }
   | { kind: 'npc-buyback-sell'; method: 'POST' }
+  | { kind: 'npc-market-buy'; method: 'POST' }
   | null {
   if (pathname === STARTER_PURCHASE_PATH) return { kind: 'starter-purchase', method: 'POST' };
   if (pathname === BOOSTER_OPEN_PATH) return { kind: 'booster-open', method: 'POST' };
   if (pathname === NPC_BUYBACK_SELL_PATH) return { kind: 'npc-buyback-sell', method: 'POST' };
+  if (pathname === NPC_MARKET_BUY_PATH) return { kind: 'npc-market-buy', method: 'POST' };
   return null;
 }
 
@@ -173,7 +176,7 @@ export function createShopRequestHandler(
           throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         }
         starterId = body.starterId;
-      } else if (matched.kind === 'npc-buyback-sell') {
+      } else if (matched.kind === 'npc-buyback-sell' || matched.kind === 'npc-market-buy') {
         const body = await readAuthJsonObject(request);
         if (!hasOnlyObjectKeys(body, ['printingId'])) {
           throw new AuthRequestError('AUTH_BODY_INVALID', 400);
@@ -266,6 +269,47 @@ export function createShopRequestHandler(
           return shopJson({ error: 'NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED' }, 409, {
             'Retry-After': '3600',
           });
+        }
+        return shopJson(
+          {
+            instanceId: outcome.instanceId,
+            priceBp: outcome.priceBp,
+            balanceAfter: outcome.balanceAfter,
+          },
+          200,
+        );
+      }
+
+      if (matched.kind === 'npc-market-buy') {
+        if (printingId === undefined) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        let outcome;
+        try {
+          outcome = await buyCardFromNpc(ledgerStore, {
+            accountId: resolution.principal.accountId,
+            printingId,
+            idempotencyKey,
+          });
+        } catch (error) {
+          if (error instanceof BuyCardFromNpcError) {
+            return shopJson({ error: 'PRINTING_NOT_FOUND' }, 404);
+          }
+          throw error;
+        }
+
+        if (outcome.outcome === 'no_stock') {
+          return shopJson({ error: 'NPC_MARKET_NO_STOCK' }, 409);
+        }
+        if (outcome.outcome === 'account_oracle_purchase_cap_exceeded') {
+          return shopJson(
+            {
+              error: 'NPC_MARKET_ACCOUNT_ORACLE_PURCHASE_CAP_EXCEEDED',
+              boughtRecently: outcome.boughtRecently,
+            },
+            409,
+          );
+        }
+        if (outcome.outcome === 'insufficient_balance') {
+          return shopJson({ error: 'BP_INSUFFICIENT_BALANCE', balance: outcome.balance }, 409);
         }
         return shopJson(
           {

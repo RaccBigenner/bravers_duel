@@ -1,12 +1,15 @@
 /**
- * NPC固定買取(OLG-208) — 純粋ロジック。
+ * NPCシングルカード店(OLG-208〜210) — 純粋ロジック。
  * 仕様: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 6.5「カード売却」/6.6「NPCシングルカード店」
  *
- * 価格の表そのもの(レアリティ別固定買取額)はOLG-204のブースター期待清算額検査
+ * 売却(OLG-208)の買取価格表(レアリティ別固定買取額)はOLG-204のブースター期待清算額検査
  * (engine/test/boosterPack.test.ts)と同じ表を共有する必要があるため、
  * engine/src/boosterPack.tsのNPC_BUYBACK_PRICE_BPをそのまま再輸出する(二重管理しない)。
- * ここは「printingIdから買取額とoracleIdを引く」「個体が売却できるか判定する」だけの
- * 薄い純粋関数を持つ。card_instance台帳への反映・BP付与・日次上限のtransaction整合は
+ * 購入(OLG-209/210)の販売価格表(NPC_SALE_PRICE_BP)・目標在庫はここで持つ
+ * (booster側のEV検査とは関係ないため)。
+ *
+ * ここは「printingIdから価格・oracleIdを引く」「個体が売却/購入できるか判定する」だけの
+ * 薄い純粋関数を持つ。card_instance台帳への反映・BP授受・上限のtransaction整合は
  * server/src/ledger/npcBuyback.ts(OLG-200の上)が担う。
  */
 import { cardByPrintingId } from './cards';
@@ -14,6 +17,36 @@ import { NPC_BUYBACK_PRICE_BP } from './boosterPack';
 import type { OracleId, PrintingId, Rarity } from './types';
 
 export { NPC_BUYBACK_PRICE_BP } from './boosterPack';
+
+/** NPCの販売基準価格(仕様6.6「初期β価格と在庫」)。同じPrintingの買取価格を常に上回る */
+export const NPC_SALE_PRICE_BP: Readonly<Record<Rarity, number>> = Object.freeze({
+  C: 15,
+  UC: 30,
+  R: 60,
+  SR: 120,
+  SSR: 240,
+  USR: 360,
+  LSR: 480,
+});
+
+/**
+ * Printingごとの目標在庫(仕様6.6)。現状はSYSTEM_SEED運用ツール(OLG-209残作業)未実装のため
+ * まだどこからも参照されないが、目標在庫超過分のARCHIVE退避を実装するときに使う値をここに固定する。
+ */
+export const NPC_MARKET_TARGET_STOCK: Readonly<Record<Rarity, number>> = Object.freeze({
+  C: 12,
+  UC: 10,
+  R: 8,
+  SR: 6,
+  SSR: 4,
+  USR: 2,
+  LSR: 1,
+});
+
+/** 買い占め対策: 1アカウント・同一oracleIdにつき購入できる直近日数の窓(仕様6.6) */
+export const ACCOUNT_ORACLE_PURCHASE_WINDOW_DAYS = 7;
+/** 買い占め対策: その窓の中で購入できる上限個体数(仕様6.6) */
+export const ACCOUNT_ORACLE_PURCHASE_CAP = 5;
 
 /** 1アカウントの日次買取上限(BP) — 仕様6.6 */
 export const ACCOUNT_DAILY_BUYBACK_CAP_BP = 150;
@@ -69,4 +102,22 @@ export function checkSellEligibility(input: SellEligibilityInput): SellIneligibl
   if (input.state !== SELLABLE_INSTANCE_STATE) return 'NOT_AVAILABLE';
   if (input.obtainedVia === ONBOARDING_BOUND_OBTAINED_VIA) return 'ONBOARDING_BOUND';
   return null;
+}
+
+export interface NpcMarketPurchaseQuote {
+  printingId: PrintingId;
+  oracleId: OracleId;
+  rarity: Rarity;
+  priceBp: number;
+}
+
+/** printingIdから販売価格・oracleId・レアリティを引く。未知のprintingIdは例外(公開カードのみ対象) */
+export function npcMarketPurchaseQuoteForPrinting(printingId: PrintingId): NpcMarketPurchaseQuote {
+  const card = cardByPrintingId(printingId);
+  return {
+    printingId: card.printingId,
+    oracleId: card.oracleId,
+    rarity: card.rarity,
+    priceBp: NPC_SALE_PRICE_BP[card.rarity],
+  };
 }

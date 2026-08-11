@@ -161,6 +161,25 @@ export type SellCardInstanceToNpcResult =
   | { outcome: 'account_oracle_cap_exceeded'; soldToday: number }
   | { outcome: 'global_daily_cap_exceeded' };
 
+// OLG-209/210: NPCシングル購入。card_instance移転+BP減算+7日窓の買い占め上限判定を
+// 単一transactionで確定する(売却側と対称、外部乱数を挟まないため2段構えは不要)。
+export interface BuyCardInstanceFromNpcInput {
+  accountId: string;
+  printingId: string;
+  oracleId: string;
+  priceBp: number;
+  referenceId: string;
+  idempotencyKey: string;
+  accountOracleWindowDays: number;
+  accountOracleCap: number;
+}
+
+export type BuyCardInstanceFromNpcResult =
+  | { outcome: 'settled' | 'replay'; instanceId: string; balanceAfter: number }
+  | { outcome: 'no_stock' }
+  | { outcome: 'account_oracle_purchase_cap_exceeded'; boughtRecently: number }
+  | { outcome: 'insufficient_balance'; balance: number };
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
@@ -169,6 +188,7 @@ export interface OwnershipBpLedgerStore {
   reservePackOrder(input: ReservePackOrderInput): Promise<ReservePackOrderResult>;
   finalizePackOrder(input: FinalizePackOrderInput): Promise<FinalizePackOrderResult>;
   sellCardInstanceToNpc(input: SellCardInstanceToNpcInput): Promise<SellCardInstanceToNpcResult>;
+  buyCardInstanceFromNpc(input: BuyCardInstanceFromNpcInput): Promise<BuyCardInstanceFromNpcResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -620,6 +640,43 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
         outcome: 'account_oracle_cap_exceeded',
         soldToday: responseNonNegativeInteger(value.sold_today),
       };
+    }
+    if (value.state !== 'settled' && value.state !== 'replay') {
+      throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+    }
+    return {
+      outcome: value.state,
+      instanceId: responseUuid(value.instance_id),
+      balanceAfter: responseNonNegativeInteger(value.balance_after),
+    };
+  }
+
+  async buyCardInstanceFromNpc(
+    input: BuyCardInstanceFromNpcInput,
+  ): Promise<BuyCardInstanceFromNpcResult> {
+    const value = object(
+      await this.#rpc('buy_card_instance_from_npc', {
+        p_account_id: uuid(input.accountId),
+        p_printing_id: printingId(input.printingId),
+        p_oracle_id: oracleId(input.oracleId),
+        p_price_bp: positiveInteger(input.priceBp),
+        p_reference_id: boundedText(input.referenceId, 128),
+        p_idempotency_key: idempotencyKey(input.idempotencyKey),
+        p_account_oracle_window_days: positiveInteger(input.accountOracleWindowDays),
+        p_account_oracle_cap: positiveInteger(input.accountOracleCap),
+      }),
+    );
+    if (value.state === 'no_stock') {
+      return { outcome: 'no_stock' };
+    }
+    if (value.state === 'account_oracle_purchase_cap_exceeded') {
+      return {
+        outcome: 'account_oracle_purchase_cap_exceeded',
+        boughtRecently: responseNonNegativeInteger(value.bought_recently),
+      };
+    }
+    if (value.state === 'insufficient_balance') {
+      return { outcome: 'insufficient_balance', balance: responseNonNegativeInteger(value.balance) };
     }
     if (value.state !== 'settled' && value.state !== 'replay') {
       throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
