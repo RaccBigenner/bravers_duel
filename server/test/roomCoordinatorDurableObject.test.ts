@@ -2,10 +2,18 @@ import { env } from 'cloudflare:workers';
 import { runInDurableObject } from 'cloudflare:test';
 import { describe, expect, it } from 'vitest';
 import { ROOM_CODE_ALPHABET, ROOM_CODE_LENGTH } from '@bravers/protocol';
+import { sampleArchetypeDecks, type DeckList } from '@bravers/engine';
 import { type RoomCoordinatorDO } from '../src/room/roomCoordinatorDurableObject';
 
 type RoomStub = DurableObjectStub<RoomCoordinatorDO>;
 let codeCounter = 0;
+
+/** OLG-301: markReadyのdeck引数用。両seatで違うdeckを渡したい時はindexをずらす。 */
+function testDeck(index = 0): DeckList {
+  const deck = sampleArchetypeDecks()[index]?.deck;
+  if (!deck) throw new Error('Expected a sample archetype deck');
+  return deck;
+}
 
 /** ROOM_CODE_ALPHABETから決定論的に6文字を生成する。test間でcodeが衝突しないようcounterを進める。 */
 function nextCode(): string {
@@ -110,17 +118,20 @@ describe('OLG-300 RoomCoordinatorDO', () => {
     await expect(stub.joinRoom({ code, ...stranger })).resolves.toEqual({ state: 'full' });
 
     // 非member: readyできない
-    await expect(stub.markReady({ code, ...stranger })).resolves.toEqual({ state: 'not_member' });
+    await expect(
+      stub.markReady({ code, ...stranger, deck: testDeck() }),
+    ).resolves.toEqual({ state: 'not_member' });
 
-    const hostReady = await stub.markReady({ code, ...host });
+    const hostReady = await stub.markReady({ code, ...host, deck: testDeck(0) });
     expect(hostReady).toEqual({
       state: 'updated',
       seat: 'host',
       room: { state: 'waiting_for_ready', hostReady: true, guestReady: false, matchId: null },
       seed: null,
+      battleStart: null,
     });
 
-    const bothReady = await stub.markReady({ code, ...guest });
+    const bothReady = await stub.markReady({ code, ...guest, deck: testDeck(1) });
     if (bothReady.state !== 'updated') throw new Error('Expected updated');
     expect(bothReady.seat).toBe('guest');
     expect(bothReady.room.state).toBe('starting');
@@ -129,12 +140,20 @@ describe('OLG-300 RoomCoordinatorDO', () => {
     expect(bothReady.room.matchId).toMatch(/^pvp-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(bothReady.seed).not.toBeNull();
     expect(Number.isSafeInteger(bothReady.seed)).toBe(true);
+    // OLG-301: 両者揃った回はbattleStart材料(両principal/seed/decks)が冪等に埋まる
+    expect(bothReady.battleStart).toEqual({
+      player1: host,
+      player2: guest,
+      seed: bothReady.seed,
+      decks: { player1: testDeck(0), player2: testDeck(1) },
+    });
 
-    // 再送してもmatchId/seedは同じまま（二重予約しない）
-    const again = await stub.markReady({ code, ...host });
+    // 再送してもmatchId/seedは同じまま（二重予約しない）。battleStartも冪等に再度埋まる。
+    const again = await stub.markReady({ code, ...host, deck: testDeck(0) });
     if (again.state !== 'updated') throw new Error('Expected updated');
     expect(again.room.matchId).toBe(bothReady.room.matchId);
     expect(again.seed).toBe(bothReady.seed);
+    expect(again.battleStart).toEqual(bothReady.battleStart);
 
     // readRoomはmemberだけが状態を見られる
     await expect(stub.readRoom({ code, ...stranger })).resolves.toEqual({ state: 'not_member' });
@@ -160,7 +179,9 @@ describe('OLG-300 RoomCoordinatorDO', () => {
     const stub = room(code);
     const someone = principal();
     await expect(stub.joinRoom({ code, ...someone })).resolves.toEqual({ state: 'not_found' });
-    await expect(stub.markReady({ code, ...someone })).resolves.toEqual({ state: 'not_found' });
+    await expect(
+      stub.markReady({ code, ...someone, deck: testDeck() }),
+    ).resolves.toEqual({ state: 'not_found' });
     await expect(stub.readRoom({ code, ...someone })).resolves.toEqual({ state: 'not_found' });
   });
 
@@ -202,8 +223,8 @@ describe('OLG-300 RoomCoordinatorDO', () => {
     const guest = principal();
     await stub.createRoom({ code, ...host });
     await stub.joinRoom({ code, ...guest });
-    await stub.markReady({ code, ...host });
-    const started = await stub.markReady({ code, ...guest });
+    await stub.markReady({ code, ...host, deck: testDeck(0) });
+    const started = await stub.markReady({ code, ...guest, deck: testDeck(1) });
     if (started.state !== 'updated') throw new Error('Expected updated');
     expect(started.room.state).toBe('starting');
 
