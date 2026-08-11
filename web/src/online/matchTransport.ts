@@ -1,5 +1,6 @@
 import {
   parseActiveMatchResponse,
+  parseMatchId,
   parseMatchResultResponse,
   parseMatchSeatTokenResponse,
   type ActiveMatchResponse,
@@ -137,6 +138,36 @@ export class BrowserMatchTransport {
     const parsed = parseActiveMatchResponse(await readBoundedJson(response));
     if (!parsed) throw new MatchTransportError('protocol', response.status);
     return parsed;
+  }
+
+  /**
+   * OLG-400: デュエルスペースからNPC対戦を開始する。`POST /matches/npc`は
+   * どのNPCを選んでも同じ単一のサーバー権威NPC戦へ収束する（NPC固有の進行コンテンツは
+   * まだ無い）。開始後は`activeMatch()`が返すmatchIdでrecoveryフローへ合流する。
+   */
+  async startNpcBattle(signal: AbortSignal): Promise<MatchId> {
+    let response: Response;
+    try {
+      response = await this.dependencies.fetch('/matches/npc', {
+        method: 'POST',
+        headers: requestHeaders(true),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        body: '{}',
+        signal,
+      });
+    } catch (error) {
+      safeFetchError(error);
+    }
+    if (response.status !== 200 && response.status !== 201) classifyResponse(response);
+    const body = await readBoundedJson(response);
+    const matchId =
+      body && typeof body === 'object' && 'matchId' in body
+        ? parseMatchId((body as { matchId: unknown }).matchId)
+        : null;
+    if (!matchId) throw new MatchTransportError('protocol', response.status);
+    return matchId;
   }
 
   async issueSeatToken(matchId: MatchId, signal: AbortSignal): Promise<MatchSeatTokenResponse> {

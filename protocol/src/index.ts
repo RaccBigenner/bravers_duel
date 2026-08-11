@@ -589,7 +589,11 @@ export type MatchTerminalProjection =
     }
   | {
       state: 'abandoned';
-      winner: 1;
+      /**
+       * OLG-301: NPC戦は常に1（NPC固定）。PvPは離脱していない側のMatchProjectionPlayerIndex
+       * になる（0=player-1, 1=player-2）。
+       */
+      winner: MatchProjectionPlayerIndex;
       reason: 'player_abandoned';
     };
 
@@ -758,6 +762,72 @@ export interface MatchPlayerProjection {
   legalActions: MatchAction[];
 }
 
+/** OLG-305 招待観戦用projectionの版。player projectionとは独立に進める。 */
+export const MATCH_SPECTATOR_PROJECTION_VERSION = 1 as const;
+
+/**
+ * 観戦者はどちらのseatでもないため、battleCardId（hidden zoneの個体IDと紐づく
+ * targeting用wire ID）を一切持たせない。printingIdのみのallowlist card。
+ */
+export interface MatchSpectatorCardProjection {
+  printingId: string;
+}
+
+export interface MatchSpectatorCharacterProjection {
+  card: MatchSpectatorCardProjection;
+  damage: number;
+  addedAttributes: string[];
+  equipment: MatchSpectatorCardProjection | null;
+}
+
+export interface MatchSpectatorPlayerBoardProjection {
+  player: MatchProjectionPlayerIndex;
+  deckCount: number;
+  /** 観戦者には常にhidden。両playerとも同じ形で、visibilityで揺れないよう固定する。 */
+  hand: MatchHiddenHandProjection;
+  trash: MatchSpectatorCardProjection[];
+  apCount: number;
+  characters: MatchSpectatorCharacterProjection[];
+  actorSlot: number;
+  skillsUsedThisTurn: number;
+  nextSkillCostDelta: number;
+  nextDrawDelta: number;
+  actorLockUntilTurn: number;
+  incomingDamageReduction: { value: number; untilTurn: number } | null;
+  chargedThisTurn: number;
+}
+
+export interface MatchSpectatorFieldProjection {
+  printingId: string;
+  owner: MatchProjectionPlayerIndex;
+}
+
+/**
+ * allowlistだけで組み立てる観戦者専用盤面。
+ * MatchPlayerProjectionと違いviewerSeat/legalActionsを持たない（観戦者は操作しない）。
+ * card個体を指すbattleCardIdはfield/characters/equipment/trashのどこにも出さない。
+ */
+export interface MatchSpectatorProjection {
+  type: 'matchSpectatorProjection';
+  projectionVersion: typeof MATCH_SPECTATOR_PROJECTION_VERSION;
+  matchId: MatchId;
+  revision: MatchRevision;
+  viewerEventVersion: typeof MATCH_VIEWER_EVENT_VERSION;
+  eventSequence: number;
+  contentVersion: string;
+  formatVersionId: string;
+  turn: number;
+  activePlayer: MatchProjectionPlayerIndex;
+  phase: MatchProjectionPhase;
+  firstPlayer: MatchProjectionPlayerIndex;
+  pendingAttack: MatchPendingAttackProjection | null;
+  field: MatchSpectatorFieldProjection | null;
+  players: [MatchSpectatorPlayerBoardProjection, MatchSpectatorPlayerBoardProjection];
+  winner: MatchProjectionPlayerIndex | null;
+  endReason: 'wipeout' | 'deckout' | 'turnLimit' | null;
+  terminal: MatchTerminalProjection | null;
+}
+
 export interface MatchCommandClientFrame {
   type: 'matchCommand';
   command: MatchCommandCandidate;
@@ -857,6 +927,44 @@ const PLAYER_PROJECTION_KEYS = [
   'endReason',
   'terminal',
   'legalActions',
+] as const;
+
+const SPECTATOR_CARD_KEYS = ['printingId'] as const;
+const SPECTATOR_CHARACTER_PROJECTION_KEYS = ['card', 'damage', 'addedAttributes', 'equipment'] as const;
+const SPECTATOR_PLAYER_BOARD_KEYS = [
+  'player',
+  'deckCount',
+  'hand',
+  'trash',
+  'apCount',
+  'characters',
+  'actorSlot',
+  'skillsUsedThisTurn',
+  'nextSkillCostDelta',
+  'nextDrawDelta',
+  'actorLockUntilTurn',
+  'incomingDamageReduction',
+  'chargedThisTurn',
+] as const;
+const SPECTATOR_PROJECTION_KEYS = [
+  'type',
+  'projectionVersion',
+  'matchId',
+  'revision',
+  'viewerEventVersion',
+  'eventSequence',
+  'contentVersion',
+  'formatVersionId',
+  'turn',
+  'activePlayer',
+  'phase',
+  'firstPlayer',
+  'pendingAttack',
+  'field',
+  'players',
+  'winner',
+  'endReason',
+  'terminal',
 ] as const;
 
 function safeInteger(value: unknown): value is number {
@@ -1413,9 +1521,9 @@ export function parseMatchTerminalProjection(value: unknown): MatchTerminalProje
     return { state: 'cancelled', winner: null, reason: value.reason };
   }
   return value.state === 'abandoned' &&
-    value.winner === 1 &&
+    projectionPlayer(value.winner) &&
     value.reason === 'player_abandoned'
-    ? { state: 'abandoned', winner: 1, reason: 'player_abandoned' }
+    ? { state: 'abandoned', winner: value.winner, reason: 'player_abandoned' }
     : null;
 }
 
@@ -1524,6 +1632,207 @@ export function parseMatchPlayerProjection(value: unknown): MatchPlayerProjectio
     endReason: value.endReason as MatchPlayerProjection['endReason'],
     terminal,
     legalActions,
+  };
+}
+
+function parseSpectatorCardProjection(value: unknown): MatchSpectatorCardProjection | null {
+  if (!plainObject(value) || !exactKeys(value, SPECTATOR_CARD_KEYS, SPECTATOR_CARD_KEYS)) return null;
+  return boundedProjectionString(value.printingId) ? { printingId: value.printingId } : null;
+}
+
+function parseSpectatorCardList(
+  value: unknown,
+  maxLength = 128,
+): MatchSpectatorCardProjection[] | null {
+  if (!Array.isArray(value) || value.length > maxLength) return null;
+  const cards: MatchSpectatorCardProjection[] = [];
+  for (const raw of value) {
+    const card = parseSpectatorCardProjection(raw);
+    if (!card) return null;
+    cards.push(card);
+  }
+  return cards;
+}
+
+function parseSpectatorCharacterProjection(value: unknown): MatchSpectatorCharacterProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      SPECTATOR_CHARACTER_PROJECTION_KEYS,
+      SPECTATOR_CHARACTER_PROJECTION_KEYS,
+    ) ||
+    !nonNegativeSafeInteger(value.damage)
+  ) {
+    return null;
+  }
+  const card = parseSpectatorCardProjection(value.card);
+  const addedAttributes = parseProjectionStringList(value.addedAttributes);
+  const equipment = value.equipment === null ? null : parseSpectatorCardProjection(value.equipment);
+  return card && addedAttributes && (value.equipment === null || equipment)
+    ? { card, damage: value.damage, addedAttributes, equipment }
+    : null;
+}
+
+/** 観戦者のhandは常にhidden固定。player projectionのMatchHiddenHandProjectionをそのまま使う。 */
+function parseSpectatorHandProjection(value: unknown): MatchHiddenHandProjection | null {
+  return plainObject(value) &&
+    exactKeys(value, ['visibility', 'count'], ['visibility', 'count']) &&
+    value.visibility === 'hidden' &&
+    nonNegativeSafeInteger(value.count)
+    ? { visibility: 'hidden', count: value.count }
+    : null;
+}
+
+function parseSpectatorPlayerBoardProjection(
+  value: unknown,
+  expectedPlayer: MatchProjectionPlayerIndex,
+): MatchSpectatorPlayerBoardProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SPECTATOR_PLAYER_BOARD_KEYS, SPECTATOR_PLAYER_BOARD_KEYS) ||
+    value.player !== expectedPlayer ||
+    !nonNegativeSafeInteger(value.deckCount) ||
+    !nonNegativeSafeInteger(value.apCount) ||
+    !nonNegativeSafeInteger(value.actorSlot) ||
+    !nonNegativeSafeInteger(value.skillsUsedThisTurn) ||
+    !safeInteger(value.nextSkillCostDelta) ||
+    !safeInteger(value.nextDrawDelta) ||
+    !nonNegativeSafeInteger(value.actorLockUntilTurn) ||
+    !nonNegativeSafeInteger(value.chargedThisTurn) ||
+    !Array.isArray(value.characters) ||
+    value.characters.length > 4
+  ) {
+    return null;
+  }
+  const hand = parseSpectatorHandProjection(value.hand);
+  const trash = parseSpectatorCardList(value.trash);
+  if (!hand || !trash) return null;
+  const characters: MatchSpectatorCharacterProjection[] = [];
+  for (const raw of value.characters) {
+    const character = parseSpectatorCharacterProjection(raw);
+    if (!character) return null;
+    characters.push(character);
+  }
+  let incomingDamageReduction: MatchSpectatorPlayerBoardProjection['incomingDamageReduction'] = null;
+  if (value.incomingDamageReduction !== null) {
+    if (
+      !plainObject(value.incomingDamageReduction) ||
+      !exactKeys(
+        value.incomingDamageReduction,
+        ['value', 'untilTurn'],
+        ['value', 'untilTurn'],
+      ) ||
+      !nonNegativeSafeInteger(value.incomingDamageReduction.value) ||
+      !nonNegativeSafeInteger(value.incomingDamageReduction.untilTurn)
+    ) {
+      return null;
+    }
+    incomingDamageReduction = {
+      value: value.incomingDamageReduction.value,
+      untilTurn: value.incomingDamageReduction.untilTurn,
+    };
+  }
+  return {
+    player: expectedPlayer,
+    deckCount: value.deckCount,
+    hand,
+    trash,
+    apCount: value.apCount,
+    characters,
+    actorSlot: value.actorSlot,
+    skillsUsedThisTurn: value.skillsUsedThisTurn,
+    nextSkillCostDelta: value.nextSkillCostDelta,
+    nextDrawDelta: value.nextDrawDelta,
+    actorLockUntilTurn: value.actorLockUntilTurn,
+    incomingDamageReduction,
+    chargedThisTurn: value.chargedThisTurn,
+  };
+}
+
+/**
+ * browserが受け取る観戦者projection用のnested exact decoder。
+ * player版と違いviewerSeat/viewerPlayer/legalActionsを持たない（観戦者は操作しない）。
+ */
+export function parseMatchSpectatorProjection(value: unknown): MatchSpectatorProjection | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SPECTATOR_PROJECTION_KEYS, SPECTATOR_PROJECTION_KEYS) ||
+    value.type !== 'matchSpectatorProjection' ||
+    value.projectionVersion !== MATCH_SPECTATOR_PROJECTION_VERSION ||
+    value.viewerEventVersion !== MATCH_VIEWER_EVENT_VERSION ||
+    !nonNegativeSafeInteger(value.eventSequence) ||
+    !boundedProjectionString(value.contentVersion) ||
+    !boundedProjectionString(value.formatVersionId) ||
+    !nonNegativeSafeInteger(value.turn) ||
+    !projectionPlayer(value.activePlayer) ||
+    !['choice', 'play', 'guard', 'charge', 'finished'].includes(String(value.phase)) ||
+    !projectionPlayer(value.firstPlayer) ||
+    (value.winner !== null && !projectionPlayer(value.winner)) ||
+    ![null, 'wipeout', 'deckout', 'turnLimit'].includes(value.endReason as null | string) ||
+    !Array.isArray(value.players) ||
+    value.players.length !== 2
+  ) {
+    return null;
+  }
+  const matchId = parseMatchId(value.matchId);
+  const revision = parseMatchRevision(value.revision);
+  const first = parseSpectatorPlayerBoardProjection(value.players[0], 0);
+  const second = parseSpectatorPlayerBoardProjection(value.players[1], 1);
+  const pendingAttack = value.pendingAttack === null
+    ? null
+    : parsePendingAttackProjection(value.pendingAttack);
+  let field: MatchSpectatorFieldProjection | null = null;
+  if (value.field !== null) {
+    if (
+      !plainObject(value.field) ||
+      !exactKeys(value.field, ['printingId', 'owner'], ['printingId', 'owner']) ||
+      !projectionPlayer(value.field.owner) ||
+      !boundedProjectionString(value.field.printingId)
+    ) {
+      return null;
+    }
+    field = { printingId: value.field.printingId, owner: value.field.owner };
+  }
+  const terminal = value.terminal === null ? null : parseMatchTerminalProjection(value.terminal);
+  if (
+    !matchId ||
+    revision === null ||
+    !first ||
+    !second ||
+    (value.pendingAttack !== null && !pendingAttack) ||
+    (value.terminal !== null && !terminal) ||
+    (terminal === null && (value.winner !== null || value.endReason !== null)) ||
+    (terminal?.state === 'finished' &&
+      (value.phase !== 'finished' ||
+        value.winner !== terminal.winner ||
+        value.endReason !== terminal.reason)) ||
+    (terminal !== null &&
+      terminal.state !== 'finished' &&
+      (value.phase === 'finished' || value.winner !== null || value.endReason !== null)) ||
+    (terminal === null && value.phase === 'finished')
+  ) {
+    return null;
+  }
+  return {
+    type: 'matchSpectatorProjection',
+    projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+    matchId,
+    revision,
+    viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+    eventSequence: value.eventSequence,
+    contentVersion: value.contentVersion,
+    formatVersionId: value.formatVersionId,
+    turn: value.turn,
+    activePlayer: value.activePlayer,
+    phase: value.phase as MatchProjectionPhase,
+    firstPlayer: value.firstPlayer,
+    pendingAttack,
+    field,
+    players: [first, second],
+    winner: value.winner,
+    endReason: value.endReason as MatchSpectatorProjection['endReason'],
+    terminal,
   };
 }
 
@@ -1688,4 +1997,248 @@ export function parseMatchResultResponse(value: unknown): MatchResultResponse | 
   if (value.result === null) return { type: 'matchResult', matchId, result: null };
   const result = parseMatchTerminalProjection(value.result);
   return result ? { type: 'matchResult', matchId, result } : null;
+}
+
+/**
+ * OLG-300: 招待ルーム（G3 PvP）。招待URL/6文字codeで非公開卓を作り、host/guestの2人が
+ * joinしReadyし合ったら試合開始用のmatchId/seedを予約する。room自体の状態遷移だけを扱い、
+ * 対戦本体（MatchDO、OLG-301）とは別境界にする。
+ */
+export type RoomSeatId = 'host' | 'guest';
+
+declare const roomCodeBrand: unique symbol;
+export type RoomCode = string & { readonly [roomCodeBrand]: true };
+
+/** 読み上げ・手書きの誤読を避けるため I/L/O/0/1 を除いた31文字（scripts/invites.mjsと同じ文字種）。 */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 6;
+export const ROOM_CODE_PATTERN = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`);
+
+export function parseRoomCode(value: unknown): RoomCode | null {
+  return typeof value === 'string' && ROOM_CODE_PATTERN.test(value) ? (value as RoomCode) : null;
+}
+
+export const ROOM_STATES = [
+  'waiting_for_guest',
+  'waiting_for_ready',
+  'starting',
+  'expired',
+] as const;
+export type RoomState = (typeof ROOM_STATES)[number];
+
+export interface RoomDescriptor {
+  code: RoomCode;
+  state: RoomState;
+  hostReady: boolean;
+  guestReady: boolean;
+  /** state==='starting'の時だけ埋まる。MatchDOはこのIDでPvP対戦を開始する（OLG-301）。 */
+  matchId: MatchId | null;
+}
+
+export interface RoomResponse {
+  type: 'room';
+  viewerSeat: RoomSeatId;
+  room: RoomDescriptor;
+}
+
+const ROOM_DESCRIPTOR_KEYS = ['code', 'state', 'hostReady', 'guestReady', 'matchId'] as const;
+
+function parseRoomDescriptor(value: unknown): RoomDescriptor | null {
+  if (!plainObject(value) || !exactKeys(value, ROOM_DESCRIPTOR_KEYS, ROOM_DESCRIPTOR_KEYS)) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  if (
+    !code ||
+    typeof value.state !== 'string' ||
+    !(ROOM_STATES as readonly string[]).includes(value.state) ||
+    typeof value.hostReady !== 'boolean' ||
+    typeof value.guestReady !== 'boolean'
+  ) {
+    return null;
+  }
+  const state = value.state as RoomState;
+  if (state === 'starting') {
+    const matchId = parseMatchId(value.matchId);
+    return matchId
+      ? { code, state, hostReady: value.hostReady, guestReady: value.guestReady, matchId }
+      : null;
+  }
+  return value.matchId === null
+    ? { code, state, hostReady: value.hostReady, guestReady: value.guestReady, matchId: null }
+    : null;
+}
+
+export function parseRoomResponse(value: unknown): RoomResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ['type', 'viewerSeat', 'room'], ['type', 'viewerSeat', 'room']) ||
+    value.type !== 'room' ||
+    (value.viewerSeat !== 'host' && value.viewerSeat !== 'guest')
+  ) {
+    return null;
+  }
+  const room = parseRoomDescriptor(value.room);
+  return room ? { type: 'room', viewerSeat: value.viewerSeat, room } : null;
+}
+
+/**
+ * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
+ * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
+ * ような場所分けはG5以降のスコープで、ここでは持ち込まない。
+ *
+ * 初期版はロケール単位の単一スペースのみを扱う（`locale + duel_space_id + channel_number`の
+ * うちchannel_numberはCHチャットが無いため未使用）。
+ */
+export const DUEL_SPACE_ACTOR_KINDS = ['npc', 'player'] as const;
+export type DuelSpaceActorKind = (typeof DUEL_SPACE_ACTOR_KINDS)[number];
+
+/** 対戦受付中 | 離席。「対戦中」は試合開始後にactor一覧から一旦退室させる運用のため今は持たない。 */
+export const DUEL_SPACE_ACTOR_STATUSES = ['open', 'away'] as const;
+export type DuelSpaceActorStatus = (typeof DUEL_SPACE_ACTOR_STATUSES)[number];
+
+/**
+ * 話す/観戦するはCHチャット・SpectatorProjection配線（G5、OLG-305）が前提のため未実装。
+ * 今はNPCの「対戦する」（サーバー権威のNPC戦を開始する）だけが実際に機能する。
+ * PLAYER actorは直接対戦申請（OLG-401）が無いため常に空配列になる。
+ */
+export const DUEL_SPACE_INTERACTIONS = ['battle'] as const;
+export type DuelSpaceInteraction = (typeof DUEL_SPACE_INTERACTIONS)[number];
+
+const DUEL_SPACE_ACTOR_ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}[a-z0-9]$/;
+
+declare const duelSpaceActorIdBrand: unique symbol;
+export type DuelSpaceActorId = string & { readonly [duelSpaceActorIdBrand]: true };
+
+export function parseDuelSpaceActorId(value: unknown): DuelSpaceActorId | null {
+  return typeof value === 'string' && DUEL_SPACE_ACTOR_ID_PATTERN.test(value)
+    ? (value as DuelSpaceActorId)
+    : null;
+}
+
+export interface DuelSpaceActor {
+  actorId: DuelSpaceActorId;
+  actorKind: DuelSpaceActorKind;
+  displayName: string;
+  /** 見た目はclient側の資産（カード絵等）から解決する。ここではopaqueなキーのみ運ぶ。 */
+  portraitKey: string;
+  status: DuelSpaceActorStatus;
+  interactions: readonly DuelSpaceInteraction[];
+}
+
+export interface DuelSpaceResponse {
+  type: 'duelSpace';
+  updatedAtEpochMs: number;
+  actors: readonly DuelSpaceActor[];
+}
+
+const DUEL_SPACE_ACTOR_KEYS = [
+  'actorId',
+  'actorKind',
+  'displayName',
+  'portraitKey',
+  'status',
+  'interactions',
+] as const;
+
+function boundedText(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && value.length >= 1 && value.length <= maxLength;
+}
+
+function parseDuelSpaceActor(value: unknown): DuelSpaceActor | null {
+  if (!plainObject(value) || !exactKeys(value, DUEL_SPACE_ACTOR_KEYS, DUEL_SPACE_ACTOR_KEYS)) {
+    return null;
+  }
+  const actorId = parseDuelSpaceActorId(value.actorId);
+  if (
+    !actorId ||
+    (value.actorKind !== 'npc' && value.actorKind !== 'player') ||
+    !boundedText(value.displayName, 40) ||
+    !boundedText(value.portraitKey, 40) ||
+    !(DUEL_SPACE_ACTOR_STATUSES as readonly string[]).includes(value.status as string) ||
+    !Array.isArray(value.interactions) ||
+    value.interactions.length > DUEL_SPACE_INTERACTIONS.length ||
+    new Set(value.interactions).size !== value.interactions.length ||
+    !value.interactions.every((item) => (DUEL_SPACE_INTERACTIONS as readonly string[]).includes(item as string))
+  ) {
+    return null;
+  }
+  return {
+    actorId,
+    actorKind: value.actorKind,
+    displayName: value.displayName,
+    portraitKey: value.portraitKey,
+    status: value.status as DuelSpaceActorStatus,
+    interactions: value.interactions as DuelSpaceInteraction[],
+  };
+}
+
+export function parseDuelSpaceResponse(value: unknown): DuelSpaceResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      ['type', 'updatedAtEpochMs', 'actors'],
+      ['type', 'updatedAtEpochMs', 'actors'],
+    ) ||
+    value.type !== 'duelSpace' ||
+    !nonNegativeSafeInteger(value.updatedAtEpochMs) ||
+    !Array.isArray(value.actors) ||
+    value.actors.length > 200
+  ) {
+    return null;
+  }
+  const actors: DuelSpaceActor[] = [];
+  for (const raw of value.actors) {
+    const actor = parseDuelSpaceActor(raw);
+    if (!actor) return null;
+    actors.push(actor);
+  }
+  return { type: 'duelSpace', updatedAtEpochMs: value.updatedAtEpochMs, actors };
+}
+
+/**
+ * OLG-402: クイック対戦の待ち行列とサーバー自動マッチング。
+ * 設計: docs/ONLINE_IMPLEMENTATION_BACKLOG.md 8章（P4: OLG-402）、
+ * docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 2981行「待機者なし/相手が待機中」。
+ *
+ * OLG-300のroom（招待コード単位）と違い、queueは相手を選べない自動組み合わせのため
+ * codeを持たない。`state:'matched'`になった時点でmatchId/seatを一度だけ確定し、
+ * room同様に対戦本体（MatchDO.startPvpBattle）への実際の橋渡しは別増分の責務とする。
+ */
+export const QUEUE_STATES = ['waiting', 'matched'] as const;
+export type QueueState = (typeof QUEUE_STATES)[number];
+
+/** 待ち行列内でどちら側として組まれたか（room の host/guest に相当。先着/後着の別）。 */
+export type QueueSeatId = 'first' | 'second';
+
+export interface QueueResponse {
+  type: 'queue';
+  state: QueueState;
+  /** state==='matched'の時だけ埋まる。MatchDOはこのIDでPvP対戦を開始する（OLG-301）。 */
+  matchId: MatchId | null;
+  seat: QueueSeatId | null;
+}
+
+const QUEUE_RESPONSE_KEYS = ['type', 'state', 'matchId', 'seat'] as const;
+
+export function parseQueueResponse(value: unknown): QueueResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, QUEUE_RESPONSE_KEYS, QUEUE_RESPONSE_KEYS) ||
+    value.type !== 'queue' ||
+    typeof value.state !== 'string' ||
+    !(QUEUE_STATES as readonly string[]).includes(value.state)
+  ) {
+    return null;
+  }
+  const state = value.state as QueueState;
+  if (state === 'matched') {
+    const matchId = parseMatchId(value.matchId);
+    if (!matchId || (value.seat !== 'first' && value.seat !== 'second')) return null;
+    return { type: 'queue', state, matchId, seat: value.seat };
+  }
+  if (value.matchId !== null || value.seat !== null) return null;
+  return { type: 'queue', state, matchId: null, seat: null };
 }

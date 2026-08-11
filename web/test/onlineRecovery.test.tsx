@@ -171,7 +171,7 @@ function controllerFixture(options: {
 } = {}) {
   const match = options.active === undefined ? fixtureMatch() : options.active;
   const sockets: FakeSocket[] = [];
-  const calls = { active: 0, seat: 0, result: 0 };
+  const calls = { active: 0, seat: 0, result: 0, startNpc: 0 };
   const transport: MatchRecoveryDependencies['transport'] = {
     async activeMatch() {
       calls.active += 1;
@@ -189,6 +189,11 @@ function controllerFixture(options: {
       const socket = new FakeSocket();
       sockets.push(socket);
       return socket;
+    },
+    async startNpcBattle() {
+      calls.startNpc += 1;
+      const matchId = match?.matchId ?? fixtureMatch().matchId;
+      return matchId;
     },
   };
   const memory = options.storage ?? new MemoryStorage();
@@ -529,6 +534,7 @@ describe('OLG-133 recovery machine', () => {
         async issueSeatToken() { throw new Error('must not issue'); },
         async matchResult() { throw new Error('must not fetch result'); },
         createSocket() { throw new Error('must not open socket'); },
+        async startNpcBattle() { throw new Error('must not start npc battle'); },
       },
       storage: new MatchRecoveryStorage(memory),
       scheduler: new NoopScheduler(),

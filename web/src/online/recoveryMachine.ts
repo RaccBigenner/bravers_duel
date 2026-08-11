@@ -61,7 +61,7 @@ export interface RecoveryScheduler {
 export interface MatchRecoveryDependencies {
   transport: Pick<
     BrowserMatchTransport,
-    'activeMatch' | 'issueSeatToken' | 'matchResult' | 'createSocket'
+    'activeMatch' | 'issueSeatToken' | 'matchResult' | 'createSocket' | 'startNpcBattle'
   >;
   storage: MatchRecoveryStorage;
   scheduler: RecoveryScheduler;
@@ -221,6 +221,32 @@ export class MatchRecoveryController {
     });
     this.resumeFlight = tracked;
     return tracked;
+  }
+
+  /**
+   * OLG-400: デュエルスペースのNPC「対戦する」から呼ぶ。`POST /matches/npc`で新規のNPC戦を
+   * 開始し、そのまま接続まで進める。既にplaying中なら何もせず成功扱いにする
+   * （二重タップでも壊れない）。
+   */
+  async startNpc(): Promise<boolean> {
+    if (this.snapshot.phase === 'playing') return true;
+    const operation = ++this.operation;
+    this.request?.abort();
+    const request = new AbortController();
+    this.request = request;
+    try {
+      await this.dependencies.transport.startNpcBattle(request.signal);
+    } catch (error) {
+      if (operation !== this.operation || request.signal.aborted) return false;
+      this.request = null;
+      this.publish(this.errorSnapshot(error, null, null));
+      return false;
+    }
+    if (operation !== this.operation || request.signal.aborted) return false;
+    this.request = null;
+    await this.discover();
+    if (this.snapshot.phase === 'offer') return this.resume();
+    return (this.snapshot as RecoverySnapshot).phase === 'playing';
   }
 
   async retry(): Promise<boolean> {
