@@ -344,7 +344,10 @@ Cloudflare側の設定・再デプロイは完了済み。実smoke testはテス
   （2026-08-07 09:33 JSTに不正入力／lock無し相当の2本を上記run IDで実施し、
   公開リポ無変更・WIP正常unlock・ログに未公開値なしを確認済み。2026-08-11のvol999初回失敗
   （run 31495468892、公開ゲート由来の想定内失敗）でも同様に公開リポ無変更・WIP正常unlockを再確認した）
-- [ ] 旧`GITHUB_TOKEN`をrevokeし、設定値と復旧手順を運用台帳へ記録（未着手、残作業）
+- [x] 旧`GITHUB_TOKEN`をrevokeし、設定値と復旧手順を運用台帳へ記録
+  （2026-08-11、GitHub側でfine-grained PAT `bravers-admin`をWeb UIからrevoke、
+  Cloudflare側も`wrangler pages secret delete GITHUB_TOKEN`で同名Secretを削除。
+  現在有効な3本の設定値・revoke履歴・復旧手順は`docs/TOKEN_LEDGER.md`に記録済み）
 
 受入:
 
