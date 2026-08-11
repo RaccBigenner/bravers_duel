@@ -17,12 +17,15 @@ import type {
   RoomJoinResult,
   RoomReadResult,
   RoomReadyResult,
+  RoomSpectateJoinResult,
+  RoomSpectatorInviteResult,
 } from '../src/room/roomCoordinatorDurableObject';
 
 const ORIGIN = 'http://127.0.0.1:8787';
 const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
 const SESSION_ID = '44444444-5555-4666-8777-888888888888';
 const ROOM_CODE = 'ABCDEF';
+const SPECTATOR_TOKEN = 'ABCDEFGHJKMNPQRS';
 
 const opaqueToken = (byte: number) =>
   generateOpaqueToken((bytes) => {
@@ -103,7 +106,23 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     room: { state: 'waiting_for_guest', hostReady: false, guestReady: false, matchId: null },
     seed: null,
   }));
-  const port = { createRoom, joinRoom, markReady, readRoom } as unknown as RoomCoordinatorPort;
+  const issueSpectatorInvite = vi.fn(async (): Promise<RoomSpectatorInviteResult> => ({
+    state: 'issued',
+    spectatorToken: SPECTATOR_TOKEN,
+  }));
+  const joinAsSpectator = vi.fn(async (): Promise<RoomSpectateJoinResult> => ({
+    state: 'joined',
+    spectatorCount: 1,
+    room: { state: 'waiting_for_ready', matchId: null },
+  }));
+  const port = {
+    createRoom,
+    joinRoom,
+    markReady,
+    readRoom,
+    issueSpectatorInvite,
+    joinAsSpectator,
+  } as unknown as RoomCoordinatorPort;
   const roomStub = vi.fn((_bindings: RoomAccessBindings, _code: string) => port);
   const dependencies = {
     createStore,
@@ -118,6 +137,8 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     joinRoom,
     markReady,
     readRoom,
+    issueSpectatorInvite,
+    joinAsSpectator,
     roomStub,
   };
 }
@@ -342,6 +363,146 @@ describe('OLG-300 room access controller', () => {
         guestReady: false,
         matchId: null,
       },
+    });
+  });
+
+  it('POST /rooms/:code/spectator-inviteはhostへtokenを返し、not_host/not_foundを写す', async () => {
+    const flow = testFlow();
+    const response = await flow.handle(
+      req({ path: `/rooms/${ROOM_CODE}/spectator-invite`, cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(200);
+    expectPrivateNoStore(response);
+    expect(await response?.json()).toEqual({
+      type: 'roomSpectatorInvite',
+      code: ROOM_CODE,
+      spectatorToken: SPECTATOR_TOKEN,
+    });
+    expect(flow.issueSpectatorInvite).toHaveBeenCalledWith({
+      code: ROOM_CODE,
+      accountId: ACCOUNT_ID,
+      sessionId: SESSION_ID,
+      sessionVersion: 3,
+    });
+
+    const notHost = testFlow();
+    notHost.issueSpectatorInvite.mockResolvedValue({ state: 'not_host' });
+    const notHostResponse = await notHost.handle(
+      req({ path: `/rooms/${ROOM_CODE}/spectator-invite`, cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(notHostResponse?.status).toBe(403);
+    expect(await notHostResponse?.json()).toEqual({ error: 'ROOM_NOT_HOST' });
+
+    const notFound = testFlow();
+    notFound.issueSpectatorInvite.mockResolvedValue({ state: 'not_found' });
+    const notFoundResponse = await notFound.handle(
+      req({ path: `/rooms/${ROOM_CODE}/spectator-invite`, cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(notFoundResponse?.status).toBe(404);
+    expect(await notFoundResponse?.json()).toEqual({ error: 'ROOM_NOT_FOUND' });
+  });
+
+  it('POST /rooms/:code/spectateはtokenが不正な形なら400、無効/満室/本人参加中をそれぞれ写す', async () => {
+    const malformed = testFlow();
+    const malformedResponse = await malformed.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: 'too-short' }),
+      }),
+      localBindings(),
+    );
+    expect(malformedResponse?.status).toBe(400);
+    expect(malformed.joinAsSpectator).not.toHaveBeenCalled();
+
+    const extraKey = testFlow();
+    const extraKeyResponse = await extraKey.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN, extra: true }),
+      }),
+      localBindings(),
+    );
+    expect(extraKeyResponse?.status).toBe(400);
+
+    const invalidToken = testFlow();
+    invalidToken.joinAsSpectator.mockResolvedValue({ state: 'invalid_token' });
+    const invalidTokenResponse = await invalidToken.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(invalidTokenResponse?.status).toBe(403);
+    expect(await invalidTokenResponse?.json()).toEqual({ error: 'ROOM_SPECTATE_TOKEN_INVALID' });
+
+    const isParticipant = testFlow();
+    isParticipant.joinAsSpectator.mockResolvedValue({ state: 'is_participant' });
+    const isParticipantResponse = await isParticipant.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(isParticipantResponse?.status).toBe(409);
+    expect(await isParticipantResponse?.json()).toEqual({ error: 'ROOM_SPECTATE_IS_PARTICIPANT' });
+
+    const full = testFlow();
+    full.joinAsSpectator.mockResolvedValue({ state: 'full' });
+    const fullResponse = await full.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(fullResponse?.status).toBe(409);
+    expect(await fullResponse?.json()).toEqual({ error: 'ROOM_SPECTATE_FULL' });
+
+    const notFound = testFlow();
+    notFound.joinAsSpectator.mockResolvedValue({ state: 'not_found' });
+    const notFoundResponse = await notFound.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(notFoundResponse?.status).toBe(404);
+  });
+
+  it('POST /rooms/:code/spectateの成功はhostReady/guestReadyを含まないDTOを返す', async () => {
+    const flow = testFlow();
+    const response = await flow.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({
+      type: 'roomSpectate',
+      spectatorCount: 1,
+      room: { code: ROOM_CODE, state: 'waiting_for_ready', matchId: null },
+    });
+    expect(flow.joinAsSpectator).toHaveBeenCalledWith({
+      code: ROOM_CODE,
+      spectatorToken: SPECTATOR_TOKEN,
+      accountId: ACCOUNT_ID,
+      sessionId: SESSION_ID,
+      sessionVersion: 3,
     });
   });
 });

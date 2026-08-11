@@ -58,7 +58,8 @@ player-visible exit conditions:
 
 ### G2: Collection Closed Beta
 
-状態: 未着手
+状態: **着手開始**。OLG-200（ownership/BP append-only ledger）はコード実装済み、Docker実stack受入待ち。
+OLG-202（初回無償starter発行、ledger層+HTTPルート）もコード実装済み、Web UIが残る。
 
 主な範囲: P2
 
@@ -87,7 +88,15 @@ player-visible exit conditions:
 
 ### G4: Public Online Beta
 
-状態: 未着手
+状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため先行実装済み。
+種別/kind判定・診断情報の同意ゲートは`protocol/src/index.ts`（client/server共有）、
+受付番号生成は`server/src/support/supportTicketLogic.ts`、DB書き込みは
+`server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
+HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
+画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
+残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
+問い合わせキューを状態/対応履歴つきで管理する画面・バトル中メニューからの導線
+（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 
@@ -721,7 +730,9 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - コード生成・受理判定・状態遷移の純粋ロジックは`server/`workspaceが無くても実装・検証できる
   （`scripts/invites.mjs`）。行ロック・DB永続化・API化はOLG-101（server/protocol/supabaseの
   workspace scaffold）の後で`server/src/auth/`または`server/src/economy/`へ移す
-- G2公開前に、招待予定人数に合わせてNPC買取hard capを更新すること（6.6 / MARKETING-001必須手順）
+- G2公開前に、招待予定人数に合わせてNPC買取hard capを更新すること（6.6 / MARKETING-001必須手順）。
+  招待35人（MARKETING-001、8/7 racc承認）を基に5,250 BP/日で決定済み（6.6の決定事項一覧）。
+  実コード（OLG-208〜210）着手時にこの値を定数化する
 
 ### OLG-116 休眠ゲストの保持・定期削除
 
@@ -1010,30 +1021,84 @@ P1 exit:
 
 ## 6. Milestone P2: 所持、BP、ショップ
 
-- OLG-200 ownership/BP append-only ledger
-- OLG-201 card instance発行/lock
-- OLG-202 初回無償starterと`onboarding_bound`
-- OLG-203 追加starter 1200 BP
-- OLG-204 5枚booster 150 BP
-- OLG-205 order再送/開封復帰
+- OLG-200 ownership/BP append-only ledger（2026-08-07コード実装済み、Docker実stack受入待ち）
+- OLG-201 card instance発行/lock（issueCardInstance/transferCardInstanceはOLG-200に実装済み。
+  残作業はmatch lock⇔MatchDO配線でG3スコープ）
+- OLG-202 初回無償starterと`onboarding_bound`（2026-08-08コード実装済み: ledger層+HTTPルート
+  `GET /collection/starters`/`POST /me/starter/claim`。Web UIは未着手）
+- OLG-203 追加starter 1200 BP（2026-08-11コード実装済み: `engine/src/starters.ts`の中身を
+  `server/src/ledger/starterPurchase.ts`がOLG-200の`recordBpTransaction`+`issueCardInstance`で発行。
+  `obtained_via = 'STARTER_PURCHASE'`で`onboarding_bound`は付けない。HTTPルート
+  `POST /me/starter/purchase`（`Idempotency-Key`ヘッダー必須）。Docker実stack受入待ち、Web UI未着手）
+- OLG-204 5枚booster 150 BP（2026-08-11コード実装済み: 排出テーブル・天井(pity) state machineは
+  `engine/src/boosterPack.ts`の純粋関数(版付き`pack_definition`、`PACK_DEFINITION_VERSION`)。
+  天井counterと抽選結果の永続化は`server/migrations/20260811090000_booster_pack_order.sql`
+  (`pack_pity_counter`+`pack_order`、`reserve_pack_order`/`finalize_pack_order` RPC)。
+  発行orchestrationは`server/src/ledger/boosterIssuance.ts`。HTTPルート
+  `POST /me/booster/open`（`Idempotency-Key`ヘッダー必須、body不要）。
+  NORMALの条件付き期待清算額53.8 BP(45〜55目標帯)、PITY単体59.5 BP、1cycle平均54 BP前後で
+  いずれも60 BP hard cap以下(`expectedPackPayoutBp`/`expectedPackCycleEconomics`が自動検査)。
+  Docker実stack受入待ち、Web UI未着手。
+  既知の要判断事項: STARTER_SLASH/STARTER_FROSTは全売却額が600 BPを超える(質問箱2026-08-11登録、
+  未回答。NPC買取(OLG-208)が未実装のため今は実害なし)）
+- OLG-205 order再送/開封復帰（2026-08-11コード実装済み: サーバー側はOLG-203/204のtest
+  (`starterPurchase.test.ts`/`boosterIssuance.test.ts`/`shopController.test.ts`)で同じ
+  Idempotency-Keyの再送が同じ結果へ収束することを確認済み。クライアント側の残り半分
+  `web/src/online/shopOrderStorage.ts`(送信前にIdempotency-Keyを書く台帳、
+  `recoveryStorage.ts`と同じ流儀)+`shopTransport.ts`(`BrowserShopTransport`: 通信失敗/
+  `BOOSTER_ORDER_CONTENDED`では台帳を残して例外、残高不足/セッション切れ等の終端業務エラーでは
+  台帳を消す、`resumePendingOrder()`で同じキーのまま再送)を実装(test 14件緑)。
+  「リロード後に開封演出を再表示する」等の実UI導線への配線はOLG-207/208以降のショップ画面実装時）
 - OLG-206 共通18/+6 BP、日次上限、反復逓減
-- OLG-207 card list/deck draft
+- OLG-207 card list/deck draft（2026-08-11実装済み: `server/migrations/20260811120000_saved_deck.sql`に
+  `saved_deck`テーブル+`list_owned_cards`/`list_saved_decks`/`create_saved_deck`/`update_saved_deck`/
+  `delete_saved_deck` RPC(すべてservice_role限定、update/deleteは`expected_version`のcompare-and-set)。
+  発行orchestrationは`server/src/ledger/deckManagement.ts`(保存前に必ずengineの`checkDeckForSave`と
+  所持card_instance数の突合を行い、deck_idはIdempotency-Keyから`deterministicDeckId`で決定的に導く)。
+  HTTPルートは`server/src/http/deckController.ts`(`GET /me/cards`・`GET/POST /me/decks`・
+  `POST /me/decks/update`・`POST /me/decks/delete`)。Web UIは`web/src/pages/DeckDraft.tsx`
+  (所持カードだけを候補にする専用のデッキ編成画面。オフライン用`DeckBuilder.tsx`とは別画面)+
+  `web/src/pages/MyDecks.tsx`(一覧・削除確認ダイアログ)。`web/src/online/deckTransport.ts`が通信層。
+  Home画面の「マイデッキ」から入る。npm test全緑(server386/engine267/web52/admin47/protocol14)、
+  tsc/vite build緑。画面確認はプレビューモード(`?__deck_preview=list|empty|draft`)で
+  screenshots/olg-207-*.pngへ保存済み。Docker実stack受入(実DBでのpgTAP実行)は既存G2実装と同様に
+  未検証(server/test/db/saved_deck.test.sqlは用意済み、実行待ち)。
 
 ### OLG-208 NPC固定買取と期待売却額検査
 
+状態: 2026-08-11コード実装済み(個体移転・BP付与・日次上限判定)。Web UIは未着手、Docker実stack受入待ち。
+
 - 売却したカード個体を削除せず、プレイヤーから運営NPCへ移転して追記型台帳へ残す
-- `printingId`とレアリティから固定買取価格を引き、カード移転とBP付与を1取引として扱う
-- 初回無償starterの`onboarding_bound`、match lock中、交換escrow中の個体は売却不可
-- 売却前に個体、受取BP、最後の1枚、高レア、使用不能になるデッキと不足枚数を表示
-- β初期値として、NPC買取によるBP発行は1アカウント150 BP/日、
-  同一Oracle 4個体/日を上限にし、設定値として変更可能にする
-- account/Oracle/営業日guardで並行売却を直列化し、DBのJST 04:00境界で4個体を再集計する
-- global日次予算行→account日次予算行の順にlockし、hard capと150 BP/日の両方を再検査する
+  (`server/migrations/20260811160000_npc_buyback.sql`の`sell_card_instance_to_npc`)
+- `printingId`とレアリティから固定買取価格を引き(`engine/src/npcBuyback.ts`の
+  `npcBuybackQuoteForPrinting`、価格表自体はOLG-204の`NPC_BUYBACK_PRICE_BP`と共有)、
+  カード移転とBP付与を単一transactionで確定する(排出テーブルのような外部乱数を挟まないため、
+  booster/starterのreserve/finalizeの2段構えは不要)
+- 初回無償starterの`onboarding_bound`(`obtained_via = 'STARTER_FREE'`)、match lock中、
+  交換escrow中の個体(いずれもcard_instance.state <> 'AVAILABLE')は売却不可。
+  純粋判定は`engine/src/npcBuyback.ts`の`checkSellEligibility`、DB側の最終判定は
+  `sell_card_instance_to_npc`のfor update後の在庫selectがfail closedで担う
+- β初期値として、NPC買取によるBP発行は1アカウント150 BP/日
+  (`ACCOUNT_DAILY_BUYBACK_CAP_BP`)、同一Oracle 4個体/日(`ACCOUNT_DAILY_ORACLE_BUYBACK_CAP`)を
+  上限にし、engine側の版付き定数として変更可能にする
+- account/Oracle/営業日guardで並行売却を直列化し、DBのJST 04:00境界
+  (`(statement_timestamp() at time zone 'Asia/Tokyo') - interval '4 hours'`の日付部分)で
+  `npc_buyback_order`の実成立行から再集計する(独立した増分カウンタは持たない)
+- global日次予算行(`npc_buyback_global_guard`)→account日次予算行
+  (`npc_buyback_account_guard`)→card_instance行の順でlockし、hard cap
+  (`GLOBAL_DAILY_BUYBACK_CAP_BP` = 5,250 BP/日、招待35人×150 BP/日でMARKETING-001 8/7 racc承認済み)と
+  150 BP/日の両方を毎回再検査する
 - 150 BPパックの期待買取総額を`NORMAL`45〜55 BP、`NORMAL`/`PITY`各stateの
   条件付き期待清算額と天井cycleの1pack平均を60 BP以下、
-  1200 BP starterの全売却額を600 BP以下にする自動検査
+  1200 BP starterの全売却額を600 BP以下にする自動検査(engine/test/boosterPack.test.ts、
+  実測でSTARTER_SLASH/STARTER_FROSTが超過することを検出済み。質問箱2026-08-11登録、未回答。
+  ブロッキングではない — NPC買取(このOLG-208)は実装済みだがWeb UI未配線のため今は実害なし)
 - `pack_definition`へ全draw state、条件付き確率、天井counter遷移/resetを定義し、
   高レア単発の実現値と期待値を混同せず版付き分布から検査する
+
+残作業: Web UI(売却確認画面、最後の1枚/高レア/使用不能デッキの警告表示はOLG-211のUI要件)、
+在庫側(OLG-209)・atomic quote/order(OLG-210)、Docker実stack受入(`server/test/db/npc_buyback.test.sql`
+は用意済み・実行待ち)。
 
 ### OLG-209 NPC有限在庫と基準販売価格
 
@@ -1131,7 +1196,11 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 - OLG-302 2 seat / 2端末でOLG-124 projection契約を再検証する漏洩検査
 - OLG-303 clock（標準/ゆっくりpreset・設計: 4.3）/reconnect/複数タブ
 - OLG-304 共通BPと同一ペア逓減
-- OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）
+- OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）。
+  SpectatorProjection型/parser/createSpectatorBattleProjection・招待URL導線
+  （RoomCoordinatorDO: issueSpectatorInvite/joinAsSpectator、host専用token発行+read-only参加登録、
+  上限20人）まで実装済み。残りはMatchDO/WebSocket側でこのprojectionをspectatorへ配信する経路
+  （OLG-301完了後の配線）とWeb UI。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 

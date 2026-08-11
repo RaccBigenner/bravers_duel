@@ -83,13 +83,16 @@ describe('golden deck（スタンダードデッキ8種）', () => {
 });
 
 describe('スターター候補', () => {
-  it('設計6.3どおり4種類ある', () => {
-    expect(ALL_STARTERS).toHaveLength(4);
+  it('候補が5種類ある（初期4種+社長採決で追加した1種）', () => {
+    expect(ALL_STARTERS).toHaveLength(5);
   });
 
-  it('採決前なので全部 candidate（released はまだ無い）', () => {
-    expect(candidateStarters()).toHaveLength(4);
-    expect(releasedStarters()).toEqual([]);
+  it('社長採決(2026-08-11)どおりクラウディア/トランザードの2種だけがreleased', () => {
+    expect(releasedStarters().map((s) => s.starterId).sort()).toEqual([
+      'STARTER_COFFIN',
+      'STARTER_SLASH',
+    ]);
+    expect(candidateStarters()).toHaveLength(3);
   });
 
   it('starterIdと表示項目がそろっている', () => {
@@ -107,7 +110,7 @@ describe('スターター候補', () => {
     expect(new Set(ALL_STARTERS.map((s) => s.starterId)).size).toBe(ALL_STARTERS.length);
   });
 
-  it('遊び方が4種類とも違う（選ぶ理由が分かる）', () => {
+  it('遊び方が候補ごとに違う（選ぶ理由が分かる）', () => {
     expect(new Set(ALL_STARTERS.map((s) => s.playstyle)).size).toBe(ALL_STARTERS.length);
   });
 

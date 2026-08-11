@@ -1014,4 +1014,271 @@
 
 @media (prefers-reduced-motion: reduce) {
   .quick-match-spinner { animation: none; }
+/* ============ OLG-202 Web UI: 初回無償starter選択画面 ============ */
+
+.starter-lead { color: #ccd; font-size: 13px; line-height: 1.6; max-width: 640px; }
+
+.starter-main {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
+
+.starter-status {
+  color: #ccd;
+  font-size: 14px;
+  text-align: center;
+  margin: 40px auto;
+  max-width: 320px;
+  line-height: 1.7;
+}
+.starter-status-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #ffd7d2;
+}
+
+.starter-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 28px 16px;
+  width: 100%;
+  max-width: 960px;
+}
+
+/*
+ * スターターを「物理的なデッキ箱」として見せる（2026-08-10差し戻し対応）。
+ * 参考: exスタートデッキのような箱パッケージ。キャラ絵が箱の表に印刷され、
+ * 縁の色は中身の主属性、箱の下に段差の影を重ねて厚みを出す。
+ */
+.starter-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .starter-box { animation: starter-box-settle 0.32s cubic-bezier(0.2, 0.8, 0.3, 1) both; }
+}
+@keyframes starter-box-settle {
+  0% { opacity: 0; transform: translateY(14px) scale(0.96); }
+  70% { opacity: 1; transform: translateY(-3px) scale(1.015); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.starter-box-case {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 16px 14px;
+  border-radius: 16px;
+  border: 2px solid var(--box-accent, #4a5068);
+  background: linear-gradient(165deg, rgba(28, 31, 44, 0.95), rgba(14, 16, 24, 0.98));
+  /* 右下にずらした無地の色面 = 箱の側面（厚み）。ぼかし影 = 台に置いた時の重さ */
+  box-shadow:
+    6px 8px 0 0 var(--box-accent-dark, #2a2d3a),
+    0 14px 26px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+@media (hover: hover) {
+  .starter-box:hover .starter-box-case {
+    transform: translateY(-4px);
+    box-shadow:
+      6px 12px 0 0 var(--box-accent-dark, #2a2d3a),
+      0 20px 30px rgba(0, 0, 0, 0.5);
+  }
+}
+.starter-box-case:active { transform: translateY(1px) scale(0.99); }
+
+.starter-box-art { display: flex; justify-content: center; filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55)); }
+.starter-box-plate { width: 100%; }
+
+.starter-name { font-size: 17px; color: #ffd700; margin: 0; }
+.starter-playstyle { font-size: 12px; color: #9ab; font-weight: 700; margin: 0; }
+.starter-summary { font-size: 13px; color: #ccd; line-height: 1.6; margin: 4px 0 0; }
+
+.starter-contents { margin: 0; }
+.starter-contents-summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 2px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #9ab;
+  cursor: pointer;
+}
+.starter-contents-summary:focus-visible { outline: 2px solid var(--box-accent, #ffd700); outline-offset: 2px; }
+.starter-contents-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 6px;
+}
+.starter-content-cell { position: relative; filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.4)); }
+.starter-content-unknown {
+  width: 64px;
+  height: 89px;
+  border-radius: 6px;
+  border: 1px dashed #555;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #888;
+  font-size: 14px;
+}
+.starter-content-count {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  background: rgba(10, 12, 18, 0.9);
+  border: 1px solid #555;
+  border-radius: 8px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: #fff;
+  line-height: 1.5;
+}
+
+.starter-select-btn { min-height: 44px; margin-top: auto; }
+
+@media (max-width: 480px) {
+  .starter-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .starter-box-case { transition: none; }
+}
+
+/* OLG-406: 問い合わせ・意見フォーム。quick-matchと同じダーク配色（既存パレット再利用）。 */
+.support-form {
+  min-height: 100dvh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px 40px;
+  background: #14151c;
+  color: #e6e9f2;
+}
+
+.support-form-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.support-form-card h1 { font-size: 18px; margin: 0; text-align: center; }
+
+.support-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #cfd4e8;
+}
+
+.support-form-field > span:first-child { font-weight: 700; }
+
+.support-form-field select,
+.support-form-field textarea {
+  background: #1e202c;
+  color: #e6e9f2;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  min-height: 44px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.support-form-field textarea { resize: vertical; }
+
+.support-form-counter { align-self: flex-end; font-size: 12px; color: #9aa3c0; }
+
+.support-form-kind {
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.support-form-kind legend { font-size: 13px; font-weight: 700; padding: 0 4px; color: #cfd4e8; }
+
+.support-form-kind label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-height: 44px;
+}
+
+.support-form-consent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #cfd4e8;
+  min-height: 44px;
+}
+
+.support-form-kind input[type='radio'],
+.support-form-consent input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.support-form-diagnostics-preview {
+  background: #1e202c;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #9aa3c0;
+}
+
+.support-form-diagnostics-preview p { margin: 0 0 4px; font-weight: 700; color: #cfd4e8; }
+.support-form-diagnostics-preview ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+
+.support-form-error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.support-form-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.support-form-receipt-label { margin: 0; font-size: 13px; color: #9aa3c0; text-align: center; }
+
+.support-form-receipt-id {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #82d9ff;
+  text-align: center;
+  word-break: break-all;
+}
+
+.support-form-note { margin: 0; font-size: 12.5px; color: #9aa3c0; text-align: center; line-height: 1.6; }
+
+.support-form-card .big-btn.slim { min-height: 44px; }

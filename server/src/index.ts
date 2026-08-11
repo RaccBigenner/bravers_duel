@@ -1,10 +1,14 @@
 import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
+import { handleCollectionRequest } from './http/collectionController';
+import { handleDeckRequest } from './http/deckController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
 import { handleRoomAccessRequest } from './http/roomAccessController';
 import { handleDuelSpaceAccessRequest } from './http/duelSpaceAccessController';
 import { handleQueueAccessRequest } from './http/queueAccessController';
 import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
+import { handleShopRequest } from './http/shopController';
+import { handleSupportAccessRequest } from './http/supportAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
@@ -71,6 +75,18 @@ export default {
 
     const queueResponse = await handleQueueAccessRequest(request, env);
     if (queueResponse) return queueResponse;
+
+    const collectionResponse = await handleCollectionRequest(request, env);
+    if (collectionResponse) return collectionResponse;
+
+    const shopResponse = await handleShopRequest(request, env);
+    if (shopResponse) return shopResponse;
+
+    const deckResponse = await handleDeckRequest(request, env);
+    if (deckResponse) return deckResponse;
+
+    const supportResponse = await handleSupportAccessRequest(request, env);
+    if (supportResponse) return supportResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

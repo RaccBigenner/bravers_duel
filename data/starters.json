@@ -4,7 +4,7 @@
     {
       "starterId": "STARTER_SLASH",
       "version": 1,
-      "status": "candidate",
+      "status": "released",
       "nameKey": "starter.slash.name",
       "name": "剣聖の一閃",
       "playstyle": "攻め",
@@ -40,6 +40,16 @@
       "playstyle": "手数",
       "summary": "突と飛び込みで手数を作り、3人で代わる代わる刺し続ける",
       "deckName": "槍衾の陣"
+    },
+    {
+      "starterId": "STARTER_COFFIN",
+      "version": 1,
+      "status": "released",
+      "nameKey": "starter.coffin.name",
+      "name": "魔王の柩",
+      "playstyle": "搦め手",
+      "summary": "闇の呪いで相手を弱らせながら、エナジーショットで一気に畳みかける",
+      "deckName": "魔王の柩"
     }
   ]
 }
