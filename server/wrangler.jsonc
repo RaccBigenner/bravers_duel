@@ -30,6 +30,10 @@
       {
         "name": "ROOM_COORDINATOR_DO",
         "class_name": "RoomCoordinatorDO"
+      },
+      {
+        "name": "DUEL_SPACE_DO",
+        "class_name": "DuelSpaceDO"
       }
     ]
   },
@@ -43,6 +47,10 @@
       "storage": "sqlite"
     },
     "RoomCoordinatorDO": {
+      "type": "durable-object",
+      "storage": "sqlite"
+    },
+    "DuelSpaceDO": {
       "type": "durable-object",
       "storage": "sqlite"
     }

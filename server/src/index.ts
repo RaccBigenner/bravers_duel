@@ -2,9 +2,11 @@ import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
 import { handleRoomAccessRequest } from './http/roomAccessController';
+import { handleDuelSpaceAccessRequest } from './http/duelSpaceAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
+export { DuelSpaceDO } from './duelspace/duelSpaceDurableObject';
 
 const HEALTH_MATCH_ID = 'olg-102-health';
 
@@ -56,6 +58,9 @@ export default {
 
     const roomResponse = await handleRoomAccessRequest(request, env);
     if (roomResponse) return roomResponse;
+
+    const duelSpaceResponse = await handleDuelSpaceAccessRequest(request, env);
+    if (duelSpaceResponse) return duelSpaceResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;
