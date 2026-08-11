@@ -195,3 +195,120 @@ describe('OLG-402 QueueDO', () => {
     expect(result.state).toBe('waiting');
   });
 });
+
+describe('OLG-405 同一ペア回避', () => {
+  it('直前の相手以外に待機者がいれば、そちらを優先して組む', async () => {
+    const stub = queue('avoid-prefer-fresh');
+    const self = principal();
+    const recentOpponent = principal();
+    const fresh = principal();
+    const now = Date.now();
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.put('quick-match-queue-v1', {
+        waiting: [
+          {
+            accountId: recentOpponent.accountId,
+            sessionId: recentOpponent.sessionId,
+            sessionVersion: 1,
+            queuedAtEpochMs: now,
+          },
+          { accountId: fresh.accountId, sessionId: fresh.sessionId, sessionVersion: 1, queuedAtEpochMs: now },
+        ],
+        matches: {},
+        recentOpponents: {
+          [self.accountId]: { opponentAccountId: recentOpponent.accountId, matchedAtEpochMs: now },
+        },
+      });
+    });
+
+    const result = await stub.join(self);
+    if (result.state !== 'matched') throw new Error('Expected matched');
+
+    // freshと組まれ、直前の相手(recentOpponent)は避けられて待機列に残る。
+    const remainingWaiting = await runInDurableObject(stub, async (_instance, state) => {
+      const stored = (await state.storage.get('quick-match-queue-v1')) as {
+        waiting: Array<{ accountId: string }>;
+      };
+      return stored.waiting.map((entry) => entry.accountId);
+    });
+    expect(remainingWaiting).toEqual([recentOpponent.accountId]);
+
+    const freshPoll = await stub.join(fresh);
+    if (freshPoll.state !== 'matched') throw new Error('Expected matched');
+    expect(freshPoll.matchId).toBe(result.matchId);
+  });
+
+  it('直前の相手しか居ない間は猶予中は待機に回り、猶予を過ぎたら低人口でも組んで遊べるようにする', async () => {
+    const stub = queue('avoid-grace-fallback');
+    const self = principal();
+    const recentOpponent = principal();
+    const now = Date.now();
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      await state.storage.put('quick-match-queue-v1', {
+        waiting: [
+          {
+            accountId: recentOpponent.accountId,
+            sessionId: recentOpponent.sessionId,
+            sessionVersion: 1,
+            queuedAtEpochMs: now,
+          },
+        ],
+        matches: {},
+        recentOpponents: {
+          [self.accountId]: { opponentAccountId: recentOpponent.accountId, matchedAtEpochMs: now },
+        },
+      });
+    });
+
+    // 直前の相手しかいないので、猶予中はまだ組まずに待機へ回る。
+    const firstAttempt = await stub.join(self);
+    expect(firstAttempt.state).toBe('waiting');
+
+    // selfのqueuedAtEpochMsを巻き戻し、猶予(QUEUE_RECENT_OPPONENT_GRACE_MS)切れをシミュレートする。
+    await runInDurableObject(stub, async (_instance, state) => {
+      const stored = (await state.storage.get('quick-match-queue-v1')) as {
+        waiting: Array<Record<string, unknown>>;
+      };
+      await state.storage.put('quick-match-queue-v1', {
+        ...stored,
+        waiting: stored.waiting.map((entry) =>
+          entry.accountId === self.accountId
+            ? { ...entry, queuedAtEpochMs: Date.now() - 8_000 }
+            : entry,
+        ),
+      });
+    });
+
+    // 猶予を過ぎたので、低人口で遊べなくならないよう直前の相手でも組む。
+    const secondAttempt = await stub.join(self);
+    if (secondAttempt.state !== 'matched') throw new Error('Expected matched');
+  });
+
+  it('同じペアが猶予中に揃って再度並ぶと、強制再戦させず両方が待機に残る', async () => {
+    const stub = queue('avoid-both-wait');
+    const a = principal();
+    const b = principal();
+
+    const aFirst = await stub.join(a);
+    expect(aFirst.state).toBe('waiting');
+    const bMatched = await stub.join(b);
+    if (bMatched.state !== 'matched') throw new Error('Expected matched');
+
+    // matches[]記録を消費済み(対戦開始後、再度queueできる状態)としてシミュレートする。
+    // recentOpponentsはそのまま残す(直前の相手として覚えている)。
+    await runInDurableObject(stub, async (_instance, state) => {
+      const stored = (await state.storage.get('quick-match-queue-v1')) as Record<string, unknown>;
+      await state.storage.put('quick-match-queue-v1', { ...stored, matches: {} });
+    });
+
+    // 直後にAが再度並ぶ。相手がいないのでただ待機。
+    const aAgain = await stub.join(a);
+    expect(aAgain.state).toBe('waiting');
+
+    // Bも直後に再度並ぶ。Aは直前の相手なので、猶予中は組まずに両方待機に残る。
+    const bAgain = await stub.join(b);
+    expect(bAgain.state).toBe('waiting');
+  });
+});
