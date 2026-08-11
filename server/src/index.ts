@@ -1,8 +1,10 @@
 import { PROTOCOL_SCAFFOLD } from '@bravers/protocol';
 import { handleAuthRequest } from './http/authController';
 import { handleMatchAccessRequest } from './http/matchAccessController';
+import { handleRoomAccessRequest } from './http/roomAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
+export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
 
 const HEALTH_MATCH_ID = 'olg-102-health';
 
@@ -51,6 +53,9 @@ export default {
 
     const matchResponse = await handleMatchAccessRequest(request, env);
     if (matchResponse) return matchResponse;
+
+    const roomResponse = await handleRoomAccessRequest(request, env);
+    if (roomResponse) return roomResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

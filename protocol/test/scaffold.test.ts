@@ -33,6 +33,12 @@ import {
   parseMatchViewerEvent,
   parseMatchViewerEventBatch,
   parseMatchViewerSync,
+  parseRoomCode,
+  parseRoomResponse,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  ROOM_CODE_PATTERN,
+  ROOM_STATES,
   serializeMatchSeatAuthClientFrame,
   type MatchAction,
   type MatchCommandEnvelope,
@@ -866,5 +872,63 @@ describe('@bravers/protocol scaffold', () => {
       ...resultResponse,
       result: { ...result, finalStateHash: 'hidden' },
     })).toBeNull();
+  });
+
+  it('OLG-300 room codeとroom response DTOをexact decodeする', () => {
+    expect(ROOM_CODE_ALPHABET).toBe('ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+    expect(ROOM_CODE_LENGTH).toBe(6);
+    for (const excluded of ['I', 'L', 'O', '0', '1']) {
+      expect(ROOM_CODE_ALPHABET.includes(excluded)).toBe(false);
+    }
+    expect(parseRoomCode('ABCDEF')).toBe('ABCDEF');
+    for (const invalid of ['ABCDE', 'ABCDEFG', 'abcdef', 'AB0DEF', '', null, 42]) {
+      expect(parseRoomCode(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+    expect(ROOM_CODE_PATTERN.test('ABCDEF')).toBe(true);
+    expect(ROOM_STATES).toEqual([
+      'waiting_for_guest',
+      'waiting_for_ready',
+      'starting',
+      'expired',
+    ]);
+
+    const matchId = parseMatchId('pvp-room-response');
+    if (!matchId) throw new Error('Expected valid matchId fixture');
+    const waiting = {
+      type: 'room',
+      viewerSeat: 'host',
+      room: {
+        code: parseRoomCode('ABCDEF')!,
+        state: 'waiting_for_guest',
+        hostReady: false,
+        guestReady: false,
+        matchId: null,
+      },
+    } as const;
+    expect(parseRoomResponse(waiting)).toEqual(waiting);
+
+    const starting = {
+      type: 'room',
+      viewerSeat: 'guest',
+      room: {
+        code: parseRoomCode('ABCDEF')!,
+        state: 'starting',
+        hostReady: true,
+        guestReady: true,
+        matchId,
+      },
+    } as const;
+    expect(parseRoomResponse(starting)).toEqual(starting);
+
+    for (const invalid of [
+      { ...waiting, extra: true },
+      { ...waiting, viewerSeat: 'spectator' },
+      { ...waiting, room: { ...waiting.room, extra: true } },
+      { ...waiting, room: { ...waiting.room, state: 'unknown' } },
+      { ...waiting, room: { ...waiting.room, matchId } },
+      { ...starting, room: { ...starting.room, matchId: null } },
+    ]) {
+      expect(parseRoomResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
   });
 });

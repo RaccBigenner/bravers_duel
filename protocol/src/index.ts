@@ -589,7 +589,11 @@ export type MatchTerminalProjection =
     }
   | {
       state: 'abandoned';
-      winner: 1;
+      /**
+       * OLG-301: NPC戦は常に1（NPC固定）。PvPは離脱していない側のMatchProjectionPlayerIndex
+       * になる（0=player-1, 1=player-2）。
+       */
+      winner: MatchProjectionPlayerIndex;
       reason: 'player_abandoned';
     };
 
@@ -1413,9 +1417,9 @@ export function parseMatchTerminalProjection(value: unknown): MatchTerminalProje
     return { state: 'cancelled', winner: null, reason: value.reason };
   }
   return value.state === 'abandoned' &&
-    value.winner === 1 &&
+    projectionPlayer(value.winner) &&
     value.reason === 'player_abandoned'
-    ? { state: 'abandoned', winner: 1, reason: 'player_abandoned' }
+    ? { state: 'abandoned', winner: value.winner, reason: 'player_abandoned' }
     : null;
 }
 
@@ -1688,4 +1692,87 @@ export function parseMatchResultResponse(value: unknown): MatchResultResponse | 
   if (value.result === null) return { type: 'matchResult', matchId, result: null };
   const result = parseMatchTerminalProjection(value.result);
   return result ? { type: 'matchResult', matchId, result } : null;
+}
+
+/**
+ * OLG-300: 招待ルーム（G3 PvP）。招待URL/6文字codeで非公開卓を作り、host/guestの2人が
+ * joinしReadyし合ったら試合開始用のmatchId/seedを予約する。room自体の状態遷移だけを扱い、
+ * 対戦本体（MatchDO、OLG-301）とは別境界にする。
+ */
+export type RoomSeatId = 'host' | 'guest';
+
+declare const roomCodeBrand: unique symbol;
+export type RoomCode = string & { readonly [roomCodeBrand]: true };
+
+/** 読み上げ・手書きの誤読を避けるため I/L/O/0/1 を除いた31文字（scripts/invites.mjsと同じ文字種）。 */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 6;
+export const ROOM_CODE_PATTERN = new RegExp(`^[${ROOM_CODE_ALPHABET}]{${ROOM_CODE_LENGTH}}$`);
+
+export function parseRoomCode(value: unknown): RoomCode | null {
+  return typeof value === 'string' && ROOM_CODE_PATTERN.test(value) ? (value as RoomCode) : null;
+}
+
+export const ROOM_STATES = [
+  'waiting_for_guest',
+  'waiting_for_ready',
+  'starting',
+  'expired',
+] as const;
+export type RoomState = (typeof ROOM_STATES)[number];
+
+export interface RoomDescriptor {
+  code: RoomCode;
+  state: RoomState;
+  hostReady: boolean;
+  guestReady: boolean;
+  /** state==='starting'の時だけ埋まる。MatchDOはこのIDでPvP対戦を開始する（OLG-301）。 */
+  matchId: MatchId | null;
+}
+
+export interface RoomResponse {
+  type: 'room';
+  viewerSeat: RoomSeatId;
+  room: RoomDescriptor;
+}
+
+const ROOM_DESCRIPTOR_KEYS = ['code', 'state', 'hostReady', 'guestReady', 'matchId'] as const;
+
+function parseRoomDescriptor(value: unknown): RoomDescriptor | null {
+  if (!plainObject(value) || !exactKeys(value, ROOM_DESCRIPTOR_KEYS, ROOM_DESCRIPTOR_KEYS)) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  if (
+    !code ||
+    typeof value.state !== 'string' ||
+    !(ROOM_STATES as readonly string[]).includes(value.state) ||
+    typeof value.hostReady !== 'boolean' ||
+    typeof value.guestReady !== 'boolean'
+  ) {
+    return null;
+  }
+  const state = value.state as RoomState;
+  if (state === 'starting') {
+    const matchId = parseMatchId(value.matchId);
+    return matchId
+      ? { code, state, hostReady: value.hostReady, guestReady: value.guestReady, matchId }
+      : null;
+  }
+  return value.matchId === null
+    ? { code, state, hostReady: value.hostReady, guestReady: value.guestReady, matchId: null }
+    : null;
+}
+
+export function parseRoomResponse(value: unknown): RoomResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ['type', 'viewerSeat', 'room'], ['type', 'viewerSeat', 'room']) ||
+    value.type !== 'room' ||
+    (value.viewerSeat !== 'host' && value.viewerSeat !== 'guest')
+  ) {
+    return null;
+  }
+  const room = parseRoomDescriptor(value.room);
+  return room ? { type: 'room', viewerSeat: value.viewerSeat, room } : null;
 }
