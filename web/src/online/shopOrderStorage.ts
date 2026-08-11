@@ -13,6 +13,8 @@
 const PENDING_ORDER_KEY = 'bravers-duel:pending-shop-order:v1';
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const STARTER_ID_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/;
+// server/src/http/shopController.tsのPRINTING_ID_PATTERNと同じ形。
+const PRINTING_ID_PATTERN = /^[1-9][0-9]*-[A-Z][0-9]{3}-[A-Z]{1,3}$/;
 
 export interface ShopOrderStorageLike {
   getItem(key: string): string | null;
@@ -22,7 +24,9 @@ export interface ShopOrderStorageLike {
 
 export type PendingShopOrder =
   | { kind: 'starter-purchase'; idempotencyKey: string; starterId: string }
-  | { kind: 'booster-open'; idempotencyKey: string };
+  | { kind: 'booster-open'; idempotencyKey: string }
+  | { kind: 'npc-market-buy'; idempotencyKey: string; printingId: string }
+  | { kind: 'npc-buyback-sell'; idempotencyKey: string; printingId: string };
 
 function exactRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -55,6 +59,14 @@ function parsePendingOrder(raw: string | null): PendingShopOrder | null {
     }
     if (typeof v.starterId !== 'string' || !STARTER_ID_PATTERN.test(v.starterId)) return null;
     return { kind: 'starter-purchase', idempotencyKey: v.idempotencyKey, starterId: v.starterId };
+  }
+  if (v.kind === 'npc-market-buy' || v.kind === 'npc-buyback-sell') {
+    if (!exactRecord(v, ['kind', 'idempotencyKey', 'printingId'])) return null;
+    if (typeof v.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY_PATTERN.test(v.idempotencyKey)) {
+      return null;
+    }
+    if (typeof v.printingId !== 'string' || !PRINTING_ID_PATTERN.test(v.printingId)) return null;
+    return { kind: v.kind, idempotencyKey: v.idempotencyKey, printingId: v.printingId };
   }
   return null;
 }

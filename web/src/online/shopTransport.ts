@@ -33,7 +33,9 @@ export type ShopOrderResult =
       printingIds: string[];
       instanceIds: string[];
       balanceAfter: number;
-    };
+    }
+  | { kind: 'npc-market-buy'; instanceId: string; priceBp: number; balanceAfter: number }
+  | { kind: 'npc-buyback-sell'; instanceId: string; priceBp: number; balanceAfter: number };
 
 export type ShopTransportErrorKind =
   | 'session'
@@ -42,13 +44,21 @@ export type ShopTransportErrorKind =
   | 'insufficient_balance'
   | 'contended'
   | 'temporary'
-  | 'protocol';
+  | 'protocol'
+  /** OLG-211: NPC在庫が無い(購入試行時) */
+  | 'no_stock'
+  /** OLG-211: 売却できる個体を所持していない(売却試行時) */
+  | 'no_sellable_instance'
+  /** OLG-211: 同一Oracleの直近上限(購入7日5個体/売却当日上限)に達した */
+  | 'oracle_cap_exceeded'
+  /** OLG-211: 1日あたりの上限(自分または全体)に達した */
+  | 'daily_cap_exceeded';
 
 export class ShopTransportError extends Error {
   constructor(
     public readonly kind: ShopTransportErrorKind,
     public readonly status: number | null = null,
-    /** insufficient_balanceの時、現在のBP残高 */
+    /** insufficient_balanceの時は残高、上限系の時はremainingBp/soldToday/boughtRecentlyなど付随する数値 */
     public readonly balance: number | null = null,
   ) {
     super(`SHOP_TRANSPORT_${kind.toUpperCase()}`);
@@ -160,19 +170,62 @@ function parseBoosterOpenResult(body: unknown): {
   };
 }
 
+function parseNpcCardOrderResult(
+  body: unknown,
+): { instanceId: string; priceBp: number; balanceAfter: number } | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const v = body as Record<string, unknown>;
+  if (
+    typeof v.instanceId !== 'string' ||
+    typeof v.priceBp !== 'number' ||
+    typeof v.balanceAfter !== 'number'
+  ) {
+    return null;
+  }
+  return { instanceId: v.instanceId, priceBp: v.priceBp, balanceAfter: v.balanceAfter };
+}
+
+function numberField(body: unknown, field: string): number | null {
+  if (typeof body !== 'object' || body === null) return null;
+  const value = (body as Record<string, unknown>)[field];
+  return typeof value === 'number' ? value : null;
+}
+
 /** 終端の業務エラー(取り直しても結果は変わらないので台帳を消してよい)ならエラーを投げる */
-function classifyTerminalFailure(status: number, body: unknown): ShopTransportError | null {
+function classifyTerminalFailure(
+  status: number,
+  body: unknown,
+  kind: PendingShopOrder['kind'],
+): ShopTransportError | null {
   const errorCode =
     typeof body === 'object' && body !== null ? (body as Record<string, unknown>).error : undefined;
   if (status === 401) return new ShopTransportError('session', status);
   if (status === 404) return new ShopTransportError('not_found', status);
   if (status === 403) return new ShopTransportError('not_released', status);
   if (status === 409 && errorCode === 'BP_INSUFFICIENT_BALANCE') {
-    const balance =
-      typeof (body as Record<string, unknown>).balance === 'number'
-        ? ((body as Record<string, unknown>).balance as number)
-        : null;
-    return new ShopTransportError('insufficient_balance', status, balance);
+    return new ShopTransportError('insufficient_balance', status, numberField(body, 'balance'));
+  }
+  if (kind === 'npc-market-buy') {
+    if (status === 409 && errorCode === 'NPC_MARKET_NO_STOCK') {
+      return new ShopTransportError('no_stock', status);
+    }
+    if (status === 409 && errorCode === 'NPC_MARKET_ACCOUNT_ORACLE_PURCHASE_CAP_EXCEEDED') {
+      return new ShopTransportError('oracle_cap_exceeded', status, numberField(body, 'boughtRecently'));
+    }
+  }
+  if (kind === 'npc-buyback-sell') {
+    if (status === 409 && errorCode === 'NPC_BUYBACK_NO_SELLABLE_INSTANCE') {
+      return new ShopTransportError('no_sellable_instance', status);
+    }
+    if (status === 409 && errorCode === 'NPC_BUYBACK_ACCOUNT_DAILY_CAP_EXCEEDED') {
+      return new ShopTransportError('daily_cap_exceeded', status, numberField(body, 'remainingBp'));
+    }
+    if (status === 409 && errorCode === 'NPC_BUYBACK_ACCOUNT_ORACLE_CAP_EXCEEDED') {
+      return new ShopTransportError('oracle_cap_exceeded', status, numberField(body, 'soldToday'));
+    }
+    if (status === 409 && errorCode === 'NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED') {
+      return new ShopTransportError('daily_cap_exceeded', status);
+    }
   }
   return null;
 }
@@ -216,6 +269,20 @@ export class BrowserShopTransport {
     return this.#send(order, signal);
   }
 
+  /** NPCシングル市場から指定printingIdを1枚固定価格で購入する(OLG-211) */
+  async buyCard(printingId: string, signal?: AbortSignal): Promise<ShopOrderResult> {
+    const idempotencyKey = (this.dependencies.createIdempotencyKey ?? defaultCreateIdempotencyKey)();
+    const order: PendingShopOrder = { kind: 'npc-market-buy', idempotencyKey, printingId };
+    return this.#send(order, signal);
+  }
+
+  /** 所持している指定printingIdの個体を1枚NPCへ固定価格で売却する(OLG-211) */
+  async sellCard(printingId: string, signal?: AbortSignal): Promise<ShopOrderResult> {
+    const idempotencyKey = (this.dependencies.createIdempotencyKey ?? defaultCreateIdempotencyKey)();
+    const order: PendingShopOrder = { kind: 'npc-buyback-sell', idempotencyKey, printingId };
+    return this.#send(order, signal);
+  }
+
   /**
    * 前回中断した注文を、同じIdempotency-Keyのまま再送する。
    * 前回中断した注文が無ければnullを返す(呼び出し側は通常の画面を出せばよい)。
@@ -230,8 +297,21 @@ export class BrowserShopTransport {
     // 送信の直前に書く: ここでプロセスが落ちても、次回はこのidempotencyKeyで再送できる。
     this.orders.writePending(order);
 
-    const path = order.kind === 'starter-purchase' ? '/me/starter/purchase' : '/me/booster/open';
-    const body = order.kind === 'starter-purchase' ? { starterId: order.starterId } : {};
+    const path = {
+      'starter-purchase': '/me/starter/purchase',
+      'booster-open': '/me/booster/open',
+      'npc-market-buy': '/me/cards/buy',
+      'npc-buyback-sell': '/me/cards/sell',
+    }[order.kind];
+    const body =
+      order.kind === 'starter-purchase'
+        ? { starterId: order.starterId }
+        : order.kind === 'npc-market-buy' || order.kind === 'npc-buyback-sell'
+          ? { printingId: order.printingId }
+          : {};
+    // server/src/http/shopController.ts: starter購入/ブースター開封は201(新規発行)、
+    // NPC市場の購入/売却は既存個体の移転なので200(処理成功)を返す。
+    const successStatus = order.kind === 'starter-purchase' || order.kind === 'booster-open' ? 201 : 200;
 
     let response: Response;
     try {
@@ -250,9 +330,9 @@ export class BrowserShopTransport {
       throw new ShopTransportError('temporary');
     }
 
-    if (response.status !== 201) {
+    if (response.status !== successStatus) {
       const parsedBody = await readBoundedJson(response).catch(() => null);
-      const terminal = classifyTerminalFailure(response.status, parsedBody);
+      const terminal = classifyTerminalFailure(response.status, parsedBody, order.kind);
       if (terminal) {
         this.orders.clearPending(order);
         throw terminal;
@@ -268,10 +348,16 @@ export class BrowserShopTransport {
       this.orders.clearPending(order);
       return { kind: 'starter-purchase', ...parsed };
     }
-    const parsed = parseBoosterOpenResult(parsedBody);
+    if (order.kind === 'booster-open') {
+      const parsed = parseBoosterOpenResult(parsedBody);
+      if (!parsed) throw new ShopTransportError('protocol', response.status);
+      this.orders.clearPending(order);
+      return { kind: 'booster-open', ...parsed };
+    }
+    const parsed = parseNpcCardOrderResult(parsedBody);
     if (!parsed) throw new ShopTransportError('protocol', response.status);
     this.orders.clearPending(order);
-    return { kind: 'booster-open', ...parsed };
+    return { kind: order.kind, ...parsed };
   }
 }
 
