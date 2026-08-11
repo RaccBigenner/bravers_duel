@@ -99,6 +99,23 @@ exitの一言まとめ:
   seatに依存しない作りのはずなので、まず現状のまま2 seat目でも動くか検証してから必要分だけ拡張する）。
 - 複数タブ: OLG-114の操作権1タブ制御をplayer-2側にも同様に適用する。
 
+**2026-08-11更新**: 2つ進めた。
+1. clock判定ロジックを`server/src/match/pvpClock.ts`として純粋関数で先行実装済み（18 tests、
+   標準/ゆっくりpreset・チェスクロック・再接続猶予90s・大きな時間切れの連続/合計判定）。
+   MatchDurableObjectのcommand処理経路・自動処理タイマー・終局処理への実配線は未着手のまま
+   （次段。下記の残課題と合わせて着手するとよい）。
+2. OLG-302で既知の残課題として明記されていた`captureLifecycleAuthenticatedSockets`/
+   `deliverLifecycleTerminalProjection`（cancel/abandon直後のterminal push経路）のplayer-2欠落を
+   修正した。両メソッドをseat別に対応させ、terminal projectionをseatごとに個別に組み立てて
+   配信するよう改修（1つのprojectionを全recipientへ配信していた旧実装のまま両seat分を集めると、
+   `deliverMatchProjection`のseat検査でfail closedし両seatとも意図せずMATCH_UNAVAILABLEで
+   切断される不具合があった）。回帰テスト
+   （`server/test/matchDurableObject.test.ts`「OLG-303: PvP終端(abandon)のterminal pushは
+   seat別に配信され...」）を追加し、修正前のコードで実際にタイムアウト（両者とも終端pushを
+   受け取れない）することを確認済み。npm test全緑（server414/protocol18/engine230/web77/admin47）。
+   **残り**: pvpClock.tsのMatchDO配線（本Step Dの本題）、reconnect/複数タブのPvP player-2側での
+   実機検証。次にOLG-303へ着手する人はここから続ける。
+
 ### Step E: 共通BPと同一ペア逓減（OLG-304）— **G2のBP台帳完了待ち**
 
 - G2のownership/BP ledger（OLG-200系）が固まるまで着手しない。依存が解けたら、

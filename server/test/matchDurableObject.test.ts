@@ -4876,6 +4876,68 @@ describe('OLG-301 MatchDO PvP core', () => {
     socket2.close(1000, 'done');
   });
 
+  it('OLG-303: PvP終端(abandon)のterminal pushはseat別に配信され、player-2のterminal pushにplayer-1の非公開情報が混ざらない', async () => {
+    const battle = await startPvpBattleFor();
+    const issuedP1 = await battle.stub.issueSeatToken(battle.player1);
+    const issuedP2 = await battle.stub.issueSeatToken(battle.player2);
+    if (issuedP1.state !== 'issued' || issuedP2.state !== 'issued') {
+      throw new Error('Expected issued seat tokens for both seats');
+    }
+
+    const socket1 = await openPlayerSocket(battle.stub, battle.id, battle.player1);
+    const socket2 = await openPlayerSocket(battle.stub, battle.id, battle.player2);
+    await authenticateBattle(socket1, issuedP1.seatToken);
+    await authenticateBattle(socket2, issuedP2.seatToken);
+
+    const snapshot = (await battle.stub.getNpcBattleSnapshot(
+      battle.player1,
+    )) as unknown as AuthoritativeBattleSnapshot;
+    const p1HiddenIds = [
+      ...snapshot.battleCards.players[HUMAN_PLAYER].hand,
+      ...snapshot.battleCards.players[HUMAN_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    const p2HiddenIds = [
+      ...snapshot.battleCards.players[NPC_PLAYER].hand,
+      ...snapshot.battleCards.players[NPC_PLAYER].deck,
+    ].map((card) => card.battleCardId);
+    expect(p1HiddenIds.length).toBeGreaterThan(0);
+    expect(p2HiddenIds.length).toBeGreaterThan(0);
+
+    // player-2自身がabandonする。両方のsocketが自分のseatに対応するterminal pushを受け、
+    // MATCH_ENDEDでcloseされることまで確認する（片方だけ配信漏れ/相手視点の混入が無いこと）。
+    const [transcript1, transcript2] = await Promise.all([
+      socketTranscriptUntilClose(socket1),
+      socketTranscriptUntilClose(socket2),
+      battle.stub.abandonNpcBattle({
+        principal: battle.player2,
+        reason: 'player_abandoned',
+      }),
+    ]);
+
+    const messages1 = transcript1.filter(
+      (outcome): outcome is Extract<SocketOutcome, { kind: 'message' }> => outcome.kind === 'message',
+    );
+    const messages2 = transcript2.filter(
+      (outcome): outcome is Extract<SocketOutcome, { kind: 'message' }> => outcome.kind === 'message',
+    );
+    expect(messages1.length).toBeGreaterThan(0);
+    expect(messages2.length).toBeGreaterThan(0);
+    const encoded1 = messages1.map((message) => message.data).join('\n');
+    const encoded2 = messages2.map((message) => message.data).join('\n');
+
+    for (const id of p2HiddenIds) expect(encoded1).not.toContain(id);
+    for (const id of p1HiddenIds) expect(encoded2).not.toContain(id);
+    expect(encoded1).not.toContain(battle.player2.accountId);
+    expect(encoded1).not.toContain(battle.player2.sessionId);
+    expect(encoded2).not.toContain(battle.player1.accountId);
+    expect(encoded2).not.toContain(battle.player1.sessionId);
+
+    const lastOutcome1 = transcript1[transcript1.length - 1];
+    const lastOutcome2 = transcript2[transcript2.length - 1];
+    expect(lastOutcome1?.kind).toBe('close');
+    expect(lastOutcome2?.kind).toBe('close');
+  });
+
   it('OLG-302: player-2はabandonNpcBattle/cancelNpcBattleの戻り値でも自分自身のprincipal/seatIdを受け取る（player-1固定で漏れない）', async () => {
     const battle = await startPvpBattleFor();
     const abandoned = await battle.stub.abandonNpcBattle({

@@ -2447,36 +2447,40 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /**
-   * OLG-302で判明した既知の残課題: このメソッドはplayer-1のsocketしか捕捉しない
-   * （lifecycleFromRowを既定のplayer-1のまま呼んでいる）。PvPのterminal push
-   * （cancel/abandon直後にdeliverLifecycleTerminalProjectionへ渡す配信先）はplayer-2の
-   * socketを含められないため、player-2はterminal projectionをここでは受け取れず
-   * reconnect/recovery read（getNpcBattlePublicResult等、OLG-302で修正済み）経由での
-   * 取得に頼る。ここを単純にplayer-2も含めるよう広げると、
-   * deliverLifecycleTerminalProjectionが「captured[0]のattachmentから作った1つの
-   * projectionを全recipientへ配信する」実装のため、player-1視点のprojection
-   * （相手の手札等）がplayer-2のsocketへ配信される実データ漏洩を新たに作る。
-   * 正しい修正はseat別にprojectionを組み立てて配信先ごとに出し分けることで、
-   * OLG-303（reconnect/複数tab）側で本腰を入れて設計する。
+   * OLG-303: OLG-302の既知残課題（このメソッドがplayer-1のsocketしか捕捉していなかった）
+   * を解消し、match_kind==='pvp'ならplayer-2のsocketも合わせて捕捉する。
+   * deliverLifecycleTerminalProjection側もseat別にprojectionを組み立てて配信先ごとに
+   * 出し分けるよう改修済みなので、ここで両seat分を返しても相手視点の手札等が
+   * 誤って配信されることはない。
    */
   private captureLifecycleAuthenticatedSockets(
     lifecycle: BattleLifecycleRow,
   ): Array<{ socket: WebSocket; attachment: AuthenticatedAttachment }> {
-    const stored = this.lifecycleFromRow(lifecycle);
-    if (stored.assignmentVersion === null) return [];
+    const seats: MatchSeatId[] =
+      lifecycle.match_kind === 'pvp' ? ['player-1', 'player-2'] : ['player-1'];
     const captured: Array<{ socket: WebSocket; attachment: AuthenticatedAttachment }> = [];
-    for (const socket of this.ctx.getWebSockets()) {
-      const attachment = socket.deserializeAttachment() as unknown;
-      if (
-        isExactAuthenticatedAttachment(attachment) &&
-        attachment.matchId === stored.matchId &&
-        attachment.accountId === stored.principal.accountId &&
-        attachment.sessionId === stored.principal.sessionId &&
-        attachment.sessionVersion === stored.principal.sessionVersion &&
-        attachment.seatId === stored.seatId &&
-        attachment.assignmentVersion === stored.assignmentVersion
-      ) {
-        captured.push({ socket, attachment });
+    for (const seat of seats) {
+      let stored: NpcBattleLifecycle;
+      try {
+        stored = this.lifecycleFromRow(lifecycle, seat);
+      } catch {
+        // このseatの行がまだ未確定/不正なら配信対象に含めない（既存のfail-closed方針を踏襲）。
+        continue;
+      }
+      if (stored.assignmentVersion === null) continue;
+      for (const socket of this.ctx.getWebSockets()) {
+        const attachment = socket.deserializeAttachment() as unknown;
+        if (
+          isExactAuthenticatedAttachment(attachment) &&
+          attachment.matchId === stored.matchId &&
+          attachment.accountId === stored.principal.accountId &&
+          attachment.sessionId === stored.principal.sessionId &&
+          attachment.sessionVersion === stored.principal.sessionVersion &&
+          attachment.seatId === stored.seatId &&
+          attachment.assignmentVersion === stored.assignmentVersion
+        ) {
+          captured.push({ socket, attachment });
+        }
       }
     }
     return captured;
@@ -2786,35 +2790,52 @@ export class MatchDO extends DurableObject<Env> {
     );
   }
 
+  /**
+   * OLG-303: captureLifecycleAuthenticatedSockets が両seat分のsocketを返すようになったため、
+   * ここでseatごとにgroup化してから個別にprojectionを組み立てて配信する。1つのprojectionを
+   * 全recipientへ配信していた旧実装だと相手視点のprojection（相手の手札等）が誤って配信される
+   * ため、必ずseat別に分けて呼ぶこと。
+   */
   private async deliverLifecycleTerminalProjection(
     captured: readonly { socket: WebSocket; attachment: AuthenticatedAttachment }[],
     lifecycle: BattleLifecycleRow,
   ): Promise<void> {
-    const origin = captured[0];
-    if (!origin) return;
-    let projection: MatchPlayerProjection;
-    try {
-      projection = this.playerProjectionFor(origin.attachment, lifecycle);
-      if (!projection.terminal) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
-    } catch (error) {
-      if (error instanceof MatchBattleError || error instanceof EngineBattleAdapterError) {
-        for (const recipient of captured) {
-          this.closeMatchSocket(
-            recipient.socket,
-            MATCH_UNAVAILABLE_CLOSE_CODE,
-            MATCH_UNAVAILABLE_CLOSE_REASON,
-          );
-        }
-        return;
-      }
-      throw error;
+    const bySeat = new Map<
+      MatchSeatId,
+      Array<{ socket: WebSocket; attachment: AuthenticatedAttachment }>
+    >();
+    for (const entry of captured) {
+      const group = bySeat.get(entry.attachment.seatId);
+      if (group) group.push(entry);
+      else bySeat.set(entry.attachment.seatId, [entry]);
     }
-    await this.deliverMatchProjection(
-      origin.socket,
-      captured.map((recipient) => recipient.socket),
-      projection,
-      null,
-    );
+    for (const group of bySeat.values()) {
+      const origin = group[0];
+      if (!origin) continue;
+      let projection: MatchPlayerProjection;
+      try {
+        projection = this.playerProjectionFor(origin.attachment, lifecycle);
+        if (!projection.terminal) throw new MatchBattleError('MATCH_BATTLE_STATE_INVALID');
+      } catch (error) {
+        if (error instanceof MatchBattleError || error instanceof EngineBattleAdapterError) {
+          for (const recipient of group) {
+            this.closeMatchSocket(
+              recipient.socket,
+              MATCH_UNAVAILABLE_CLOSE_CODE,
+              MATCH_UNAVAILABLE_CLOSE_REASON,
+            );
+          }
+          continue;
+        }
+        throw error;
+      }
+      await this.deliverMatchProjection(
+        origin.socket,
+        group.map((recipient) => recipient.socket),
+        projection,
+        null,
+      );
+    }
   }
 
   private async handleAuthenticatedGameFrame(
