@@ -2531,3 +2531,151 @@ export function isModerationRecordPastRetention(
   if (!nonNegativeSafeInteger(resolvedAtEpochMs) || !nonNegativeSafeInteger(nowEpochMs)) return false;
   return nowEpochMs - resolvedAtEpochMs >= MODERATION_RECORD_RETENTION_DAYS * MS_PER_RETENTION_DAY;
 }
+
+/**
+ * OLG-406: 問い合わせ・意見（G4）。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 249行 3.5「問い合わせ・意見」。
+ *
+ * 種別/kind判定・診断情報の同意ゲートはclient（送信前プレビュー）とserver（authoritative
+ * 検証）の両方が同じ判定をする必要があるため、他の型/parseと同じくprotocolへ置く。
+ * DB書き込み・受付番号生成（乱数を要る）はserver専用のため`server/src/support/`に残す
+ * （`server/src/support/supportTicketLogic.ts`）。元はOLG-115（招待コード）と同じ先行順序で
+ * DB/認証配線を持たない決定論的ロジックだけを先に置いたものを、実配線時にここへ移した。
+ */
+export const SUPPORT_TICKET_CATEGORIES = [
+  'bug',
+  'rule',
+  'balance',
+  'ui',
+  'account',
+  'match_trade',
+  'request',
+  'other',
+] as const;
+export type SupportTicketCategory = (typeof SUPPORT_TICKET_CATEGORIES)[number];
+
+/** 返信が必要な問い合わせと、返信不要の意見を分ける */
+export const SUPPORT_TICKET_KINDS = ['response_required', 'feedback_only'] as const;
+export type SupportTicketKind = (typeof SUPPORT_TICKET_KINDS)[number];
+
+export const SUPPORT_TICKET_BODY_MIN_LENGTH = 1;
+export const SUPPORT_TICKET_BODY_MAX_LENGTH = 4000;
+
+export const SUPPORT_TICKET_SUBMISSION_REJECTION_REASONS = [
+  'CATEGORY_INVALID',
+  'KIND_INVALID',
+  'BODY_EMPTY',
+  'BODY_TOO_LONG',
+] as const;
+export type SupportTicketSubmissionRejectionReason =
+  (typeof SUPPORT_TICKET_SUBMISSION_REJECTION_REASONS)[number];
+
+export type SupportTicketSubmissionValidation =
+  | { ok: true; body: string }
+  | { ok: false; reason: SupportTicketSubmissionRejectionReason };
+
+/**
+ * 送信内容が受理できる形か判定する(存在確認・永続化はしない)。
+ * `input.body`は前後空白を除いた長さで判定するが、返す`body`はtrim後の値
+ * (保存・表示はtrim後の値を正本にする)。
+ */
+export function validateSupportTicketSubmission(input: {
+  category?: unknown;
+  kind?: unknown;
+  body?: unknown;
+}): SupportTicketSubmissionValidation {
+  if (!(SUPPORT_TICKET_CATEGORIES as readonly unknown[]).includes(input?.category)) {
+    return { ok: false, reason: 'CATEGORY_INVALID' };
+  }
+  if (!(SUPPORT_TICKET_KINDS as readonly unknown[]).includes(input?.kind)) {
+    return { ok: false, reason: 'KIND_INVALID' };
+  }
+  const body = typeof input?.body === 'string' ? input.body.trim() : '';
+  if (body.length < SUPPORT_TICKET_BODY_MIN_LENGTH) {
+    return { ok: false, reason: 'BODY_EMPTY' };
+  }
+  if (body.length > SUPPORT_TICKET_BODY_MAX_LENGTH) {
+    return { ok: false, reason: 'BODY_TOO_LONG' };
+  }
+  return { ok: true, body };
+}
+
+/** 設計3.5「同意を得てbuild ID、OS、ブラウザ、画面サイズ、locale、通信状態を添付」の対象項目 */
+export const SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS = [
+  'buildId',
+  'os',
+  'browser',
+  'screenSize',
+  'locale',
+  'networkStatus',
+] as const;
+export type SupportTicketOptionalDiagnosticField =
+  (typeof SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS)[number];
+
+export interface SupportTicketDiagnosticContext {
+  matchId?: string | null;
+  eventSequence?: number | null;
+  buildId?: string | null;
+  os?: string | null;
+  browser?: string | null;
+  screenSize?: string | null;
+  locale?: string | null;
+  networkStatus?: string | null;
+}
+
+/**
+ * 送信前に確認できる診断情報のプレビューを作る
+ * (設計3.5「自由記述を送る前に、含まれる診断情報を確認できる」)。
+ *
+ * `context.matchId`/`context.eventSequence`(対戦中の自動添付情報)は同意の対象外で、
+ * 値があれば常に含める。`SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS`は`consent`が真の時だけ
+ * 含める。clientは送信前にこの戻り値をそのままユーザーへ見せ、送信bodyにもそのまま使う。
+ */
+export function buildSupportTicketDiagnosticSnapshot(
+  context: SupportTicketDiagnosticContext | null | undefined,
+  consent: boolean,
+): Record<string, string | number> {
+  const snapshot: Record<string, string | number> = {};
+  const ctx = context ?? {};
+  if (ctx.matchId != null && ctx.eventSequence != null) {
+    snapshot.matchId = ctx.matchId;
+    snapshot.eventSequence = ctx.eventSequence;
+  }
+  if (consent) {
+    for (const field of SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS) {
+      const value = ctx[field];
+      if (value != null) snapshot[field] = value;
+    }
+  }
+  return snapshot;
+}
+
+const SUPPORT_RECEIPT_ID_PATTERN = /^SUP-\d{8}-\d{6}$/;
+
+/** 受付番号の見た目が正しいか(存在確認はしない) */
+export function isValidSupportReceiptIdFormat(receiptId: unknown): receiptId is string {
+  return typeof receiptId === 'string' && SUPPORT_RECEIPT_ID_PATTERN.test(receiptId);
+}
+
+/** 送信後に受付番号を表示する(設計3.5)。 */
+export interface SupportTicketResponse {
+  type: 'supportTicket';
+  receiptId: string;
+  kind: SupportTicketKind;
+}
+
+const SUPPORT_TICKET_RESPONSE_KEYS = ['type', 'receiptId', 'kind'] as const;
+
+export function parseSupportTicketResponse(value: unknown): SupportTicketResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_TICKET_RESPONSE_KEYS, SUPPORT_TICKET_RESPONSE_KEYS) ||
+    value.type !== 'supportTicket' ||
+    !isValidSupportReceiptIdFormat(value.receiptId) ||
+    typeof value.kind !== 'string' ||
+    !(SUPPORT_TICKET_KINDS as readonly string[]).includes(value.kind)
+  ) {
+    return null;
+  }
+  return { type: 'supportTicket', receiptId: value.receiptId, kind: value.kind as SupportTicketKind };
+}

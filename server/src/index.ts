@@ -8,6 +8,7 @@ import { handleDuelSpaceAccessRequest } from './http/duelSpaceAccessController';
 import { handleQueueAccessRequest } from './http/queueAccessController';
 import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
 import { handleShopRequest } from './http/shopController';
+import { handleSupportAccessRequest } from './http/supportAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
@@ -83,6 +84,9 @@ export default {
 
     const deckResponse = await handleDeckRequest(request, env);
     if (deckResponse) return deckResponse;
+
+    const supportResponse = await handleSupportAccessRequest(request, env);
+    if (supportResponse) return supportResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

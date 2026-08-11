@@ -1154,3 +1154,131 @@
 @media (prefers-reduced-motion: reduce) {
   .starter-box-case { transition: none; }
 }
+
+/* OLG-406: 問い合わせ・意見フォーム。quick-matchと同じダーク配色（既存パレット再利用）。 */
+.support-form {
+  min-height: 100dvh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px 40px;
+  background: #14151c;
+  color: #e6e9f2;
+}
+
+.support-form-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.support-form-card h1 { font-size: 18px; margin: 0; text-align: center; }
+
+.support-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #cfd4e8;
+}
+
+.support-form-field > span:first-child { font-weight: 700; }
+
+.support-form-field select,
+.support-form-field textarea {
+  background: #1e202c;
+  color: #e6e9f2;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  min-height: 44px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.support-form-field textarea { resize: vertical; }
+
+.support-form-counter { align-self: flex-end; font-size: 12px; color: #9aa3c0; }
+
+.support-form-kind {
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.support-form-kind legend { font-size: 13px; font-weight: 700; padding: 0 4px; color: #cfd4e8; }
+
+.support-form-kind label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  min-height: 44px;
+}
+
+.support-form-consent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #cfd4e8;
+  min-height: 44px;
+}
+
+.support-form-kind input[type='radio'],
+.support-form-consent input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+}
+
+.support-form-diagnostics-preview {
+  background: #1e202c;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  color: #9aa3c0;
+}
+
+.support-form-diagnostics-preview p { margin: 0 0 4px; font-weight: 700; color: #cfd4e8; }
+.support-form-diagnostics-preview ul { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+
+.support-form-error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.support-form-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+.support-form-receipt-label { margin: 0; font-size: 13px; color: #9aa3c0; text-align: center; }
+
+.support-form-receipt-id {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #82d9ff;
+  text-align: center;
+  word-break: break-all;
+}
+
+.support-form-note { margin: 0; font-size: 12.5px; color: #9aa3c0; text-align: center; line-height: 1.6; }
+
+.support-form-card .big-btn.slim { min-height: 44px; }

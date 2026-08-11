@@ -17,6 +17,7 @@ export function Home({
   onQuickMatch,
   onStarterSelect,
   onMyDecks,
+  onSupport,
   recovery,
   disabledFeatures = [],
 }: {
@@ -27,6 +28,7 @@ export function Home({
   onQuickMatch: () => void;
   onStarterSelect?: () => void;
   onMyDecks?: () => void;
+  onSupport: () => void;
   recovery?: ReactNode;
   /** OLG-407: 障害/混雑/メンテナンス時に運用者が個別に止めたオンライン機能。 */
   disabledFeatures?: readonly ServiceStatusFeature[];
@@ -94,6 +96,9 @@ export function Home({
               <span className="btn-note">オンライン版・所持カードで編成</span>
             </button>
           )}
+          <button className="big-btn secondary" onClick={onSupport}>
+            お問い合わせ・ご意見
+          </button>
         </div>
         <p className="home-note">
           プロトタイプ版 — まずはCPU対戦をお試しください。
