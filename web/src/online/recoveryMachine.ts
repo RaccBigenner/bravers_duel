@@ -12,6 +12,7 @@ import {
   type MatchPlayerProjection,
   type MatchTerminalProjection,
   type MatchViewerEvent,
+  type MatchViewerSeat,
 } from '@bravers/protocol';
 import {
   BrowserMatchTransport,
@@ -19,6 +20,7 @@ import {
   type MatchSocketLike,
 } from './matchTransport';
 import { MatchRecoveryStorage } from './recoveryStorage';
+import { PvpMatchHintStorage } from './pvpMatchHint';
 
 export type RecoveryErrorKind =
   | 'offline'
@@ -64,6 +66,8 @@ export interface MatchRecoveryDependencies {
     'activeMatch' | 'issueSeatToken' | 'matchResult' | 'createSocket' | 'startNpcBattle'
   >;
   storage: MatchRecoveryStorage;
+  /** OLG-301: room/queue発PvP対戦のreload後再発見に使う。npc discoveryのfallbackとしてのみ参照。 */
+  pvpHint: PvpMatchHintStorage;
   scheduler: RecoveryScheduler;
   randomValues(bytes: Uint8Array): Uint8Array;
   isOnline(): boolean;
@@ -158,6 +162,20 @@ export class MatchRecoveryController {
       const match = response.match;
       if (!match) {
         this.provisioningPolls = 0;
+        // OLG-301: npc discoveryは空だった。room/queue発PvP対戦のヒントがあれば直接つなぎ直す
+        // （このdiscoveryはnpc専用のためPvP対戦自体を見つけられない、既知の境界）。
+        const hint = this.dependencies.pvpHint.read();
+        if (hint) {
+          const pvpMatch: ActiveMatchDescriptor = {
+            kind: 'pvp',
+            matchId: hint.matchId,
+            seat: hint.seat,
+            state: 'active',
+          };
+          const connected = await this.connect(pvpMatch);
+          if (!connected) this.dependencies.pvpHint.clear();
+          return;
+        }
         this.publish({ phase: 'idle' });
         return;
       }
@@ -249,6 +267,19 @@ export class MatchRecoveryController {
     return (this.snapshot as RecoverySnapshot).phase === 'playing';
   }
 
+  /**
+   * OLG-301: RoomLobby/QuickMatchが対戦開始(room.state==='starting'/matched)を検知した後、
+   * matchId+seatを直接渡してつなぐ。room/queueは呼び出し時点で既にmatchIdを知っているため、
+   * npc専用のdiscover()を経由しない。reload後にもここへ戻れるよう、まずヒントを保存する。
+   */
+  async connectRoomMatch(matchId: MatchId, seat: MatchViewerSeat): Promise<boolean> {
+    if (this.snapshot.phase === 'playing' && this.snapshot.match.matchId === matchId) return true;
+    this.dependencies.pvpHint.write({ matchId, seat });
+    const match: ActiveMatchDescriptor = { kind: 'pvp', matchId, seat, state: 'active' };
+    this.publish({ phase: 'offer', match });
+    return this.resume();
+  }
+
   async retry(): Promise<boolean> {
     if (this.snapshot.phase === 'terminal') {
       await this.loadTerminal(this.snapshot.match, ++this.operation);
@@ -262,6 +293,7 @@ export class MatchRecoveryController {
     if (this.snapshot.phase !== 'terminal') return;
     this.dependencies.storage.dismissTerminal(this.snapshot.match.matchId);
     this.dependencies.storage.clearCursor(this.snapshot.match.matchId);
+    this.dependencies.pvpHint.clear();
     this.publish({ phase: 'idle' });
   }
 
@@ -423,7 +455,8 @@ export class MatchRecoveryController {
         if (
           !frame ||
           frame.projection.matchId !== match.matchId ||
-          frame.projection.viewerSeat !== 'player-1' ||
+          // OLG-301: PvPのplayer-2(guest)接続もあるため、固定でなく要求した座席と比較する。
+          frame.projection.viewerSeat !== match.seat ||
           (frame.sync.mode === 'delta' && frame.sync.afterEventSequence !== this.expectedCursor) ||
           (previous !== null &&
             (frame.projection.revision < previous.projection.revision ||
@@ -589,6 +622,7 @@ export function createMatchRecoveryController(): MatchRecoveryController {
       now: () => Date.now(),
     }),
     storage: new MatchRecoveryStorage(window.sessionStorage),
+    pvpHint: new PvpMatchHintStorage(window.sessionStorage),
     scheduler: {
       schedule(callback, delayMs) {
         const timeout = window.setTimeout(callback, delayMs);
