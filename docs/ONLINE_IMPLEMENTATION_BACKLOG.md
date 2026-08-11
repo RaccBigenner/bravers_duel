@@ -26,9 +26,9 @@ IssueがDoneでも、対応するplayer-visible exit conditionを実機で満た
 
 ### G0: Foundation
 
-状態: **進行中**。OLG-001〜006は完了。OLG-003P（本番カード公開パイプラインの有効化）は
-git側まで完了、Cloudflare側（社長のトークン設定・再デプロイ・実smoke test）が未完了で、
-G0を終える前に必ず片付ける。P0 exit reviewは依頼済み（Cloudflare側は対象外）。
+状態: **完了**。OLG-001〜006は完了。OLG-003P（本番カード公開パイプラインの有効化）は
+2026-08-11、テスト弾vol999（実害なし、社長判断2026-08-10で承認済み）を使った実publish smoke test
+で完全green化した（詳細はOLG-003Pの節を参照）。P0 exit reviewは依頼済み（Cloudflare側は対象外）。
 
 主な範囲: P0とカード公開運用
 
@@ -306,8 +306,11 @@ P5のコミュニティガイドライン、通報画面、管理設計は早く
 
 ### OLG-003P 本番カード公開パイプラインを有効化
 
-状態: **一部完了（git側）**。OLG-003のコード実装とは分離した本番運用タスク。
-残りはCloudflare側の設定・再デプロイ・実smoke testで、社長のトークン発行待ち。
+状態: **完了**（2026-08-11）。OLG-003のコード実装とは分離した本番運用タスク。
+Cloudflare側の設定・再デプロイは完了済み。実smoke testはテスト弾vol999で実施し、
+管理画面(cards.racc.games)からの実publish操作→GitHub Actions実dispatch→
+公開リポへの1コミット反映→管理画面での「公開中」表示まで全てgreenで確認した
+（screenshots/vol999-publish-smoke-green-2026-08-11.png、run 31496006271）。
 
 - [x] 非公開リポへworkflowとtrusted scriptsを同期し、実行ファイルmodeを確認
   （2026-07-30実測: 内容一致、`decode-webp-sandbox.sh`は`100755`）
@@ -327,24 +330,21 @@ P5のコミュニティガイドライン、通報画面、管理設計は早く
   安全にfailureし、公開リポへのcommitへは到達せずWIPも正常にunlockされた。
   失敗ログにカード効果・画像等の未公開値は出ていない。課金blockは解消済みで、
   この項目は下の失敗系smoke2本の受入も同時に満たしている
-- [ ] `GITHUB_PRIVATE_TOKEN`、`GITHUB_PUBLIC_TOKEN`を設定（社長のCloudflare作業）。
-  2026-08-07時点で`wrangler pages secret list --project-name bravers-admin`
-  （または`admin`配下の`npm run secrets:list`）で確認すると、旧`GITHUB_TOKEN`のみが
-  残っており未設定。fine-grained PAT発行はGitHub Web UIでしか行えずAPI代行不可
-  （エージェントのCloudflare token・gh CLIどちらでも403でscope外と実測確認済み）。
-  手順はdocs/CARD_MASTER_MOBILE.md「運用で注意する3つのGitHubトークン」節、
-  質問箱に【準備依頼】登録済み（2026-08-07T10:38:02、未回答時点では重複登録しない）
-- [ ] Cloudflare Access cookieをSameSite=Laxへ設定し、管理画面をproduction branchへ再デプロイ。
-  再デプロイは`admin`配下で`npm run deploy:prod`（`vite build`＋
-  `wrangler pages deploy dist --branch main`をまとめたnpm script。2026-08-07追加、
-  `--branch main`付け忘れ事故を防ぐ）→`npm run deploy:verify`で
-  先頭行がProduction/mainになっているか確認
-- [ ] 管理画面からのpublish、Actions status表示、公開commit、WIP cleanupを実対象で確認
+- [x] `GITHUB_PRIVATE_TOKEN`、`GITHUB_PUBLIC_TOKEN`を設定（社長のCloudflare作業）。
+  2026-08-10、fine-grained PAT 2本を発行しCloudflare Pages Secretへ設定・
+  `npm run secrets:list`で3本とも確認済み
+- [x] Cloudflare Access cookieをSameSite=Laxへ設定し、管理画面をproduction branchへ再デプロイ。
+  2026-08-11、Cloudflare Zero Trust側でSameSite=Laxを保存・確認済み
+  （再デプロイ自体は2026-08-10に`npm run deploy:prod`で実施済み）
+- [x] 管理画面からのpublish、Actions status表示、公開commit、WIP cleanupを実対象で確認
+  （2026-08-11、テスト弾vol999。1回目のrunはengine/test/sets.test.tsのゲートに正しく弾かれ
+  安全ロールバックすることを確認、データ修正後の2回目のrunで公開commit・WIP cleanupまで
+  全てgreen。詳細はrun 31495468892→31496006271）
 - [x] 失敗を注入し、再試行時に公開二重commit、WIP消失、資格情報/未公開値のログ漏洩がないことを確認
   （2026-08-07 09:33 JSTに不正入力／lock無し相当の2本を上記run IDで実施し、
-  公開リポ無変更・WIP正常unlock・ログに未公開値なしを確認済み。**緑（成功）smokeは
-  下のGITHUB_PRIVATE_TOKEN/GITHUB_PUBLIC_TOKEN設定後に別途実施する**）
-- [ ] 旧`GITHUB_TOKEN`をrevokeし、設定値と復旧手順を運用台帳へ記録
+  公開リポ無変更・WIP正常unlock・ログに未公開値なしを確認済み。2026-08-11のvol999初回失敗
+  （run 31495468892、公開ゲート由来の想定内失敗）でも同様に公開リポ無変更・WIP正常unlockを再確認した）
+- [ ] 旧`GITHUB_TOKEN`をrevokeし、設定値と復旧手順を運用台帳へ記録（未着手、残作業）
 
 受入:
 
@@ -1190,15 +1190,8 @@ P8 Live Operations:
 
 ## 12. 最初に着手する順
 
-完了済み: OLG-001、OLG-002、OLG-003
-
-直近:
-
-1. OLG-003Pで本番カード公開パイプラインを有効化し、運用上のFoundation blockerを外す
-2. OLG-004でversion付きformatと、保存/参加/試合開始前のデッキ合法性を統一する
-3. OLG-005でengine/content/format version、state hash、golden replayを固定する
-4. OLG-006で現行文書、全8プリセット、starter候補を同期する
-5. G0 Foundationのplayer-visible exit conditionsをproduction smoke testで確認する
+完了済み: OLG-001、OLG-002、OLG-003、OLG-003P（2026-08-11、vol999実publish smokeでgreen化）、
+OLG-004、OLG-005、OLG-006、G0 Foundationのproduction smoke test確認
 
 その後:
 
