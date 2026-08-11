@@ -2083,6 +2083,97 @@ export function parseRoomResponse(value: unknown): RoomResponse | null {
 }
 
 /**
+ * OLG-305: 招待観戦の基礎（招待URL導線のみ。projection配信はMatchDO側の別配線）。
+ * hostだけが観戦用tokenを発行でき、そのtokenを知る人だけがread-onlyで参加できる。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 4.6（MVPは1試合20人まで、登録済みアカウントのみ）。
+ */
+export const SPECTATOR_TOKEN_LENGTH = 16;
+export const SPECTATOR_TOKEN_PATTERN = new RegExp(
+  `^[${ROOM_CODE_ALPHABET}]{${SPECTATOR_TOKEN_LENGTH}}$`,
+);
+export const ROOM_MAX_SPECTATORS = 20;
+
+export function parseSpectatorToken(value: unknown): string | null {
+  return typeof value === 'string' && SPECTATOR_TOKEN_PATTERN.test(value) ? value : null;
+}
+
+export interface RoomSpectatorInviteResponse {
+  type: 'roomSpectatorInvite';
+  code: RoomCode;
+  spectatorToken: string;
+}
+
+const ROOM_SPECTATOR_INVITE_KEYS = ['type', 'code', 'spectatorToken'] as const;
+
+export function parseRoomSpectatorInviteResponse(
+  value: unknown,
+): RoomSpectatorInviteResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATOR_INVITE_KEYS, ROOM_SPECTATOR_INVITE_KEYS) ||
+    value.type !== 'roomSpectatorInvite'
+  ) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  const spectatorToken = parseSpectatorToken(value.spectatorToken);
+  return code && spectatorToken ? { type: 'roomSpectatorInvite', code, spectatorToken } : null;
+}
+
+/** hostReady/guestReadyはspectatorに渡さない（観戦者はstate/matchIdだけ知れればよい）。 */
+export interface RoomSpectateDescriptor {
+  code: RoomCode;
+  state: RoomState;
+  matchId: MatchId | null;
+}
+
+export interface RoomSpectateResponse {
+  type: 'roomSpectate';
+  spectatorCount: number;
+  room: RoomSpectateDescriptor;
+}
+
+const ROOM_SPECTATE_DESCRIPTOR_KEYS = ['code', 'state', 'matchId'] as const;
+const ROOM_SPECTATE_RESPONSE_KEYS = ['type', 'spectatorCount', 'room'] as const;
+
+function parseRoomSpectateDescriptor(value: unknown): RoomSpectateDescriptor | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATE_DESCRIPTOR_KEYS, ROOM_SPECTATE_DESCRIPTOR_KEYS)
+  ) {
+    return null;
+  }
+  const code = parseRoomCode(value.code);
+  if (
+    !code ||
+    typeof value.state !== 'string' ||
+    !(ROOM_STATES as readonly string[]).includes(value.state)
+  ) {
+    return null;
+  }
+  const state = value.state as RoomState;
+  if (state === 'starting') {
+    const matchId = parseMatchId(value.matchId);
+    return matchId ? { code, state, matchId } : null;
+  }
+  return value.matchId === null ? { code, state, matchId: null } : null;
+}
+
+export function parseRoomSpectateResponse(value: unknown): RoomSpectateResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, ROOM_SPECTATE_RESPONSE_KEYS, ROOM_SPECTATE_RESPONSE_KEYS) ||
+    value.type !== 'roomSpectate' ||
+    !nonNegativeSafeInteger(value.spectatorCount) ||
+    value.spectatorCount > ROOM_MAX_SPECTATORS
+  ) {
+    return null;
+  }
+  const room = parseRoomSpectateDescriptor(value.room);
+  return room ? { type: 'roomSpectate', spectatorCount: value.spectatorCount, room } : null;
+}
+
+/**
  * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
  * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
  * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
