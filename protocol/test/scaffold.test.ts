@@ -52,6 +52,15 @@ import {
   SERVICE_STATUS_LEVELS,
   parseServiceStatusResponse,
   parseServiceStatusUpdateInput,
+  COMMUNITY_REPORT_CATEGORIES,
+  parseCommunityReportCategory,
+  CHAT_AGE_BANDS,
+  CHAT_POST_KINDS,
+  resolveAllowedChatPostKinds,
+  CHAT_MESSAGE_RETENTION_DAYS,
+  MODERATION_RECORD_RETENTION_DAYS,
+  isChatMessagePastRetention,
+  isModerationRecordPastRetention,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1177,6 +1186,57 @@ describe('@bravers/protocol scaffold', () => {
       null,
     ]) {
       expect(parseServiceStatusUpdateInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-500 通報分類・年齢帯・保存期間の方針値を固定する', () => {
+    expect(COMMUNITY_REPORT_CATEGORIES).toEqual([
+      'abusiveLanguage',
+      'discriminationOrSexual',
+      'personalInformation',
+      'threatOrSelfHarm',
+      'rmtOrFraud',
+      'spam',
+      'other',
+    ]);
+    for (const category of COMMUNITY_REPORT_CATEGORIES) {
+      expect(parseCommunityReportCategory(category)).toBe(category);
+    }
+    for (const invalid of ['harassment', '', null, undefined, 0, {}]) {
+      expect(parseCommunityReportCategory(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+
+    expect(CHAT_AGE_BANDS).toEqual(['unconfirmed', 'underAgeRestricted', 'confirmedAdultOrTeen']);
+    expect(CHAT_POST_KINDS).toEqual(['freeformText', 'officialTemplate', 'sticker']);
+
+    // 安全側初期値: 未確認/低年齢は自由記述を許可しない
+    expect(resolveAllowedChatPostKinds('unconfirmed')).toEqual(['officialTemplate', 'sticker']);
+    expect(resolveAllowedChatPostKinds('underAgeRestricted')).toEqual(['officialTemplate', 'sticker']);
+    expect(resolveAllowedChatPostKinds('confirmedAdultOrTeen')).toEqual([
+      'freeformText',
+      'officialTemplate',
+      'sticker',
+    ]);
+
+    expect(CHAT_MESSAGE_RETENTION_DAYS).toBe(90);
+    expect(MODERATION_RECORD_RETENTION_DAYS).toBe(365);
+
+    const day = 24 * 60 * 60 * 1_000;
+    const createdAt = 10_000 * day;
+    expect(isChatMessagePastRetention(createdAt, createdAt + 89 * day)).toBe(false);
+    expect(isChatMessagePastRetention(createdAt, createdAt + 90 * day)).toBe(true);
+    for (const invalid of [-1, 1.5, Number.NaN]) {
+      expect(isChatMessagePastRetention(invalid, createdAt), String(invalid)).toBe(false);
+      expect(isChatMessagePastRetention(createdAt, invalid), String(invalid)).toBe(false);
+    }
+
+    const resolvedAt = 10_000 * day;
+    expect(isModerationRecordPastRetention(null, resolvedAt + 10_000 * day)).toBe(false);
+    expect(isModerationRecordPastRetention(resolvedAt, resolvedAt + 364 * day)).toBe(false);
+    expect(isModerationRecordPastRetention(resolvedAt, resolvedAt + 365 * day)).toBe(true);
+    for (const invalid of [-1, 1.5, Number.NaN]) {
+      expect(isModerationRecordPastRetention(invalid, resolvedAt), String(invalid)).toBe(false);
+      expect(isModerationRecordPastRetention(resolvedAt, invalid), String(invalid)).toBe(false);
     }
   });
 });
