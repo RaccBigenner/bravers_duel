@@ -143,6 +143,25 @@ exitの一言まとめ:
   動くため、完全切断した相手もいずれ通常のチェスクロック（最大8分）で必ず終局する
   （規則2はこれを90秒へ短縮するだけの改善）。複数タブのPvP player-2側実機検証も未着手のまま。
 
+**2026-08-11更新その3**: G5milestoneがtasks.jsonへ割り当てられたがG2〜G4未完了で着手不可
+（既定の判断、memory記録通り。前例: commit b7d5418と同じ振替パターン）のため、Step D最後の
+残課題だった規則2（切断猶予90秒）の配線を完了した。
+- `pvp_clock`テーブルへ`p1_disconnected_at_ms`/`p2_disconnected_at_ms`（NULL=接続中）を追加。
+  `pvpClock.ts`の`applyDisconnect`/`applyReconnect`は既に純粋関数として存在していたため
+  （前回スライスで先行実装済み）、`parsePvpClockRow`のハードコード`null`をやめて実列を読むだけで
+  評価ロジック（`evaluateDecision`のisPastDisconnectGrace分岐）はそのまま動いた。
+- `webSocketClose`/`webSocketError`: 認証済みsocketの切断を検知し、同一seatの他のtab
+  （複数タブ、OLG-114）が1本でも残っていれば何もしない。全滅していれば`applyDisconnect`を
+  適用し、そのseatが現在の意思決定者ならdeadlineを`pvpClockDeadlineAtMs`
+  （通常のdecision/budget締切と「切断時刻+猶予」の早い方）で前倒しする。
+- 再接続: `webSocketMessage`の認証完了経路（`socket.serializeAttachment(authenticated)`後）で
+  `applyReconnect`を適用し、猶予中なら解除して規則1へ戻す。
+- 新規4 tests（切断でのDB記録、複数タブでの非発火、再接続でのクリア、猶予切れ時に通常の
+  60秒を待たず即座に自動処理されることの回帰確認）。npm test全緑
+  （server422/protocol19/engine230/web77）。
+- **残り**: 複数タブのPvP player-2側実機検証（Step Dの最後の項目）。ルームの「ゆっくり」preset
+  選択UIも引き続きStep G待ち。
+
 ### Step E: 共通BPと同一ペア逓減（OLG-304）— **G2のBP台帳完了待ち**
 
 - G2のownership/BP ledger（OLG-200系）が固まるまで着手しない。依存が解けたら、

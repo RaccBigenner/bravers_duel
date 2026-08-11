@@ -50,6 +50,8 @@ import {
 } from '../battle/engineBattleAdapter';
 import {
   CLOCK_PRESETS,
+  applyDisconnect,
+  applyReconnect,
   createPvpClockState,
   evaluateDecision,
   resolveDecision,
@@ -589,6 +591,11 @@ function nonNegativeInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
+/** OLG-303 規則2: 切断時刻列はNULL（接続中）か正の整数のどちらかだけを許す。 */
+function nullablePositiveInteger(value: unknown): value is number | null {
+  return value === null || positiveInteger(value);
+}
+
 function jsonBytes(value: string): number {
   return new TextEncoder().encode(value).byteLength;
 }
@@ -835,8 +842,11 @@ function pvpAutoResolutionMatchAction(resolution: AutoResolution): MatchAction {
 
 /**
  * OLG-303: そのdecisionの締切epoch msを求める。規則1(チェスクロック)と通常の意思決定上限
- * (guard 30秒/60秒等)の早い方。切断猶予(規則2)はこのスライスでは未配線のため考慮しない
- * （disconnectedAtEpochMsが常にnullのままなのでevaluateDecision側でも規則2は発火しない）。
+ * (guard 30秒/60秒等)の早い方。意思決定者(seat)が切断中(規則2)なら、切断猶予切れ時刻
+ * （disconnectedAtEpochMs + disconnectGraceMs）もこの早い方の候補に加える。猶予切れの
+ * 時点でこのdeadlineが発火すれば、evaluateDecision側がisPastDisconnectGraceを検知して
+ * 即座に自動処理する（このdeadline関数自体は「いつalarmを起こすか」だけを決め、実際の
+ * 判定はevaluateDecisionに一本化されている）。
  */
 function pvpClockDeadlineAtMs(
   state: PvpClockState,
@@ -846,8 +856,11 @@ function pvpClockDeadlineAtMs(
 ): number {
   const config = CLOCK_PRESETS[state.preset];
   const perDecisionLimitMs = kind === 'guard' ? config.guardMs : config.decisionMs;
-  const remainingBudgetMs = state.seats[seat].remainingBudgetMs;
-  return decisionStartedAtMs + Math.min(perDecisionLimitMs, remainingBudgetMs);
+  const seatState = state.seats[seat];
+  const normalDeadlineMs = decisionStartedAtMs + Math.min(perDecisionLimitMs, seatState.remainingBudgetMs);
+  if (seatState.disconnectedAtEpochMs === null) return normalDeadlineMs;
+  const graceDeadlineMs = seatState.disconnectedAtEpochMs + config.disconnectGraceMs;
+  return Math.min(normalDeadlineMs, graceDeadlineMs);
 }
 
 /**
@@ -872,14 +885,16 @@ async function pvpAutoCommandId(matchId: string, revision: number): Promise<Matc
 }
 
 interface PvpClockRow {
-  [key: string]: string | number;
+  [key: string]: string | number | null;
   preset: string;
   p1_remaining_budget_ms: number;
   p1_big_timeout_streak: number;
   p1_big_timeout_total: number;
+  p1_disconnected_at_ms: number | null;
   p2_remaining_budget_ms: number;
   p2_big_timeout_streak: number;
   p2_big_timeout_total: number;
+  p2_disconnected_at_ms: number | null;
   decision_seat: string;
   decision_kind: string;
   decision_started_at_ms: number;
@@ -912,9 +927,11 @@ function parsePvpClockRow(row: PvpClockRow): PvpClockDecision | null {
     !nonNegativeInteger(row.p1_remaining_budget_ms) ||
     !nonNegativeInteger(row.p1_big_timeout_streak) ||
     !nonNegativeInteger(row.p1_big_timeout_total) ||
+    !nullablePositiveInteger(row.p1_disconnected_at_ms) ||
     !nonNegativeInteger(row.p2_remaining_budget_ms) ||
     !nonNegativeInteger(row.p2_big_timeout_streak) ||
     !nonNegativeInteger(row.p2_big_timeout_total) ||
+    !nullablePositiveInteger(row.p2_disconnected_at_ms) ||
     !positiveInteger(row.decision_started_at_ms)
   ) {
     return null;
@@ -925,13 +942,13 @@ function parsePvpClockRow(row: PvpClockRow): PvpClockDecision | null {
       seats: {
         'player-1': {
           remainingBudgetMs: row.p1_remaining_budget_ms,
-          disconnectedAtEpochMs: null,
+          disconnectedAtEpochMs: row.p1_disconnected_at_ms,
           bigTimeoutStreak: row.p1_big_timeout_streak,
           bigTimeoutTotal: row.p1_big_timeout_total,
         },
         'player-2': {
           remainingBudgetMs: row.p2_remaining_budget_ms,
-          disconnectedAtEpochMs: null,
+          disconnectedAtEpochMs: row.p2_disconnected_at_ms,
           bigTimeoutStreak: row.p2_big_timeout_streak,
           bigTimeoutTotal: row.p2_big_timeout_total,
         },
@@ -1121,9 +1138,11 @@ export class MatchDO extends DurableObject<Env> {
           p1_remaining_budget_ms INTEGER NOT NULL,
           p1_big_timeout_streak INTEGER NOT NULL DEFAULT 0,
           p1_big_timeout_total INTEGER NOT NULL DEFAULT 0,
+          p1_disconnected_at_ms INTEGER,
           p2_remaining_budget_ms INTEGER NOT NULL,
           p2_big_timeout_streak INTEGER NOT NULL DEFAULT 0,
           p2_big_timeout_total INTEGER NOT NULL DEFAULT 0,
+          p2_disconnected_at_ms INTEGER,
           decision_seat TEXT NOT NULL,
           decision_kind TEXT NOT NULL,
           decision_started_at_ms INTEGER NOT NULL,
@@ -1136,7 +1155,9 @@ export class MatchDO extends DurableObject<Env> {
           CHECK (p2_big_timeout_streak >= 0),
           CHECK (p1_big_timeout_total >= 0),
           CHECK (p2_big_timeout_total >= 0),
-          CHECK (decision_started_at_ms >= 1)
+          CHECK (decision_started_at_ms >= 1),
+          CHECK (p1_disconnected_at_ms IS NULL OR p1_disconnected_at_ms >= 1),
+          CHECK (p2_disconnected_at_ms IS NULL OR p2_disconnected_at_ms >= 1)
         );
         CREATE TABLE IF NOT EXISTS match_reference_cleanup (
           registration_id TEXT PRIMARY KEY,
@@ -2576,6 +2597,8 @@ export class MatchDO extends DurableObject<Env> {
           `DELETE FROM do_deadline WHERE deadline_key = ?`,
           pendingDeadlineKey(verifying.connectionId),
         );
+        // OLG-303 規則2: 再接続に成功したので、切断猶予中だったなら解除して規則1へ戻す。
+        this.markSeatReconnected(verifying.matchId, consumed.seatId);
         await this.ensureNextAlarm();
         await this.sendAuthenticatedReady(socket, authenticated, frame.resume !== null);
       });
@@ -2597,11 +2620,89 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   async webSocketClose(socket: WebSocket): Promise<void> {
-    await this.removePendingDeadline(socket);
+    await this.withOperationLock(async () => {
+      await this.removePendingDeadline(socket);
+      await this.handleAuthenticatedSocketDisconnect(socket);
+    });
   }
 
   async webSocketError(socket: WebSocket): Promise<void> {
-    await this.removePendingDeadline(socket);
+    await this.withOperationLock(async () => {
+      await this.removePendingDeadline(socket);
+      await this.handleAuthenticatedSocketDisconnect(socket);
+    });
+  }
+
+  /**
+   * OLG-303 規則2: 認証済みsocketの切断(close/error)を検知する。同一seatの他のtab(複数タブ)が
+   * まだ接続中なら何もしない。全socketが切断された時だけpvp_clockへ切断時刻を記録し、
+   * そのseatが意思決定中ならdeadlineを切断猶予(90秒/ゆっくりpresetは180秒)まで前倒しする。
+   */
+  private async handleAuthenticatedSocketDisconnect(socket: WebSocket): Promise<void> {
+    const attachment = socket.deserializeAttachment() as ConnectionAttachment | null;
+    if (!attachment || attachment.mode !== 'authenticated') return;
+    const remaining = this.authenticatedSocketsForSeat(attachment.matchId, attachment.seatId, socket);
+    if (remaining.length > 0) return;
+    this.markSeatDisconnected(attachment.matchId, attachment.seatId, Date.now());
+    await this.ensureNextAlarm();
+  }
+
+  /** 同じmatch/seatの、指定socket以外の認証済みsocket一覧（複数タブ判定用）。 */
+  private authenticatedSocketsForSeat(
+    matchId: string,
+    seat: MatchSeatId,
+    exclude: WebSocket,
+  ): WebSocket[] {
+    return this.ctx.getWebSockets().filter((candidate) => {
+      if (candidate === exclude) return false;
+      const candidateAttachment = candidate.deserializeAttachment() as unknown;
+      return (
+        isExactAuthenticatedAttachment(candidateAttachment) &&
+        candidateAttachment.matchId === matchId &&
+        candidateAttachment.seatId === seat
+      );
+    });
+  }
+
+  /**
+   * OLG-303 規則2: pvp_clockの切断/再接続状態を更新し、そのseatが現在の意思決定者なら
+   * deadlineを引き直す。match_kind!=='pvp'、試合が進行中でない、pvp_clock行がまだ無い
+   * （意思決定計測が始まっていない）のいずれかならfail closedで何もしない。
+   * 呼び出し側は既にwithOperationLockの中にいる前提。
+   */
+  private applyPvpClockConnectionTransition(
+    matchId: string,
+    seat: MatchSeatId,
+    transition: (state: PvpClockState) => PvpClockState,
+  ): void {
+    const lifecycle = this.battleLifecycleRow();
+    if (
+      !lifecycle ||
+      lifecycle.match_id !== matchId ||
+      lifecycle.match_kind !== 'pvp' ||
+      lifecycle.lifecycle_state !== 'active'
+    ) {
+      return;
+    }
+    const row = this.loadPvpClockRow();
+    const parsed = row ? parsePvpClockRow(row) : null;
+    if (!parsed) return;
+    const nextState = transition(parsed.state);
+    this.writePvpClockState(nextState, parsed.decisionSeat, parsed.decisionKind, parsed.decisionStartedAtMs);
+    if (parsed.decisionSeat === seat) {
+      this.upsertPvpClockDeadline(
+        pvpClockDeadlineAtMs(nextState, parsed.decisionSeat, parsed.decisionKind, parsed.decisionStartedAtMs),
+      );
+    }
+  }
+
+  private markSeatDisconnected(matchId: string, seat: MatchSeatId, nowEpochMs: number): void {
+    this.applyPvpClockConnectionTransition(matchId, seat, (state) =>
+      applyDisconnect(state, seat, nowEpochMs));
+  }
+
+  private markSeatReconnected(matchId: string, seat: MatchSeatId): void {
+    this.applyPvpClockConnectionTransition(matchId, seat, (state) => applyReconnect(state, seat));
   }
 
   async alarm(): Promise<void> {
@@ -4400,7 +4501,9 @@ export class MatchDO extends DurableObject<Env> {
   private loadPvpClockRow(): PvpClockRow | undefined {
     return this.ctx.storage.sql.exec<PvpClockRow>(
       `SELECT preset, p1_remaining_budget_ms, p1_big_timeout_streak, p1_big_timeout_total,
+              p1_disconnected_at_ms,
               p2_remaining_budget_ms, p2_big_timeout_streak, p2_big_timeout_total,
+              p2_disconnected_at_ms,
               decision_seat, decision_kind, decision_started_at_ms
          FROM pvp_clock WHERE clock_key = 1`,
     ).toArray()[0];
@@ -4417,17 +4520,21 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `INSERT INTO pvp_clock (
          clock_key, preset, p1_remaining_budget_ms, p1_big_timeout_streak, p1_big_timeout_total,
+         p1_disconnected_at_ms,
          p2_remaining_budget_ms, p2_big_timeout_streak, p2_big_timeout_total,
+         p2_disconnected_at_ms,
          decision_seat, decision_kind, decision_started_at_ms
-       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(clock_key) DO UPDATE SET
          preset = excluded.preset,
          p1_remaining_budget_ms = excluded.p1_remaining_budget_ms,
          p1_big_timeout_streak = excluded.p1_big_timeout_streak,
          p1_big_timeout_total = excluded.p1_big_timeout_total,
+         p1_disconnected_at_ms = excluded.p1_disconnected_at_ms,
          p2_remaining_budget_ms = excluded.p2_remaining_budget_ms,
          p2_big_timeout_streak = excluded.p2_big_timeout_streak,
          p2_big_timeout_total = excluded.p2_big_timeout_total,
+         p2_disconnected_at_ms = excluded.p2_disconnected_at_ms,
          decision_seat = excluded.decision_seat,
          decision_kind = excluded.decision_kind,
          decision_started_at_ms = excluded.decision_started_at_ms`,
@@ -4435,9 +4542,11 @@ export class MatchDO extends DurableObject<Env> {
       p1.remainingBudgetMs,
       p1.bigTimeoutStreak,
       p1.bigTimeoutTotal,
+      p1.disconnectedAtEpochMs,
       p2.remainingBudgetMs,
       p2.bigTimeoutStreak,
       p2.bigTimeoutTotal,
+      p2.disconnectedAtEpochMs,
       decisionSeat,
       decisionKind,
       decisionStartedAtMs,
@@ -4445,11 +4554,11 @@ export class MatchDO extends DurableObject<Env> {
   }
 
   /**
-   * OLG-303: charge等pvpClock対象外のフェーズへ進んだ時用。budget/streakの数値だけ保存し、
-   * decision_seat/decision_kind/decision_started_at_msは直前の値のまま触らない（pvp_clock行が
-   * まだ無ければ何もしない＝そもそも意思決定計測が始まっていない）。deadlineは呼び出し側の
-   * clearPvpClockDeadlineで別途消すため、古いdecision列が残っても次にdeadlineが立つまでは
-   * 参照されない。
+   * OLG-303: charge等pvpClock対象外のフェーズへ進んだ時用。budget/streak/切断状態の数値だけ
+   * 保存し、decision_seat/decision_kind/decision_started_at_msは直前の値のまま触らない
+   * （pvp_clock行がまだ無ければ何もしない＝そもそも意思決定計測が始まっていない）。deadlineは
+   * 呼び出し側のclearPvpClockDeadlineで別途消すため、古いdecision列が残っても次にdeadlineが
+   * 立つまでは参照されない。
    */
   private writePvpClockBudgetOnly(state: PvpClockState): void {
     const p1 = state.seats['player-1'];
@@ -4457,16 +4566,19 @@ export class MatchDO extends DurableObject<Env> {
     this.ctx.storage.sql.exec(
       `UPDATE pvp_clock SET
          preset = ?, p1_remaining_budget_ms = ?, p1_big_timeout_streak = ?,
-         p1_big_timeout_total = ?, p2_remaining_budget_ms = ?, p2_big_timeout_streak = ?,
-         p2_big_timeout_total = ?
+         p1_big_timeout_total = ?, p1_disconnected_at_ms = ?,
+         p2_remaining_budget_ms = ?, p2_big_timeout_streak = ?,
+         p2_big_timeout_total = ?, p2_disconnected_at_ms = ?
        WHERE clock_key = 1`,
       state.preset,
       p1.remainingBudgetMs,
       p1.bigTimeoutStreak,
       p1.bigTimeoutTotal,
+      p1.disconnectedAtEpochMs,
       p2.remainingBudgetMs,
       p2.bigTimeoutStreak,
       p2.bigTimeoutTotal,
+      p2.disconnectedAtEpochMs,
     );
   }
 
