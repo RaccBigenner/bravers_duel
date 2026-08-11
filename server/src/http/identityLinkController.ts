@@ -6,8 +6,12 @@
  *
  * POST /auth/link/{provider}/start: 既存の認証済みsessionから、PKCE code_verifier/state/nonceを
  *   作りbeginLinkAttemptで予約、authorize URLをJSONで返す。既存のvalidateUnsafeAuthRequest
- *   （POST・exact Origin・custom header必須）をそのまま使う。
- * GET /auth/link/{provider}/callback: Google/LINEドメインからのtop-level navigationで届くため、
+ *   （POST・exact Origin・custom header必須）をそのまま使う。このpathは自front-endからのfetch専用の
+ *   内部APIなので自由に置ける。
+ * GET /auth/callback/{provider}: Google/LINE developer consoleへ登録済みのredirect URIそのもの
+ *   （questions.json 2026-08-11T14:31登録・同日14:40「今すぐ登録する」で承諾済み。ここを変えると
+ *   Google/LINE側の登録し直しが必要になるため、design docの旧案`/auth/link/{provider}/callback`
+ *   より外部commitmentを優先する）。Google/LINEドメインからのtop-level navigationで届くため、
  *   validateAuthCallbackRequest（origin/method/URLの形だけを見る専用検証）を使う。CSRF対策は
  *   OAuth標準どおりstateパラメータの照合（claimLinkAttemptのdigest突合・単一使用・10分TTL）に委ねる。
  *   claimLinkAttempt→exchangeAuthorizationCode→resolveProviderVerificationKey→verifyOidcIdToken→
@@ -15,8 +19,8 @@
  *   （token等の機微値をURLへ絶対に載せない。結果はquery flagだけ）。
  *
  * Google/LINEの実OAuth client（client_id/secret）は実資源作成のため社長の決裁待ち（質問箱2026-08-11登録・
- * 未着手）。ここのcontroller自体はunit testで決裁を待たず検証できる。設定が無い環境ではPROVIDER_LINK_UNAVAILABLE
- * を返しfail closedにするだけで、既存の他routeには影響しない。
+ * 同日「今すぐ登録する」で承諾済みだが値は未着手）。ここのcontroller自体はunit testで決裁を待たず検証できる。
+ * 設定が無い環境ではPROVIDER_LINK_UNAVAILABLEを返しfail closedにするだけで、既存の他routeには影響しない。
  *
  * 設計8.4の「直近再認証必須」は、匿名accountにはpassword等の別認証手段がなく、opaque session tokenは
  * 毎requestでDB照合される（stateless JWTを使わない既存方針）ため、有効なsession principalの存在をもって
@@ -78,7 +82,16 @@ import {
   validateUnsafeAuthRequest,
 } from './authRequest';
 
-const ROUTE_PATTERN = /^\/auth\/link\/(google|line)\/(start|callback)$/;
+/**
+ * startは内部専用（自front-endからのfetchのみ）なので`/auth/link/{provider}/start`のまま自由に置ける。
+ * callbackはGoogle/LINE developer consoleへ登録済みのredirect URIそのものなので、
+ * 社長へ依頼・承諾済みの`https://<host>/auth/callback/{provider}`（questions.json 2026-08-11T14:31登録・
+ * 同日14:40「今すぐ登録する」で承諾済み）と完全一致させる。ここを変えるとGoogle/LINE側の
+ * 登録し直しが必要になるため、design docの旧案(`/auth/link/{provider}/callback`)より
+ * この外部commitmentを優先する。
+ */
+const START_PATTERN = /^\/auth\/link\/(google|line)\/start$/;
+const CALLBACK_PATTERN = /^\/auth\/callback\/(google|line)$/;
 const LINK_UPSTREAM_TIMEOUT_MS = 7_000;
 
 export interface IdentityLinkAccessBindings extends SessionRuntimeBindings {
@@ -222,7 +235,7 @@ function providerClientCredential(
 }
 
 function redirectUriFor(appOrigin: string, provider: ExternalIdentityProvider): string {
-  return `${appOrigin}/auth/link/${provider}/callback`;
+  return `${appOrigin}/auth/callback/${provider}`;
 }
 
 async function handleStart(
@@ -401,10 +414,11 @@ export function createIdentityLinkRequestHandler(
     } catch {
       return null;
     }
-    const match = ROUTE_PATTERN.exec(url.pathname);
-    if (!match) return null;
-    const provider = match[1] as ExternalIdentityProvider;
-    const action = match[2] as 'start' | 'callback';
+    const startMatch = START_PATTERN.exec(url.pathname);
+    const callbackMatch = startMatch ? null : CALLBACK_PATTERN.exec(url.pathname);
+    if (!startMatch && !callbackMatch) return null;
+    const provider = (startMatch ?? callbackMatch)![1] as ExternalIdentityProvider;
+    const action: 'start' | 'callback' = startMatch ? 'start' : 'callback';
     const expectedMethod = action === 'start' ? 'POST' : 'GET';
     if (request.method !== expectedMethod) {
       return linkJson({ error: 'METHOD_NOT_ALLOWED' }, 405, { Allow: expectedMethod });

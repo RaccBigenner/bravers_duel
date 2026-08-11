@@ -182,7 +182,7 @@ function startReq(options: StartRequestOptions = {}): Request {
   });
 }
 
-function callbackReq(query: string, path = '/auth/link/google/callback'): Request {
+function callbackReq(query: string, path = '/auth/callback/google'): Request {
   return new Request(`${ORIGIN}${path}${query}`, { method: 'GET' });
 }
 
@@ -293,7 +293,7 @@ describe('OLG-112 identity link controller: POST /auth/link/{provider}/start', (
   });
 });
 
-describe('OLG-112 identity link controller: GET /auth/link/{provider}/callback', () => {
+describe('OLG-112 identity link controller: GET /auth/callback/{provider}', () => {
   function query(overrides: Record<string, string | null> = {}): string {
     const params = new URLSearchParams({ code: 'auth-code-1', state: STATE_TOKEN, ...overrides } as Record<string, string>);
     for (const [key, value] of Object.entries(overrides)) {
@@ -305,7 +305,7 @@ describe('OLG-112 identity link controller: GET /auth/link/{provider}/callback',
   it('POSTは405 Allow:GETを返す', async () => {
     const flow = testFlow();
     const response = await flow.handle(
-      new Request(`${ORIGIN}/auth/link/google/callback`, { method: 'POST' }),
+      new Request(`${ORIGIN}/auth/callback/google`, { method: 'POST' }),
       localBindings(),
     );
     expect(response?.status).toBe(405);
@@ -315,7 +315,7 @@ describe('OLG-112 identity link controller: GET /auth/link/{provider}/callback',
   it('originが異なるcallback requestは403を返す(redirectしない)', async () => {
     const flow = testFlow();
     const response = await flow.handle(
-      new Request(`https://evil.example/auth/link/google/callback${query()}`, { method: 'GET' }),
+      new Request(`https://evil.example/auth/callback/google${query()}`, { method: 'GET' }),
       localBindings(),
     );
     expect(response?.status).toBe(403);
