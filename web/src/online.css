@@ -805,3 +805,127 @@
 .room-lobby-status dt { font-weight: 600; }
 .room-lobby-status dd { margin: 0; color: #9aa3c0; }
 .room-lobby-status > div.is-ready dd { color: #71c99c; }
+
+/* OLG-400: デュエルスペース（NPC/PLAYER共通actor一覧） */
+.duel-space {
+  min-height: 100dvh;
+  padding: 20px 14px max(20px, env(safe-area-inset-bottom));
+  background: #14151c;
+  color: #e6e9f2;
+}
+
+.duel-space-inner {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.duel-space-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.duel-space-header h1 { font-size: 18px; margin: 0; }
+
+.duel-space-note { color: #9aa3c0; font-size: 12.5px; line-height: 1.6; margin: 0; }
+
+.duel-space-error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+  text-align: left;
+}
+
+.duel-space-loading { color: #9aa3c0; font-size: 12.5px; margin: 0; }
+
+.duel-space-actor-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.duel-space-actor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid #333648;
+  border-radius: 10px;
+  background: #1e2030;
+}
+
+.duel-space-actor.is-player { background: #1a1c28; }
+
+.duel-space-portrait {
+  flex: 0 0 auto;
+  width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.duel-space-portrait-player {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #2a2d3f;
+  font-size: 20px;
+}
+
+.duel-space-actor-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.duel-space-actor-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+}
+
+.duel-space-npc-badge {
+  /* online-battleの--ob-blue/文字色と同じ組み合わせ（既存パレット再利用、コントラスト比確認済み）。 */
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #82d9ff;
+  color: #07131a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .04em;
+}
+
+.duel-space-actor-status { color: #71c99c; font-size: 11.5px; }
+
+.duel-space-actor-soon {
+  flex: 0 0 auto;
+  color: #9aa3c0;
+  font-size: 11px;
+  text-align: right;
+  max-width: 96px;
+}
+
+@media (max-width: 380px) {
+  .duel-space-actor { gap: 8px; padding: 7px 8px; }
+  .duel-space-portrait { width: 40px; }
+  .duel-space-actor-name { font-size: 12.5px; }
+}
