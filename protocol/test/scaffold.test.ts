@@ -8,6 +8,7 @@ import {
   MATCH_AUTH_OK,
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_SEAT_TOKEN_PATTERN,
+  MATCH_SPECTATOR_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,
   MAX_MATCH_VIEWER_DELTA_BATCHES,
   MAX_MATCH_REVISION,
@@ -30,14 +31,27 @@ import {
   parseMatchSeatToken,
   parseMatchSeatTokenResponse,
   parseMatchServerFrame,
+  parseMatchSpectatorProjection,
   parseMatchViewerEvent,
   parseMatchViewerEventBatch,
   parseMatchViewerSync,
+  parseRoomCode,
+  parseRoomResponse,
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_LENGTH,
+  ROOM_CODE_PATTERN,
+  ROOM_STATES,
   serializeMatchSeatAuthClientFrame,
+  DUEL_SPACE_ACTOR_KINDS,
+  DUEL_SPACE_ACTOR_STATUSES,
+  DUEL_SPACE_INTERACTIONS,
+  parseDuelSpaceActorId,
+  parseDuelSpaceResponse,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
   type MatchPlayerProjection,
+  type MatchSpectatorProjection,
   type MatchViewerEvent,
   type MatchViewerEventBatch,
   type MatchViewerSync,
@@ -805,6 +819,132 @@ describe('@bravers/protocol scaffold', () => {
     })).toBeNull();
   });
 
+  it('OLG-305 観戦者projectionはbattleCardId/viewerSeat/legalActionsを持てずnested exact decodeする', () => {
+    const matchId = parseMatchId('match_spectator');
+    const revision = parseMatchRevision(1);
+    if (!matchId || revision === null) throw new Error('Expected valid projection fixtures');
+    const spectatorProjection = {
+      type: 'matchSpectatorProjection',
+      projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+      matchId,
+      revision,
+      viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+      eventSequence: 3,
+      contentVersion: 'content-test',
+      formatVersionId: 'standard@1',
+      turn: 1,
+      activePlayer: 0,
+      phase: 'play',
+      firstPlayer: 0,
+      pendingAttack: null,
+      field: null,
+      players: [
+        {
+          player: 0,
+          deckCount: 34,
+          hand: { visibility: 'hidden', count: 3 },
+          trash: [],
+          apCount: 1,
+          characters: [{
+            card: { printingId: 'C-001' },
+            damage: 0,
+            addedAttributes: [],
+            equipment: null,
+          }],
+          actorSlot: 0,
+          skillsUsedThisTurn: 0,
+          nextSkillCostDelta: 0,
+          nextDrawDelta: 0,
+          actorLockUntilTurn: 0,
+          incomingDamageReduction: null,
+          chargedThisTurn: 0,
+        },
+        {
+          player: 1,
+          deckCount: 35,
+          hand: { visibility: 'hidden', count: 4 },
+          trash: [],
+          apCount: 0,
+          characters: [{
+            card: { printingId: 'C-002' },
+            damage: 1,
+            addedAttributes: [],
+            equipment: null,
+          }],
+          actorSlot: 0,
+          skillsUsedThisTurn: 0,
+          nextSkillCostDelta: 0,
+          nextDrawDelta: 0,
+          actorLockUntilTurn: 0,
+          incomingDamageReduction: null,
+          chargedThisTurn: 0,
+        },
+      ],
+      winner: null,
+      endReason: null,
+      terminal: null,
+    } as const satisfies MatchSpectatorProjection;
+    expect(parseMatchSpectatorProjection(spectatorProjection)).toEqual(spectatorProjection);
+    const encoded = JSON.stringify(spectatorProjection);
+    expect(encoded).not.toContain('battleCardId');
+    expect(encoded).not.toContain('viewerSeat');
+    expect(encoded).not.toContain('legalActions');
+    expect(encoded).not.toContain('seed');
+    expect(encoded).not.toContain('rngState');
+
+    // player projection由来のkey（viewerSeat/legalActions/private hand）は一切受理しない。
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, viewerSeat: 'player-1' }))
+      .toBeNull();
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, legalActions: [] }))
+      .toBeNull();
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      players: [
+        {
+          ...spectatorProjection.players[0],
+          hand: { visibility: 'private', cards: [] },
+        },
+        spectatorProjection.players[1],
+      ],
+    })).toBeNull();
+    const foreignBattleCardId = 'bc_ffffffffffffffffffffffffffffffff';
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      players: [
+        {
+          ...spectatorProjection.players[0],
+          characters: [{
+            card: { battleCardId: foreignBattleCardId, printingId: 'C-001' },
+            damage: 0,
+            addedAttributes: [],
+            equipment: null,
+          }],
+        },
+        spectatorProjection.players[1],
+      ],
+    })).toBeNull();
+    expect(parseMatchSpectatorProjection({ ...spectatorProjection, seed: 123 })).toBeNull();
+    // terminalがnullのままwinner/endReasonだけ埋まるのは不整合として拒否する。
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      winner: 0,
+      endReason: 'wipeout',
+    })).toBeNull();
+    expect(parseMatchSpectatorProjection({
+      ...spectatorProjection,
+      phase: 'finished',
+      winner: 1,
+      endReason: 'wipeout',
+      terminal: { state: 'finished', winner: 1, reason: 'wipeout' },
+    })).toEqual({
+      ...spectatorProjection,
+      phase: 'finished',
+      winner: 1,
+      endReason: 'wipeout',
+      terminal: { state: 'finished', winner: 1, reason: 'wipeout' },
+    });
+  });
+
   it('active-match/receipt/result HTTP DTOをnested exact decodeする', () => {
     const matchId = parseMatchId('npc-http-recovery');
     const otherMatchId = parseMatchId('npc-other');
@@ -866,5 +1006,115 @@ describe('@bravers/protocol scaffold', () => {
       ...resultResponse,
       result: { ...result, finalStateHash: 'hidden' },
     })).toBeNull();
+  });
+
+  it('OLG-300 room codeとroom response DTOをexact decodeする', () => {
+    expect(ROOM_CODE_ALPHABET).toBe('ABCDEFGHJKMNPQRSTUVWXYZ23456789');
+    expect(ROOM_CODE_LENGTH).toBe(6);
+    for (const excluded of ['I', 'L', 'O', '0', '1']) {
+      expect(ROOM_CODE_ALPHABET.includes(excluded)).toBe(false);
+    }
+    expect(parseRoomCode('ABCDEF')).toBe('ABCDEF');
+    for (const invalid of ['ABCDE', 'ABCDEFG', 'abcdef', 'AB0DEF', '', null, 42]) {
+      expect(parseRoomCode(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+    expect(ROOM_CODE_PATTERN.test('ABCDEF')).toBe(true);
+    expect(ROOM_STATES).toEqual([
+      'waiting_for_guest',
+      'waiting_for_ready',
+      'starting',
+      'expired',
+    ]);
+
+    const matchId = parseMatchId('pvp-room-response');
+    if (!matchId) throw new Error('Expected valid matchId fixture');
+    const waiting = {
+      type: 'room',
+      viewerSeat: 'host',
+      room: {
+        code: parseRoomCode('ABCDEF')!,
+        state: 'waiting_for_guest',
+        hostReady: false,
+        guestReady: false,
+        matchId: null,
+      },
+    } as const;
+    expect(parseRoomResponse(waiting)).toEqual(waiting);
+
+    const starting = {
+      type: 'room',
+      viewerSeat: 'guest',
+      room: {
+        code: parseRoomCode('ABCDEF')!,
+        state: 'starting',
+        hostReady: true,
+        guestReady: true,
+        matchId,
+      },
+    } as const;
+    expect(parseRoomResponse(starting)).toEqual(starting);
+
+    for (const invalid of [
+      { ...waiting, extra: true },
+      { ...waiting, viewerSeat: 'spectator' },
+      { ...waiting, room: { ...waiting.room, extra: true } },
+      { ...waiting, room: { ...waiting.room, state: 'unknown' } },
+      { ...waiting, room: { ...waiting.room, matchId } },
+      { ...starting, room: { ...starting.room, matchId: null } },
+    ]) {
+      expect(parseRoomResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-400 duel space actor一覧DTOをexact decodeする', () => {
+    expect(DUEL_SPACE_ACTOR_KINDS).toEqual(['npc', 'player']);
+    expect(DUEL_SPACE_ACTOR_STATUSES).toEqual(['open', 'away']);
+    expect(DUEL_SPACE_INTERACTIONS).toEqual(['battle']);
+
+    const npcId = parseDuelSpaceActorId('npc-slash');
+    const playerId = parseDuelSpaceActorId('player-a1b2c3d4');
+    if (!npcId || !playerId) throw new Error('Expected valid actorId fixtures');
+    for (const invalid of ['', 'A', 'Has Spaces', '-leading', 'trailing-', 'x'.repeat(65), null, 42]) {
+      expect(parseDuelSpaceActorId(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+
+    const response = {
+      type: 'duelSpace',
+      updatedAtEpochMs: 1_723_000_000_000,
+      actors: [
+        {
+          actorId: npcId,
+          actorKind: 'npc',
+          displayName: '剣聖の一閃',
+          portraitKey: '1-A003-USR',
+          status: 'open',
+          interactions: ['battle'],
+        },
+        {
+          actorId: playerId,
+          actorKind: 'player',
+          displayName: 'しろたぬきの42',
+          portraitKey: 'player',
+          status: 'open',
+          interactions: [],
+        },
+      ],
+    } as const;
+    expect(parseDuelSpaceResponse(response)).toEqual(response);
+    expect(parseDuelSpaceResponse({ ...response, actors: [] })).toEqual({ ...response, actors: [] });
+
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'duelspace' },
+      { ...response, updatedAtEpochMs: -1 },
+      { ...response, actors: [{ ...response.actors[0], extra: true }] },
+      { ...response, actors: [{ ...response.actors[0], actorKind: 'npcs' }] },
+      { ...response, actors: [{ ...response.actors[0], status: 'busy' }] },
+      { ...response, actors: [{ ...response.actors[0], interactions: ['battle', 'battle'] }] },
+      { ...response, actors: [{ ...response.actors[0], interactions: ['chat'] }] },
+      { ...response, actors: Array.from({ length: 201 }, () => response.actors[0]) },
+    ]) {
+      expect(parseDuelSpaceResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
   });
 });

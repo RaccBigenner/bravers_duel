@@ -7,10 +7,14 @@ import { RulesModal } from './RulesModal';
 export function Home({
   onBattle,
   onGallery,
+  onRoomLobby,
+  onDuelSpace,
   recovery,
 }: {
   onBattle: () => void;
   onGallery: () => void;
+  onRoomLobby: () => void;
+  onDuelSpace: () => void;
   recovery?: ReactNode;
 }) {
   const [showRules, setShowRules] = useState(false);
@@ -40,6 +44,14 @@ export function Home({
           <button className="big-btn primary" onClick={onBattle}>
             バトル
             <span className="btn-note">CPUと対戦</span>
+          </button>
+          <button className="big-btn secondary" onClick={onDuelSpace}>
+            デュエルスペース
+            <span className="btn-note">開発中</span>
+          </button>
+          <button className="big-btn secondary" onClick={onRoomLobby}>
+            友達と対戦
+            <span className="btn-note">招待ルーム（開発中）</span>
           </button>
           <button className="big-btn secondary" onClick={() => setShowRules(true)}>
             あそびかた

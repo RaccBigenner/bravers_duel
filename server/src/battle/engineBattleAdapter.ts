@@ -25,10 +25,12 @@ import {
 } from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
+  MATCH_SPECTATOR_PROJECTION_VERSION,
   MATCH_VIEWER_EVENT_VERSION,
   parseBattleCardId,
   parseMatchAction,
   parseMatchPlayerProjection,
+  parseMatchSpectatorProjection,
   type BattleCardId,
   type MatchAction,
   type MatchCharacterProjection,
@@ -38,11 +40,15 @@ import {
   type MatchProjectionPlayerIndex,
   type MatchPublicCardProjection,
   type MatchRevision,
+  type MatchSpectatorCharacterProjection,
+  type MatchSpectatorPlayerBoardProjection,
+  type MatchSpectatorProjection,
   type MatchTerminalProjection,
   type MatchViewerSeat,
 } from '@bravers/protocol';
 
 export { parseMatchAction } from '@bravers/protocol';
+export type { DeckList, PlayerIndex } from '@bravers/engine';
 
 export const ENGINE_BATTLE_ADAPTER_VERSION = 2 as const;
 export const G1_NPC_POLICY_ID = 'search-v1-keep2' as const;
@@ -61,6 +67,10 @@ export type EngineBattleAdapterErrorCode =
   | 'BATTLE_ACTION_INVALID'
   | 'BATTLE_IDENTITY_INVALID'
   | 'BATTLE_NOT_HUMAN_TURN'
+  /** OLG-301: PvP専用。actorAction系メソッドをNPC戦runtime(mode==='npc')へ呼んだ場合。 */
+  | 'BATTLE_NOT_PVP_RUNTIME'
+  /** OLG-301: PvPで手番でないseatがコマンドを送った場合。 */
+  | 'BATTLE_NOT_ACTING_PLAYER_TURN'
   | 'BATTLE_ALREADY_FINISHED'
   | 'BATTLE_ENGINE_FAILURE'
   | 'BATTLE_NPC_WATCHDOG_EXCEEDED';
@@ -86,12 +96,29 @@ export interface CreateNpcBattleInput {
   decks: [DeckList, DeckList];
 }
 
+/**
+ * OLG-301: PvP戦もNPC戦と同じdeck入力形（seed/versions/decks）を使う。両deckとも
+ * 実プレイヤーの入力になる点だけがNPC戦と異なるため、別名の型として区別する。
+ */
+export type CreatePvpBattleInput = CreateNpcBattleInput;
+
 export interface AuthoritativeBattleHeader extends EngineBattleVersions {
   seed: number;
   firstPlayer: PlayerIndex;
   firstPlayerFromSeed: true;
+  /**
+   * OLG-301で追加。'npc'は既存のNPC戦（player-1のみ実操作、player-2はNPC自動pump）、
+   * 'pvp'は両player-1/player-2が実コマンドで手番を進める。既存永続化済みheaderは
+   * 全てEngineBattleAdapter.create経由で'npc'として書かれているため後方互換は崩れない。
+   */
+  mode: 'npc' | 'pvp';
+  /** pvpではどちらのseatも「人間」のためこの値に意味は無い。既定値HUMAN_PLAYERを保つ。 */
   humanPlayer: typeof HUMAN_PLAYER;
-  manualFor: typeof HUMAN_PLAYER;
+  /**
+   * ターン開始時の任意能力を手動選択できるplayer。pvpはv1では両者とも自動解決のためnull
+   * （既知の簡略化。手動選択UIの追加はOLG-303以降のスコープ）。
+   */
+  manualFor: typeof HUMAN_PLAYER | null;
   decks: [DeckList, DeckList];
 }
 
@@ -158,6 +185,16 @@ export interface PlayerBattleProjectionInput {
   viewerSeat: MatchViewerSeat;
   revision: MatchRevision;
   /** OLG-126のviewer-visible batch cursor。raw BattleState.eventSeqをwireへ出さない。 */
+  eventSequence: number;
+  contentVersion: string;
+  formatVersionId: string;
+  terminal: MatchTerminalProjection | null;
+}
+
+/** OLG-305 観戦者はseatを持たないため、viewerSeatを含まない。 */
+export interface SpectatorBattleProjectionInput {
+  matchId: MatchId;
+  revision: MatchRevision;
   eventSequence: number;
   contentVersion: string;
   formatVersionId: string;
@@ -362,6 +399,143 @@ export function createPlayerBattleProjection(
   return decoded;
 }
 
+function spectatorCardProjection(card: BattleCardIdentity): { printingId: string } {
+  return { printingId: card.printingId };
+}
+
+function spectatorPlayerBoardProjection(
+  checkpoint: AuthoritativeBattleCheckpoint,
+  player: PlayerIndex,
+): MatchSpectatorPlayerBoardProjection {
+  const state = checkpoint.state.players[player];
+  const cards = checkpoint.battleCards.players[player];
+  if (
+    !state ||
+    !cards ||
+    cards.hand.length !== state.hand.length ||
+    cards.deck.length !== state.deck.length ||
+    cards.trash.length !== state.trash.length ||
+    cards.ap.length !== state.ap.length ||
+    cards.characters.length !== state.characters.length ||
+    cards.equipment.length !== state.characters.length
+  ) {
+    throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+  }
+  const characters: MatchSpectatorCharacterProjection[] = state.characters.map(
+    (character, slot) => {
+      const card = cards.characters[slot];
+      const equipment = cards.equipment[slot] ?? null;
+      if (
+        !card ||
+        card.printingId !== character.cardId ||
+        equipment?.printingId !== (character.equipmentCardId ?? undefined)
+      ) {
+        throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+      }
+      return {
+        card: spectatorCardProjection(card),
+        damage: character.damage,
+        addedAttributes: [...character.addedAttributes],
+        equipment: equipment ? spectatorCardProjection(equipment) : null,
+      };
+    },
+  );
+  return {
+    player,
+    deckCount: cards.deck.length,
+    // 観戦者はどちらのhandも常にhidden。相手/自分の区別が無いため一律count止まり。
+    hand: { visibility: 'hidden', count: cards.hand.length },
+    trash: cards.trash.map(spectatorCardProjection),
+    apCount: cards.ap.length,
+    characters,
+    actorSlot: state.actorIndex,
+    skillsUsedThisTurn: state.skillsUsedThisTurn,
+    nextSkillCostDelta: state.nextSkillCostDelta,
+    nextDrawDelta: state.nextDrawDelta,
+    actorLockUntilTurn: state.actorLockUntilTurn,
+    incomingDamageReduction: state.incomingDamageReduction
+      ? { ...state.incomingDamageReduction }
+      : null,
+    chargedThisTurn: state.chargedThisTurn,
+  };
+}
+
+/**
+ * OLG-305 招待観戦専用allowlist。createPlayerBattleProjectionのredactionを流用せず、
+ * battleCardId・hand内容・deck順をそもそも型として持たない別経路で組み立てる。
+ * 観戦者はどちらのseatでもないため、viewerSeat/legalActionsを持たない。
+ */
+export function createSpectatorBattleProjection(
+  checkpoint: AuthoritativeBattleCheckpoint,
+  input: SpectatorBattleProjectionInput,
+): MatchSpectatorProjection {
+  // player projectionと同じtrust boundary検査。全zone/owner/printing/ID一意性のdriftを
+  // 先にfail closedしてから、観戦者向けallowlistへ写す。
+  immutableCatalogFromLedger(checkpoint.state, checkpoint.battleCards);
+  const state = checkpoint.state;
+  const cards = checkpoint.battleCards;
+  let field: MatchSpectatorProjection['field'] = null;
+  if (state.field !== null || cards.field !== null) {
+    if (
+      !state.field ||
+      !cards.field ||
+      state.field.cardId !== cards.field.printingId ||
+      state.field.owner !== cards.field.owner
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_IDENTITY_INVALID');
+    }
+    field = {
+      printingId: cards.field.printingId,
+      owner: cards.field.owner,
+    };
+  }
+  const pendingAttack = state.pendingAttack
+    ? {
+        skillPrintingId: state.pendingAttack.skillId,
+        value: state.pendingAttack.value,
+        targeting: state.pendingAttack.targeting,
+        ...(state.pendingAttack.chosenIndex === undefined
+          ? {}
+          : { chosenSlot: state.pendingAttack.chosenIndex }),
+        noGuard: state.pendingAttack.noGuard,
+        attackerSlot: state.pendingAttack.attackerChar,
+        suppressRotate: state.pendingAttack.suppressRotate,
+        guard: state.pendingAttack.guard
+          ? {
+              characterSlot: state.pendingAttack.guard.charIndex,
+              value: state.pendingAttack.guard.value,
+            }
+          : null,
+      }
+    : null;
+  const candidate: MatchSpectatorProjection = {
+    type: 'matchSpectatorProjection',
+    projectionVersion: MATCH_SPECTATOR_PROJECTION_VERSION,
+    matchId: input.matchId,
+    revision: input.revision,
+    viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
+    eventSequence: input.eventSequence,
+    contentVersion: input.contentVersion,
+    formatVersionId: input.formatVersionId,
+    turn: state.turn,
+    activePlayer: state.active,
+    phase: state.phase,
+    firstPlayer: state.firstPlayer,
+    pendingAttack,
+    field,
+    players: [
+      spectatorPlayerBoardProjection(checkpoint, 0),
+      spectatorPlayerBoardProjection(checkpoint, 1),
+    ],
+    winner: state.winner,
+    endReason: state.endReason,
+    terminal: input.terminal,
+  };
+  const decoded = parseMatchSpectatorProjection(candidate);
+  if (!decoded) throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+  return decoded;
+}
+
 const ENGINE_ACTION_KEYS: Record<BattleAction['type'], readonly string[]> = {
   playSkill: ['type', 'handIndex', 'healTargetIndex', 'targetIndex', 'usingIndex'],
   playCharacter: ['type', 'handIndex'],
@@ -389,6 +563,7 @@ const HEADER_KEYS = [
   'seed',
   'firstPlayer',
   'firstPlayerFromSeed',
+  'mode',
   'humanPlayer',
   'manualFor',
   'decks',
@@ -1125,6 +1300,15 @@ export function g1NpcBattleInput(seed: number): CreateNpcBattleInput {
 }
 
 /**
+ * OLG-301: PvP起動時にMatchDO側(RoomCoordinatorDO想定の呼び出し元)で使うversion情報。
+ * g1NpcBattleInputと同じDEFAULT_FORMAT/engine/content versionを使うため、npc/pvpどちらの
+ * lifecycle行もlifecycleVersionsMatchで同じ形式のversion列として扱える。
+ */
+export function currentEngineBattleVersions(): EngineBattleVersions {
+  return currentVersions(formatVersionId(DEFAULT_FORMAT));
+}
+
+/**
  * engine公開APIだけを使うMatchDO内部runtime。
  * 毎actionをcloneへ適用し、NPC pump全体が成功した時だけ権威stateを差し替える。
  */
@@ -1138,6 +1322,10 @@ export class EngineBattleAdapter {
     private battleCardsValue: BattleCardLedger,
     private readonly battleCardCatalogValue: readonly BattleCardIdentity[],
     private stepsValue: AppliedBattleStep[],
+    // OLG-301: 既定'npc'。既存呼び出し（create/restoreFromHistory/prepareHumanAction内部の
+    // fork）は本引数を渡さないため挙動は一切変わらない。'pvp'はcreatePvp/prepareActorAction
+    // だけが明示的に渡す。
+    private readonly modeValue: 'npc' | 'pvp' = 'npc',
   ) {}
 
   static create(
@@ -1184,6 +1372,7 @@ export class EngineBattleAdapter {
       seed: input.seed,
       firstPlayer: state.firstPlayer,
       firstPlayerFromSeed: true,
+      mode: 'npc',
       humanPlayer: HUMAN_PLAYER,
       manualFor: HUMAN_PLAYER,
       decks: cloneDecks(decks),
@@ -1208,8 +1397,82 @@ export class EngineBattleAdapter {
   }
 
   /**
+   * OLG-301: PvP戦専用の起動経路。NPC専用の`create`は無改修のまま残し、こちらは
+   * 両player-1/player-2とも実プレイヤーのdeckを受け取り、NPC pumpを一切行わずに
+   * 「両者とも実コマンド待ち」のruntimeを返す。
+   */
+  static createPvp(
+    input: CreatePvpBattleInput,
+    generateBattleCardId: BattleCardIdGenerator = randomBattleCardId,
+  ): EngineBattleAdapter {
+    if (
+      !plainObject(input) ||
+      !exactKeys(input, ['seed', 'versions', 'decks'], ['seed', 'versions', 'decks']) ||
+      !validSeed(input.seed) ||
+      !validDeckPair(input.decks)
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_SETUP_INVALID');
+    }
+    validateCreateVersions(input.versions);
+    const format = formatByVersionId(input.versions.formatVersionId);
+    if (!format) throw new EngineBattleAdapterError('BATTLE_FORMAT_UNKNOWN');
+    if (formatVersionId(format) !== input.versions.formatVersionId) {
+      throw new EngineBattleAdapterError('BATTLE_VERSION_MISMATCH');
+    }
+
+    const decks = cloneDecks(input.decks);
+    let decksAreLegal = false;
+    try {
+      decksAreLegal = decks.every((deck) => checkDeckForMatchStart(deck, format).legal);
+    } catch {
+      decksAreLegal = false;
+    }
+    if (!decksAreLegal) {
+      throw new EngineBattleAdapterError('BATTLE_DECK_INVALID');
+    }
+
+    let state: BattleState;
+    try {
+      // PvPは両者とも実プレイヤーのため、NPC戦のmanualFor: HUMAN_PLAYER
+      // （player-1だけがターン開始能力を手動選択できる）を適用しない。両者とも
+      // ターン開始能力は自動解決する（v1の既知の簡略化。手動選択UIはOLG-303以降）。
+      state = createBattle(decks, input.seed, { format });
+    } catch {
+      throw new EngineBattleAdapterError('BATTLE_ENGINE_FAILURE');
+    }
+    const header: AuthoritativeBattleHeader = {
+      ...input.versions,
+      seed: input.seed,
+      firstPlayer: state.firstPlayer,
+      firstPlayerFromSeed: true,
+      mode: 'pvp',
+      humanPlayer: HUMAN_PLAYER,
+      manualFor: null,
+      decks: cloneDecks(decks),
+    };
+    const initialEvents = completeInitialEvents(state);
+    const { ledger, catalog } = createBattleCardLedger(state, generateBattleCardId);
+    assertBattleCardLedger(state, ledger, catalog);
+    const initialBattleCards = structuredClone(ledger);
+    const initialIdentityHash = battleCardIdentityHash(initialBattleCards);
+    // NPC pump不要: 両player-1/player-2とも実コマンド待ちのままruntimeを返す。
+    return new EngineBattleAdapter(
+      header,
+      initialEvents,
+      initialBattleCards,
+      initialIdentityHash,
+      state,
+      ledger,
+      catalog,
+      [],
+      'pvp',
+    );
+  }
+
+  /**
    * 初期ID配置とstable stepからruntimeを再演する。CSPRNG再採番と自動NPC pumpは行わない。
    * OLG-125ではこの結果を同一transactionのcurrent snapshot/hashと照合してから復旧する。
+   * NPC戦専用（mode==='npc'固定）。PvPの復旧はOLG-303以降のスコープ。
    */
   static restoreFromHistory(rawInput: unknown): EngineBattleAdapter {
     let input: RestoreNpcBattleHistoryInput;
@@ -1236,6 +1499,7 @@ export class EngineBattleAdapter {
     if (
       !validSeed(input.header.seed) ||
       !validDeckPair(input.header.decks) ||
+      input.header.mode !== 'npc' ||
       input.header.humanPlayer !== HUMAN_PLAYER ||
       input.header.manualFor !== HUMAN_PLAYER ||
       input.header.firstPlayerFromSeed !== true
@@ -1323,6 +1587,11 @@ export class EngineBattleAdapter {
 
   applyHumanAction(rawAction: unknown): AppliedBattleTransition {
     this.assertRuntime();
+    // OLG-301: NPC戦専用。pvp runtimeへ誤って呼ぶとNPC自動pumpがplayer-2の手番を
+    // 代打ちしてしまうため、ここでfail closedにする（PvPはapplyActorActionを使う）。
+    if (this.modeValue !== 'npc') {
+      throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+    }
     if (this.stateValue.phase === 'finished') {
       throw new EngineBattleAdapterError('BATTLE_ALREADY_FINISHED');
     }
@@ -1390,6 +1659,85 @@ export class EngineBattleAdapter {
     };
   }
 
+  /**
+   * OLG-301: PvP専用。NPC pumpを行わず、actingSeatPlayerが現在の手番と一致する場合だけ
+   * commandを適用する。mode!=='pvp'のruntimeへ呼ぶとBATTLE_NOT_PVP_RUNTIMEでfail closedする。
+   */
+  applyActorAction(actingSeatPlayer: PlayerIndex, rawAction: unknown): AppliedBattleTransition {
+    this.assertRuntime();
+    if (this.modeValue !== 'pvp') {
+      throw new EngineBattleAdapterError('BATTLE_NOT_PVP_RUNTIME');
+    }
+    if (this.stateValue.phase === 'finished') {
+      throw new EngineBattleAdapterError('BATTLE_ALREADY_FINISHED');
+    }
+    if (!playerValue(actingSeatPlayer) || actingPlayer(this.stateValue) !== actingSeatPlayer) {
+      throw new EngineBattleAdapterError('BATTLE_NOT_ACTING_PLAYER_TURN');
+    }
+    const action = exactLegalMatchAction(
+      this.stateValue,
+      this.battleCardsValue,
+      actingSeatPlayer,
+      rawAction,
+    );
+    if (!action) throw new EngineBattleAdapterError('BATTLE_ACTION_INVALID');
+
+    const trialState = structuredClone(this.stateValue);
+    const trialBattleCards = structuredClone(this.battleCardsValue);
+    // 過去stepはappend-onlyで再変更しないため、配列だけをforkする。
+    const trialSteps = this.stepsValue.slice();
+    const firstNewStep = trialSteps.length;
+    let preparedTransition: AppliedBattleTransition;
+    try {
+      // PvPは両者とも実プレイヤーのためNPC pumpを行わない。相手の手番はそのまま
+      // 「相手のcommand待ち」の状態でruntimeを返す。
+      this.applyStep(
+        trialState,
+        trialBattleCards,
+        trialSteps,
+        actingSeatPlayer,
+        'human',
+        action.matchAction,
+        action.engineAction,
+      );
+      preparedTransition = {
+        steps: structuredClone(trialSteps.slice(firstNewStep)),
+        status: statusOf(trialState, trialBattleCards, trialSteps),
+      };
+    } catch (error) {
+      if (error instanceof EngineBattleAdapterError) throw error;
+      throw new EngineBattleAdapterError('BATTLE_ENGINE_FAILURE');
+    }
+
+    this.stateValue = trialState;
+    this.battleCardsValue = trialBattleCards;
+    this.stepsValue = trialSteps;
+    return preparedTransition;
+  }
+
+  /** SQLite commit前の試行用。返したruntimeだけを変更し、thisは完全に不変に保つ（PvP版）。 */
+  prepareActorAction(
+    actingSeatPlayer: PlayerIndex,
+    rawAction: unknown,
+  ): PreparedBattleTransition {
+    this.assertRuntime();
+    const nextRuntime = new EngineBattleAdapter(
+      this.headerValue,
+      this.initialEventsValue,
+      this.initialBattleCardsValue,
+      this.initialIdentityHashValue,
+      this.stateValue,
+      this.battleCardsValue,
+      this.battleCardCatalogValue,
+      this.stepsValue,
+      this.modeValue,
+    );
+    return {
+      nextRuntime,
+      transition: nextRuntime.applyActorAction(actingSeatPlayer, rawAction),
+    };
+  }
+
   authoritativeCheckpoint(): AuthoritativeBattleCheckpoint {
     this.assertRuntime();
     return structuredClone({
@@ -1454,14 +1802,28 @@ export class EngineBattleAdapter {
       !exactKeys(this.headerValue, HEADER_KEYS, HEADER_KEYS) ||
       !validSeed(this.headerValue.seed) ||
       !validDeckPair(this.headerValue.decks) ||
-      this.headerValue.humanPlayer !== HUMAN_PLAYER ||
-      this.headerValue.manualFor !== HUMAN_PLAYER ||
       this.headerValue.firstPlayerFromSeed !== true ||
       this.stateValue.firstPlayer !== this.headerValue.firstPlayer ||
-      this.stateValue.manualFor !== HUMAN_PLAYER ||
       !Array.isArray(this.initialEventsValue) ||
       !Array.isArray(this.stepsValue) ||
       battleCardIdentityHash(this.initialBattleCardsValue) !== this.initialIdentityHashValue
+    ) {
+      throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+    }
+    // OLG-301: mode別の追加検査。NPC戦(既定'npc')の検査条件は従来と一切変えていない。
+    if (this.modeValue === 'pvp') {
+      if (
+        this.headerValue.mode !== 'pvp' ||
+        this.headerValue.manualFor !== null ||
+        this.stateValue.manualFor !== null
+      ) {
+        throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
+      }
+    } else if (
+      this.headerValue.mode !== 'npc' ||
+      this.headerValue.humanPlayer !== HUMAN_PLAYER ||
+      this.headerValue.manualFor !== HUMAN_PLAYER ||
+      this.stateValue.manualFor !== HUMAN_PLAYER
     ) {
       throw new EngineBattleAdapterError('BATTLE_RUNTIME_INVALID');
     }
