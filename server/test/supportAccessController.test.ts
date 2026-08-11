@@ -277,7 +277,11 @@ describe('OLG-406 support access controller', () => {
   });
 
   it('receipt_id衝突は新しい受付番号で再送し、成功したら200を返す', async () => {
-    const flow = testFlow(fakeStore(), [{ state: 'receipt_conflict' }, CREATED_RESULT]);
+    const flow = testFlow(
+      fakeStore(),
+      [{ state: 'receipt_conflict' }, CREATED_RESULT],
+      [1, 2, 3, 4, 5, 6, 9, 8, 7, 6, 5, 4],
+    );
     const response = await flow.handle(
       req({ path: '/support/ticket', cookie: SESSION_COOKIE }),
       localBindings(),
