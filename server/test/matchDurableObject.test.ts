@@ -50,6 +50,11 @@ import {
   createMatchAccessRequestHandler,
   type MatchAccessBindings,
 } from '../src/http/matchAccessController';
+import { GLICKO2_INITIAL_RATING } from '../src/rating/glicko2';
+import type {
+  RatingStore,
+  RecordMatchRatingResultInput,
+} from '../src/rating/ratingStore';
 import type { SessionCoordinatorDO } from '../src/session/sessionCoordinatorDurableObject';
 import {
   generateSeatToken,
@@ -4476,19 +4481,23 @@ describe('OLG-301 MatchDO PvP core', () => {
     player1 = principal(),
     player2 = principal(),
     seed = 0,
+    // OLG-404: 既定はfalse。rated=trueにすると終端時に本物のSupabaseRatingStoreへ
+    // fetchしようとするため、レート専用テストでは必ずcreateRatingStoreを差し替えてから使う。
+    rated = false,
   ): Promise<{
     player1: MatchSessionPrincipal;
     player2: MatchSessionPrincipal;
     id: string;
     seed: number;
+    rated: boolean;
     stub: MatchStub;
   }> {
     const id = matchId('pvp');
     const stub = stubFor(id);
     await expect(
-      stub.startPvpBattle({ player1, player2, seed, decks: pvpDecks() }),
+      stub.startPvpBattle({ player1, player2, seed, decks: pvpDecks(), rated }),
     ).resolves.toEqual({ state: 'ready', created: true });
-    return { player1, player2, id, seed, stub };
+    return { player1, player2, id, seed, rated, stub };
   }
 
   it('両者のdeckでmatch_kind=pvpのlifecycleを起動し、両seatを割り当てる', async () => {
@@ -4528,6 +4537,7 @@ describe('OLG-301 MatchDO PvP core', () => {
         player2: { ...solo },
         seed: 0,
         decks: pvpDecks(),
+        rated: false,
       }),
       'MATCH_BATTLE_INPUT_INVALID',
     );
@@ -4542,6 +4552,7 @@ describe('OLG-301 MatchDO PvP core', () => {
         player2: principal(),
         seed: 0,
         decks: pvpDecks(),
+        rated: false,
       }),
       'MATCH_BATTLE_INPUT_INVALID',
     );
@@ -4557,6 +4568,7 @@ describe('OLG-301 MatchDO PvP core', () => {
         player2,
         seed: 7,
         decks: pvpDecks(),
+        rated: false,
       }),
     ).resolves.toEqual({ state: 'ready', created: false });
   });
@@ -4672,6 +4684,131 @@ describe('OLG-301 MatchDO PvP core', () => {
     expect(abandoned.terminalResult).toMatchObject({
       kind: 'abandoned',
       winner: NPC_PLAYER,
+    });
+  });
+
+  describe('OLG-404 対戦結果からのレート反映', () => {
+    function fakeRatingStore(): RatingStore & {
+      getRatingCalls: Array<{ accountId: string; formatId: string }>;
+      recordCalls: RecordMatchRatingResultInput[];
+    } {
+      const getRatingCalls: Array<{ accountId: string; formatId: string }> = [];
+      const recordCalls: RecordMatchRatingResultInput[] = [];
+      return {
+        getRatingCalls,
+        recordCalls,
+        async getRating(accountId, formatId) {
+          getRatingCalls.push({ accountId, formatId });
+          return { ...GLICKO2_INITIAL_RATING, gamesPlayed: 0 };
+        },
+        async recordMatchResult(input) {
+          recordCalls.push(input);
+          return {
+            outcome: 'recorded',
+            ratingA: { ...input.afterA, gamesPlayed: input.expectedA.gamesPlayed + 1 },
+            ratingB: { ...input.afterB, gamesPlayed: input.expectedB.gamesPlayed + 1 },
+          };
+        },
+      };
+    }
+
+    async function installFakeRatingStore(stub: MatchStub, store: RatingStore): Promise<void> {
+      await runInDurableObject(stub, (instance) => {
+        (instance as unknown as { createRatingStore(): RatingStore }).createRatingStore =
+          () => store;
+      });
+    }
+
+    it('レート戦(rated:true)の離脱終端は勝者側score=1・敗者側score=0でGlicko-2レートへ反映する', async () => {
+      const battle = await startPvpBattleFor(principal(), principal(), 0, true);
+      const store = fakeRatingStore();
+      await installFakeRatingStore(battle.stub, store);
+
+      const abandoned = await battle.stub.abandonNpcBattle({
+        principal: battle.player2,
+        reason: 'player_abandoned',
+      });
+      expect(abandoned.terminalResult).toMatchObject({ kind: 'abandoned', winner: HUMAN_PLAYER });
+
+      expect(store.recordCalls).toHaveLength(1);
+      expect(store.recordCalls[0]).toMatchObject({
+        matchId: battle.id,
+        formatId: 'FREE_V1',
+        accountIdA: battle.player1.accountId,
+        accountIdB: battle.player2.accountId,
+        scoreA: 1,
+        scoreB: 0,
+      });
+    });
+
+    it('引き分け(winner:null)相当の決着はscore=0.5/0.5で両者に反映する', async () => {
+      const battle = await startPvpBattleFor(principal(), principal(), 0, true);
+      const store = fakeRatingStore();
+      await installFakeRatingStore(battle.stub, store);
+
+      await runInDurableObject(battle.stub, async (instance) => {
+        const target = instance as unknown as {
+          persistBattleTerminal(
+            lifecycle: unknown,
+            terminal: unknown,
+          ): Promise<unknown>;
+          battleLifecycleRow(): { [key: string]: unknown } | undefined;
+        };
+        const lifecycle = target.battleLifecycleRow();
+        await target.persistBattleTerminal(lifecycle, {
+          kind: 'finished',
+          winner: null,
+          endReason: 'turnLimit',
+          turns: 40,
+          finalStateHash: '0'.repeat(16),
+          appliedActions: 0,
+        });
+      });
+
+      expect(store.recordCalls).toHaveLength(1);
+      expect(store.recordCalls[0]).toMatchObject({ scoreA: 0.5, scoreB: 0.5 });
+    });
+
+    it('ルームマッチ相当(rated:false)のPvP終端はレートへ反映しない', async () => {
+      const battle = await startPvpBattleFor(principal(), principal(), 0, false);
+      const store = fakeRatingStore();
+      await installFakeRatingStore(battle.stub, store);
+
+      await battle.stub.abandonNpcBattle({
+        principal: battle.player2,
+        reason: 'player_abandoned',
+      });
+
+      expect(store.recordCalls).toHaveLength(0);
+      expect(store.getRatingCalls).toHaveLength(0);
+    });
+
+    it('試合開始前の取消(cancelled)はレート戦であってもレートへ反映しない', async () => {
+      const battle = await startPvpBattleFor(principal(), principal(), 0, true);
+      const store = fakeRatingStore();
+      await installFakeRatingStore(battle.stub, store);
+
+      await battle.stub.cancelNpcBattle({
+        principal: battle.player1,
+        reason: 'server_cancelled',
+      });
+
+      expect(store.recordCalls).toHaveLength(0);
+      expect(store.getRatingCalls).toHaveLength(0);
+    });
+
+    it('NPC戦(match_kind=npc)はレート対象外のまま変わらない', async () => {
+      const battle = await startReservedNpcBattle();
+      const store = fakeRatingStore();
+      await installFakeRatingStore(battle.stub, store);
+
+      await battle.stub.abandonNpcBattle({
+        principal: battle.session,
+        reason: 'player_abandoned',
+      });
+
+      expect(store.recordCalls).toHaveLength(0);
+      expect(store.getRatingCalls).toHaveLength(0);
     });
   });
 
