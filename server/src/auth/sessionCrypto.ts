@@ -14,7 +14,7 @@ const textDecoder = new TextDecoder('utf-8', { fatal: true });
 
 export const SESSION_CRYPTO_FORMAT_VERSION = 1 as const;
 
-export type TokenDigestPurpose = 'bootstrap' | 'session' | 'seat';
+export type TokenDigestPurpose = 'bootstrap' | 'session' | 'seat' | 'link_state';
 
 export interface VersionedKeyMaterial {
   keyVersion: number;

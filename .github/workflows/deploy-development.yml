@@ -1,0 +1,39 @@
+name: Deploy to development (dev-play.racc.games)
+
+# OLG-103: Cloudflare/Supabase側の資源がまだ無いためworkflow_dispatchのみ。
+# 資源作成後、GitHub Environment "development" にCLOUDFLARE_API_TOKEN /
+# CLOUDFLARE_ACCOUNT_IDを設定してから使う。手順はdocs/OLG-103_DEVELOPMENT_ENVIRONMENT.md参照。
+# pushトリガーへの昇格（main反映のたび自動deploy）はOLG-104/128完了後に検討する。
+on:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: development
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm --workspace web run build
+        env:
+          VITE_BASE: /
+      # 未公開の弾の情報がdevelopmentビルドに混入していないか最終チェック
+      - run: npm run check:leak
+      - name: Deploy Worker（API/WebSocket + 静的アセット）
+        working-directory: server
+        run: npx wrangler deploy --env development
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: development smoke（health + SPA配信を確認）
+        run: npm run smoke:development
+        env:
+          DEV_PLAY_ORIGIN: https://dev-play.racc.games
