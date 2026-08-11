@@ -117,9 +117,11 @@ describe('OLG-406: SupportForm', () => {
     act(() => { button(renderer!, '送信する').props.onClick(); });
     await flush();
 
+    // node実行環境にはwindowが無いためscreenSizeは付かないが、navigator由来の項目は含まれる
+    // （実ブラウザではSupportForm.tsxのbrowserDiagnosticContextがwindow.innerWidth等も足す）。
     const diagnostics = transport.calls[0]!.diagnostics;
     expect(diagnostics.locale).toBe(navigator.language);
-    expect(typeof diagnostics.screenSize).toBe('string');
+    expect(typeof diagnostics.os).toBe('string');
   });
 
   it('送信失敗時はエラーメッセージを表示し、画面を空白にしない', async () => {

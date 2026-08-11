@@ -69,16 +69,25 @@ function detectBrowser(userAgent: string): string {
   return '不明';
 }
 
+/**
+ * SSR/testのようにwindow/navigatorが無い（またはonLineのようなプロパティを欠く）実行環境でも
+ * 例外にしない。取れなかった項目は`undefined`にし、`buildSupportTicketDiagnosticSnapshot`側の
+ * 「値があれば含める」判定に委ねる。
+ */
 function browserDiagnosticContext(matchId: string | null, eventSequence: number | null) {
-  const userAgent = navigator.userAgent;
+  const hasNavigator = typeof navigator !== 'undefined';
+  const userAgent = hasNavigator ? navigator.userAgent : '';
   return {
     matchId,
     eventSequence,
-    os: detectOs(userAgent),
-    browser: detectBrowser(userAgent),
-    screenSize: `${window.innerWidth}x${window.innerHeight}`,
-    locale: navigator.language,
-    networkStatus: navigator.onLine ? 'online' : 'offline',
+    os: userAgent ? detectOs(userAgent) : undefined,
+    browser: userAgent ? detectBrowser(userAgent) : undefined,
+    screenSize: typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : undefined,
+    locale: hasNavigator && navigator.language ? navigator.language : undefined,
+    networkStatus:
+      hasNavigator && typeof navigator.onLine === 'boolean'
+        ? (navigator.onLine ? 'online' : 'offline')
+        : undefined,
   };
 }
 
