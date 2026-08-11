@@ -297,7 +297,7 @@
   孤立ブランチ`ship/jmsoqs1km128`に残っていたOLG-103土台（`.github/workflows/deploy-development.yml`・
   `scripts/smoke-development.mjs`）とOLG-112のOIDC/PKCE純粋層・DB migration/RPC・provider network層/
   RPC storeを本流へ統合し、**OLG-112のcontroller配線**（`server/src/http/identityLinkController.ts`、
-  `POST /auth/link/{provider}/start`・`GET /auth/link/{provider}/callback`）を新規実装した。
+  `POST /auth/link/{provider}/start`・`GET /auth/callback/{provider}`）を新規実装した。
   vitest 21件追加、root `npm test`・`tsc --noEmit`緑（詳細は`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
   OLG-112節）。残るのはGoogle/LINEの実OAuth client登録（社長決裁待ち、質問箱2026-08-11登録・未回答）と
   web UI（連携ボタン・連携済み表示）のみ

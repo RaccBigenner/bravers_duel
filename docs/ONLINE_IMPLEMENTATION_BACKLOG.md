@@ -649,8 +649,8 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 
 #### OLG-112 LINE/Google linking
 
-状態: **一部実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store）・
-controller/web UI未着手**（2026-08-11）
+状態: **controllerまで実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store・
+HTTP controller）・web UIと実OAuth client登録が未着手**（2026-08-12）
 
 設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
 一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
@@ -714,30 +714,44 @@ signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない�
   - `supabaseSessionStore.ts`と同じ`#rpc`規約（apikey/Authorization=secretKey、応答長上限、
     SQLの`raise exception`messageをallowlistでcode化しそれ以外は`IDENTITY_LINK_STORE_UNAVAILABLE`
     へ潰す＝内部reasonを漏らさない）。vitest 12件がgreen
-- **未着手（次のセッションで着手。controller配線）**:
-  - controller: `POST /auth/link/{provider}/start`（直近再認証必須、
-    `generatePkceCodeVerifier`/`generateLinkAttemptToken`でPKCE+state+nonceを作り、
-    `beginLinkAttempt`呼び出し→`buildAuthorizationUrl`のredirect先をJSONで返す）と
-    `GET /auth/link/{provider}/callback`（`claimLinkAttempt`→`exchangeAuthorizationCode`→
-    `resolveProviderVerificationKey`→`verifyOidcIdToken`→`finalizeLink`）
-  - **設計判断（2026-08-11調査で確定、次セッションはここから）**: callbackはGoogle/LINEの
-    ドメインからのtop-level navigationで届くため、`Sec-Fetch-Site: same-origin`と固定custom
-    headerを要求する既存の`validateSafeAuthRequest`はそのまま使えない（cross-siteのredirectは
-    どちらも送れない）。callback専用の検証を新設し、`target.origin === appOrigin`・
-    `method === 'GET'`・query以外の形（username/password/hash無し）だけを見て、CSRF対策は
-    OAuth標準どおり`state`パラメータの照合（`claim_identity_link_attempt`のdigest突合・
-    単一使用・10分TTL）に委ねる。startはこれまで通り`validateUnsafeAuthRequest`（POST・
-    exact Origin・custom header必須）でよい
-  - stateはURL query（`?state=...`）でprovider往復するため、bootstrap/sessionのようなHttpOnly
-    cookieには載せない。raw state token自体はDBへ保存せず、`sessionCrypto.ts`の
-    `tokenDigestHex`/`tokenDigestCandidates`と同じHMAC digest方式を使う
-    （`TokenDigestPurpose`へ`'link_state'`を追加する差分1行が必要）
-  - Google/LINEの実OAuth client（client_id/secret、redirect URI許可リスト）は実資源作成
-    なので、Docker/Colima判断と同じく社長のアカウント・課金判断が要る（OLG-103と同種、
-    質問箱2026-08-11登録・未回答）。ここが揃うまでlive smokeはできないが、controllerのunit
-    testは決裁を待たず進められる
-  - web UI: 連携ボタン（LINE主/Google副、設計8.1）、`/auth/callback/{provider}`後の
-    連携済み表示。既存の認証UI自体が無いため、この段階では新規実装になる
+- **完了（2026-08-12）**: `server/src/http/identityLinkController.ts`（controller配線）
+  - `POST /auth/link/{provider}/start`（自front-endからのfetch専用の内部path）: 既存sessionを
+    `resolvePrincipal`（他controllerと同じ`resolveSessionCandidates`経由の検証）で確認し、
+    `generatePkceCodeVerifier`/`generateLinkAttemptToken`でPKCE code_verifier・state・nonceを作る。
+    stateは`tokenDigestHex(token, 'link_state', activeHmac)`でdigest化してから`beginLinkAttempt`へ
+    渡し、生値はDBへ保存しない。`buildAuthorizationUrl`のredirect先を`{ redirectUrl }`としてJSONで
+    返す。`validateUnsafeAuthRequest`（POST・exact Origin・custom header必須）をそのまま使う
+  - `GET /auth/callback/{provider}`: **pathはGoogle/LINE developer consoleへ登録済みのredirect
+    URIそのもの**（`https://dev-play.racc.games/auth/callback/{google,line}`等、質問箱
+    2026-08-11T14:31登録・同日14:40「今すぐ登録する」で承諾済み。design docの旧案
+    `/auth/link/{provider}/callback`はこの外部commitmentと食い違っていたため、実装時に修正した）。
+    `authRequest.ts`に新設した`validateAuthCallbackRequest`（`target.origin === appOrigin`・
+    `method === 'GET'`・username/password/hash無しだけを見る。Google/LINEドメインからの
+    top-level navigationはSec-Fetch-Site/custom headerを送れないため）で受け、`code`/`state`の形を
+    検査してから`tokenDigestCandidates`（key rotation跨ぎのbounded候補、bootstrap/sessionと同じ形）
+    で`claimLinkAttempt`→claimedのprovider一致確認→`exchangeAuthorizationCode`→
+    `resolveProviderVerificationKey`→`verifyOidcIdToken`→`finalizeLink`の順に処理する。CSRF対策は
+    OAuth標準どおりstateパラメータの照合に委ねる
+  - 成功・失敗いずれもtoken等の機微値を一切含まない`?identityLink=success|error&provider=...&code=...`
+    のquery flagだけでapp originへ302 redirectする（web UIはこれを読んで表示する、web UI自体は
+    まだ未着手）。設計判断: 設計8.4の「直近再認証必須」は、匿名accountにpassword等の別認証
+    手段が無く、opaque session tokenが毎request DB照合される既存方針のため、有効なsession
+    principalの存在をもって満たすものとした（将来step-up認証が要る段階で拡張する）
+  - `sessionCrypto.ts`の`TokenDigestPurpose`へ`'link_state'`を追加。vitest 21件
+    （start: origin/session/body検証・PROVIDER_ALREADY_LINKED・PROVIDER_LINK_UNAVAILABLE、
+    callback: provider denied・不正code/state・LINK_ATTEMPT_NOT_FOUND・provider不一致・
+    token交換/id_token検証/finalize失敗の各errorコード伝播・成功時のredirect/finalize引数）が
+    `server`ワークスペーステストでgreen。root `npm test`・`tsc --noEmit`も緑
+  - 設計判断は孤立ブランチ(ship/jmsoqs1km128)に残っていたのを本流へcherry-pick統合した上で追記
+- **未着手**:
+  - Google/LINEの実OAuth client（client_id/secret）は実資源作成なので、Docker/Colima判断と同じく
+    社長のアカウント・課金判断が要る。質問箱2026-08-11登録・同日「今すぐ登録する」で承諾済みだが、
+    値は社長がCloudflare Workers secretへ直接入力する運用（こちらへは渡さない）のため、secret名の
+    案内手順をまだ用意していない。設定が無い環境ではcontrollerが`PROVIDER_LINK_UNAVAILABLE`で
+    fail closedするだけで既存routeに影響しない。ここが揃うまでlive smoke・pgTAP実stack受入
+    （OLG-102/111/113と同じDocker/Colima待ち）はできない
+  - web UI: 連携ボタン（LINE主/Google副、設計8.1）、controllerの`identityLink`query flagを
+    読んで表示する連携済み画面。既存の認証UI自体が無いため、この段階では新規実装になる
 - 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
   連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
 
