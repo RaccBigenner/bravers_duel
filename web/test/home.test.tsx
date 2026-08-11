@@ -30,7 +30,14 @@ describe('OLG-407: Home disabledFeatures', () => {
   it('disabledFeatures未指定では全ボタンが有効', () => {
     act(() => {
       renderer = create(
-        <Home onBattle={noop} onGallery={noop} onRoomLobby={noop} onDuelSpace={noop} onQuickMatch={noop} />,
+        <Home
+          onBattle={noop}
+          onGallery={noop}
+          onRoomLobby={noop}
+          onDuelSpace={noop}
+          onQuickMatch={noop}
+          onSupport={noop}
+        />,
       );
     });
     for (const label of ['デュエルスペース', 'クイック対戦', '友達と対戦']) {
@@ -47,6 +54,7 @@ describe('OLG-407: Home disabledFeatures', () => {
           onRoomLobby={noop}
           onDuelSpace={noop}
           onQuickMatch={noop}
+          onSupport={noop}
           disabledFeatures={['quickMatch']}
         />,
       );

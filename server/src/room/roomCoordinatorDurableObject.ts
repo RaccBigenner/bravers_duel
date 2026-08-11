@@ -1,5 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
-import { ROOM_CODE_PATTERN } from '@bravers/protocol';
+import {
+  ROOM_CODE_ALPHABET,
+  ROOM_CODE_PATTERN,
+  ROOM_MAX_SPECTATORS,
+  SPECTATOR_TOKEN_LENGTH,
+  SPECTATOR_TOKEN_PATTERN,
+} from '@bravers/protocol';
 
 /**
  * OLG-300: 招待ルーム（G3 PvP）の正本。
@@ -43,6 +49,10 @@ interface StoredRoom {
   seed: number | null;
   createdAtEpochMs: number;
   expiresAtEpochMs: number;
+  /** OLG-305: hostが観戦者向け招待リンクを発行した後だけ非null。一度発行したら固定（再発行なし）。 */
+  spectatorToken: string | null;
+  /** OLG-305: 参加済みaccountIdの一覧。ROOM_MAX_SPECTATORSで頭打ち、host/guestは含まれない。 */
+  spectators: string[];
 }
 
 export type RoomSeatId = 'host' | 'guest';
@@ -86,6 +96,32 @@ export type RoomReadResult =
   | { state: 'not_member' }
   | { state: 'not_found' };
 
+/** OLG-305: 観戦者へ渡すのはstate/matchIdのみ。hostReady/guestReadyは対戦者専用情報として渡さない。 */
+export interface RoomSpectateDescriptor {
+  state: RoomDescriptor['state'];
+  matchId: string | null;
+}
+
+export interface RoomSpectateActionInput {
+  code: string;
+  spectatorToken: string;
+  accountId: string;
+  sessionId: string;
+  sessionVersion: number;
+}
+
+export type RoomSpectatorInviteResult =
+  | { state: 'issued'; spectatorToken: string }
+  | { state: 'not_found' }
+  | { state: 'not_host' };
+
+export type RoomSpectateJoinResult =
+  | { state: 'joined'; spectatorCount: number; room: RoomSpectateDescriptor }
+  | { state: 'invalid_token' }
+  | { state: 'is_participant' }
+  | { state: 'full' }
+  | { state: 'not_found' };
+
 function positiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 1;
 }
@@ -124,8 +160,33 @@ function validateIdentity(objectName: string | undefined, code: string): void {
   }
 }
 
+function validateSpectateActionInput(input: RoomSpectateActionInput): void {
+  if (
+    !plainExactObject(input, ['code', 'spectatorToken', 'accountId', 'sessionId', 'sessionVersion']) ||
+    typeof input.code !== 'string' ||
+    !ROOM_CODE_PATTERN.test(input.code) ||
+    typeof input.spectatorToken !== 'string' ||
+    !SPECTATOR_TOKEN_PATTERN.test(input.spectatorToken) ||
+    typeof input.accountId !== 'string' ||
+    !UUID_PATTERN.test(input.accountId) ||
+    typeof input.sessionId !== 'string' ||
+    !UUID_PATTERN.test(input.sessionId) ||
+    !positiveInteger(input.sessionVersion)
+  ) {
+    throw new TypeError('ROOM_SPECTATE_INPUT_INVALID');
+  }
+}
+
 function randomUint32(): number {
   return crypto.getRandomValues(new Uint32Array(1))[0]!;
+}
+
+function randomSpectatorToken(): string {
+  let token = '';
+  for (let index = 0; index < SPECTATOR_TOKEN_LENGTH; index += 1) {
+    token += ROOM_CODE_ALPHABET[randomUint32() % ROOM_CODE_ALPHABET.length];
+  }
+  return token;
 }
 
 function roomExpired(stored: StoredRoom, nowEpochMs: number): boolean {
@@ -188,6 +249,8 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
         seed: null,
         createdAtEpochMs: now,
         expiresAtEpochMs: now + ROOM_TTL_MS,
+        spectatorToken: null,
+        spectators: [],
       };
       await transaction.put(ROOM_STATE_KEY, next);
       return { state: 'created', created: true, room: describeRoom(next), seed: next.seed } as const;
@@ -266,6 +329,64 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
       return { state: 'found', seat, room: describeRoom(existing), seed: existing.seed } as const;
     });
   }
+
+  /**
+   * OLG-305: hostだけが観戦用招待tokenを発行できる。一度発行したtokenは固定（再発行しない）。
+   * これはroom自体（player-2用）のcodeとは別の値で、tokenを知らない人はspectateできない。
+   */
+  async issueSpectatorInvite(input: RoomActionInput): Promise<RoomSpectatorInviteResult> {
+    validateActionInput(input);
+    validateIdentity(this.ctx.id.name, input.code);
+    return this.ctx.storage.transaction(async (transaction) => {
+      const now = Date.now();
+      const existing = await transaction.get<StoredRoom>(ROOM_STATE_KEY);
+      if (!existing || roomExpired(existing, now)) return { state: 'not_found' } as const;
+      if (existing.host.accountId !== input.accountId) return { state: 'not_host' } as const;
+      if (existing.spectatorToken !== null) {
+        return { state: 'issued', spectatorToken: existing.spectatorToken } as const;
+      }
+      const spectatorToken = randomSpectatorToken();
+      await transaction.put(ROOM_STATE_KEY, { ...existing, spectatorToken });
+      return { state: 'issued', spectatorToken } as const;
+    });
+  }
+
+  /**
+   * OLG-305: 招待tokenを持つ人だけがread-onlyで観戦参加できる。host/guestの本人は対象外
+   * （既にplayer projectionで見えているため観戦者枠を消費させない）。設計§4.6のMVP上限
+   * （1試合20人）をROOM_MAX_SPECTATORSで機械的に強制する。実際のprojection配信（MatchDO側）
+   * はここでは行わず、参加者台帳の登録までがこのDOの責務。
+   */
+  async joinAsSpectator(input: RoomSpectateActionInput): Promise<RoomSpectateJoinResult> {
+    validateSpectateActionInput(input);
+    validateIdentity(this.ctx.id.name, input.code);
+    return this.ctx.storage.transaction(async (transaction) => {
+      const now = Date.now();
+      const existing = await transaction.get<StoredRoom>(ROOM_STATE_KEY);
+      if (!existing || roomExpired(existing, now)) return { state: 'not_found' } as const;
+      if (existing.spectatorToken === null || existing.spectatorToken !== input.spectatorToken) {
+        return { state: 'invalid_token' } as const;
+      }
+      if (seatOf(existing, input.accountId) !== null) return { state: 'is_participant' } as const;
+
+      const alreadyJoined = existing.spectators.includes(input.accountId);
+      if (!alreadyJoined && existing.spectators.length >= ROOM_MAX_SPECTATORS) {
+        return { state: 'full' } as const;
+      }
+      const spectators = alreadyJoined
+        ? existing.spectators
+        : [...existing.spectators, input.accountId];
+      if (!alreadyJoined) {
+        await transaction.put(ROOM_STATE_KEY, { ...existing, spectators });
+      }
+      const described = describeRoom(existing);
+      return {
+        state: 'joined',
+        spectatorCount: spectators.length,
+        room: { state: described.state, matchId: described.matchId },
+      } as const;
+    });
+  }
 }
 
 export interface RoomCoordinatorNamespace {
@@ -278,6 +399,8 @@ export interface RoomCoordinatorPort {
   joinRoom(input: RoomActionInput): Promise<RoomJoinResult>;
   markReady(input: RoomActionInput): Promise<RoomReadyResult>;
   readRoom(input: RoomActionInput): Promise<RoomReadResult>;
+  issueSpectatorInvite(input: RoomActionInput): Promise<RoomSpectatorInviteResult>;
+  joinAsSpectator(input: RoomSpectateActionInput): Promise<RoomSpectateJoinResult>;
 }
 
 export interface RoomCoordinatorBindings {

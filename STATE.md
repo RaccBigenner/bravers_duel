@@ -1,9 +1,14 @@
 # STATE — BRAVER'S DUEL
 
-- 最終更新: 2026-08-02
+- 最終更新: 2026-08-11
 - フェーズ: G0 FoundationはCloudflare smoke待ち。P1 / G1 Internal AlphaはOLG-133まで進み、
   サーバー権威NPC戦の永続化・秘匿wire・reload後1タップ復帰UIを実装済み。Docker互換ランタイム待ちで
-  OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完
+  OLG-102/111/113のSupabase migration・DB/Auth実stack受入が未完。
+  G1のDocker待ちと並行して、8/26期限のG2 Collection Closed Beta（P2: 所持/BP/ショップ）へ着手中。
+  OLG-200（ownership/BP台帳）・OLG-202（初回無償starter+デッキ箱UI）・OLG-203（追加starter購入）・
+  OLG-204（booster開封）・OLG-205（order再送/開封復帰）・OLG-206（試合報酬計算）・
+  OLG-207（所持card_instanceからのデッキ編成・保存、Web UI込み）をコード実装済み（実stack受入待ち、
+  詳細は「オンライン基盤の現在地」）。
 
 
 ## この文書の読み方
@@ -42,7 +47,7 @@
 |---|---|---|
 | G0 Foundation | **進行中** | 既存ゲーム/デッキを壊さず、formatとversionが固定され、新弾が本番の安全な経路からカード一覧・デッキ・NPC戦へ届く |
 | G1 Internal Alpha | **基盤実装中** | ゲスト開始→サーバー権威NPC戦→reload復帰→結果確定→アカウント保護を完走できる |
-| G2 Collection Closed Beta | 未着手 | 招待者が無償starter、BP、5枚pack、所持/デッキ、固定価格NPCシングルを完走できる |
+| G2 Collection Closed Beta | **着手中** | 招待者が無償starter、BP、5枚pack、所持/デッキ、固定価格NPCシングルを完走できる |
 | G3 PvP Closed Beta | 未着手 | 招待ルーム戦、再接続、秘匿情報を守る招待観戦を2台の実機で完走できる |
 | G4 Public Online Beta | 未着手 | 無料公開でデュエルスペース、待機状況つきクイック、レート、問い合わせを安全に使える |
 | G5 Community Release | 未着手 | 制裁運用を伴うCH chat、block/report、秘匿情報を守る公開観戦を開放できる |
@@ -215,6 +220,79 @@
   match/seat/cursorのexact projectionを受信して初めてserver projection専用盤面へ移る。mobileはsticky操作、PCは
   同じ盤面の右railへ操作・接続・公開event logを出す。static CPUβのfresh 404は通常ホームのままにする。
   端末の未送信command outboxはOLG-132、同一origin本番配備はOLG-103、実browser縦切りはOLG-128へ続く。
+- **G2 Collection Closed Beta（P2）に着手開始（2026-08-07）**。G1のDocker待ちと並行して進める。
+  **OLG-200（ownership/BP append-only ledger）を2026-08-07にコード実装済み**。
+  `server/migrations/20260807140000_ownership_bp_ledger.sql`へ`card_instance`（所持個体の現在値projection）・
+  `ownership_event`（instance単位の追記型custody chain、genesisから前hashを連ねる）・
+  `bp_wallet`（残高projection）・`bp_ledger`（追記型BP増減履歴）を追加した。
+  書込みは`issue_card_instance`/`transfer_card_instance`/`record_bp_transaction`の3 RPCだけに閉じ、
+  Data APIからの直接read/writeはOLG-111のaccount同様に`revoke all`＋`grant select`のみ。
+  いずれも行lock（`for update`）で同一instance/同一walletへの並行呼出しを直列化し、
+  reference/idempotency_keyの再送は同一結果を返すreplayに倒す。所有権の期待値不一致・残高不足は
+  例外にせず`state_mismatch`/`insufficient_balance`として返し、呼出側が再quoteできるようにした
+  （壊れた入力・同一referenceの内容不一致だけexceptionでfail closed）。
+  TS側は`server/src/ledger/ownershipBpLedgerStore.ts`の`SupabaseOwnershipBpLedgerStore`が
+  OLG-113の`SessionStoreCredential`を共用してRPCを叩く。pgTAP 49件（`server/test/db/ownership_bp_ledger.test.sql`、
+  Docker実stack受入待ち）と構造検査9件（`scripts/ownership-bp-ledger-migration.test.mjs`）、
+  vitest 12件（`server/test/ownershipBpLedgerStore.test.ts`）を追加し、root `npm test`は全緑
+  （server 305 test）。instance発行/lockの業務ロジック（starter/pack/NPC買取からどう呼ぶか）はOLG-201以降、
+  BP報酬・pack抽選・NPC固定買取・atomic quote/orderはOLG-202〜210が続く（`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
+  6章）。
+  **OLG-202（初回無償starter発行）を2026-08-08にコード実装済み（racc承認済みOLG-200正本ae6c910の上、
+  第三者レビューok）**。`server/migrations/20260808090000_starter_claim.sql`の`starter_claim`
+  （account_idを主キーにした1行専有請求記録）＋`claim_free_starter` RPCで1アカウント1回を保証し、
+  `server/src/ledger/starterIssuance.ts`がengineの`starterContents()`と`deterministicCardInstanceId`
+  （account×starter×printingId×出現順のSHA-256由来疑似UUIDv5）で`issue_card_instance`を繰り返し呼ぶ。
+  途中失敗からの再送でも同じinstanceへ収束するため二重発行にならない。
+  **HTTP route（`GET /collection/starters`カタログ・`POST /me/starter/claim`）を2026-08-08に配線**
+  （`server/src/http/collectionController.ts`）。catalogはsession解決なしでFetch Metadataだけ、
+  claimはOLG-113と同じsession cookie解決を経てledger storeへ委譲する。vitest 9件
+  （`server/test/collectionController.test.ts`）を追加、root `npm test`緑（server 326 test）。
+  Web UI（starter選択画面）はデッキ箱UIとして完了済み（別項目参照）。
+  **OLG-203（追加starter購入1200 BP）・OLG-204（5枚booster開封150 BP）を2026-08-11にコード実装済み**。
+  排出テーブルと天井(pity) state machineは`engine/src/boosterPack.ts`が版付き純粋関数として持つ
+  （`PACK_DEFINITION_ID`/`PACK_DEFINITION_VERSION`。C/UC枠×3、UC以上枠×1、R以上枠×1、
+  10パック以内にSR以上を1枚保証。NPC買取価格表(OLG-209決定値)からの期待清算額を
+  `expectedPackPayoutBp`/`expectedPackCycleEconomics`で自動検査し、NORMAL 53.8 BP・PITY 59.5 BP・
+  1cycle平均約54 BPのいずれも60 BP hard cap以下）。天井counterと抽選結果の永続化は
+  `server/migrations/20260811090000_booster_pack_order.sql`の`pack_pity_counter`+`pack_order`と
+  `reserve_pack_order`/`finalize_pack_order` RPC。reserveが今のcounterからNORMAL/PITYを固定し、
+  finalizeがreserve時点のcounterからのcompare-and-setで結果とcounter更新を確定するため、
+  同じ`Idempotency-Key`の再送は抽選をやり直さず、他の注文が割り込んでいた場合は
+  `stale_pity_state`でreserveからやり直す（最大5回）。`server/src/ledger/starterPurchase.ts`
+  （1200 BP、何回でも購入可、`obtained_via = 'STARTER_PURCHASE'`で`onboarding_bound`なし）と
+  `server/src/ledger/boosterIssuance.ts`（150 BP、BP先行debit→reserve→CSPRNG draw→finalize→
+  card_instance発行の順で、残高不足なら天井counterに触れず終わる）がOLG-200の
+  `recordBpTransaction`/`issueCardInstance`を組み合わせる。HTTP route
+  `POST /me/starter/purchase`・`POST /me/booster/open`（`server/src/http/shopController.ts`、
+  どちらも`Idempotency-Key`ヘッダー必須）。vitest 49件を追加、root `npm test`緑
+  （server 359 test、engine 267 test）。既知の要判断事項: golden deckの中身次第で
+  STARTER_SLASH(買取総額1092 BP)・STARTER_FROST(652 BP)が「購入→即売却で600 BP以下」の
+  基準を超える（質問箱2026-08-11登録、NPC買取(OLG-208)未実装のため今は実害なし）。
+  Web UI（購入/開封画面）はまだ未着手。
+  **OLG-207（所持カードからのデッキ編成・保存）を2026-08-11にコード実装済み**（サーバー+Web UI込み）。
+  `server/migrations/20260811120000_saved_deck.sql`に`saved_deck`テーブル
+  （deck_id主キー、account_id FK、`character_printing_ids`/`card_printing_ids`はprintingId配列、
+  `version`楽観lock）と`list_owned_cards`（AVAILABLEなACCOUNT所持だけをprintingId単位で集計）・
+  `list_saved_decks`・`create_saved_deck`（deck_idの再送は内容一致replay、不一致はconflict）・
+  `update_saved_deck`（`expected_version`のcompare-and-set、他アカウントは`not_found`）・
+  `delete_saved_deck`（再送はreplayとして成功扱い）のRPCを追加。すべてservice_role限定で
+  Data APIから直接read/writeできない（既存card_instance/bp_*と同じRLS方針）。
+  `server/src/ledger/deckManagement.ts`が保存前に必ずengineの`checkDeckForSave`（40枚・
+  キャラ3枠ちょうど・同名上限等の合法性、docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 5.4）と
+  所持card_instance数の突合（`DECK_CARDS_NOT_OWNED`）を行う。deck_idはIdempotency-Keyから
+  `deterministicDeckId`（deterministicCardInstanceIdと同じSHA-256由来UUID導出）で決定的に導く。
+  HTTP route（`GET /me/cards`・`GET/POST /me/decks`・`POST /me/decks/update`・
+  `POST /me/decks/delete`、`server/src/http/deckController.ts`）を配線。
+  Web UIは`web/src/pages/DeckDraft.tsx`（所持カードだけを候補にする専用のデッキ編成画面。
+  オフライン用`web/src/pages/DeckBuilder.tsx`とは別画面のまま維持）+
+  `web/src/pages/MyDecks.tsx`（一覧・削除確認ダイアログ、取り消せない操作の契約を満たす）を追加し、
+  Home画面の「マイデッキ」から入る。vitest 27件（server: deckStore/deckManagement/deckController、
+  web: deckTransport）を追加、root `npm test`緑（server 386 test、web 52 test）、tsc/vite build緑。
+  画面確認はプレビューモード（`?__deck_preview=list|empty|draft`、`web/src/online/DeckPreview.tsx`、
+  本番ビルドには出ない）でheadless Chromiumから確認しscreenshots/olg-207-*.pngへ保存済み。
+  Docker実stack受入（実DBでのpgTAP実行、`server/test/db/saved_deck.test.sql`）は
+  既存G2実装と同様に未検証のまま。残るG2作業（NPCシングル市場OLG-208〜213）は未着手。
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）
