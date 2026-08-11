@@ -2273,3 +2273,94 @@ export function parseQueueStatusResponse(value: unknown): QueueStatusResponse | 
   }
   return { type: 'queueStatus', presence: value.presence as QueueStatusPresence };
 }
+
+/**
+ * OLG-407: 障害/混雑/メンテナンス/機能停止の状態表示（G4）。
+ * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 2885行「障害/混雑/メンテナンス/feature停止の状態表示」。
+ *
+ * 運用者が手動で設定する現在のサービス状態。`level`は全体の深刻度（平常<混雑<障害<メンテナンス）、
+ * `disabledFeatures`は`level`と独立に個別機能だけ止める場合の一覧（例: 対戦だけ止めて閲覧は続ける）。
+ * queue滞留やエラー率からの自動検知はこの増分では持たず、値は常に運用者が明示的に設定したものだけを
+ * 表示する（`ServiceStatusDO`参照）。
+ */
+export const SERVICE_STATUS_LEVELS = ['normal', 'congested', 'incident', 'maintenance'] as const;
+export type ServiceStatusLevel = (typeof SERVICE_STATUS_LEVELS)[number];
+
+/** オンライン機能のうち、個別に停止できる導線。CPU対戦はサーバーに依存しないため含まない。 */
+export const SERVICE_STATUS_FEATURES = ['duelSpace', 'quickMatch', 'roomInvite'] as const;
+export type ServiceStatusFeature = (typeof SERVICE_STATUS_FEATURES)[number];
+
+export const MAX_SERVICE_STATUS_MESSAGE_LENGTH = 200;
+
+export interface ServiceStatusResponse {
+  type: 'serviceStatus';
+  level: ServiceStatusLevel;
+  /** 運用者が書く任意の告知文（例: 「19:00-19:30 メンテナンス予定」）。無ければnull。 */
+  message: string | null;
+  disabledFeatures: readonly ServiceStatusFeature[];
+  updatedAtEpochMs: number;
+}
+
+const SERVICE_STATUS_RESPONSE_KEYS = ['type', 'level', 'message', 'disabledFeatures', 'updatedAtEpochMs'] as const;
+
+function validServiceStatusMessage(value: unknown): value is string | null {
+  if (value === null) return true;
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_SERVICE_STATUS_MESSAGE_LENGTH;
+}
+
+function validServiceStatusFeatures(value: unknown): value is ServiceStatusFeature[] {
+  if (!Array.isArray(value)) return false;
+  if (!value.every((feature) => (SERVICE_STATUS_FEATURES as readonly unknown[]).includes(feature))) {
+    return false;
+  }
+  return new Set(value).size === value.length;
+}
+
+export function parseServiceStatusResponse(value: unknown): ServiceStatusResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SERVICE_STATUS_RESPONSE_KEYS, SERVICE_STATUS_RESPONSE_KEYS) ||
+    value.type !== 'serviceStatus' ||
+    typeof value.level !== 'string' ||
+    !(SERVICE_STATUS_LEVELS as readonly string[]).includes(value.level) ||
+    !validServiceStatusMessage(value.message) ||
+    !validServiceStatusFeatures(value.disabledFeatures) ||
+    !nonNegativeSafeInteger(value.updatedAtEpochMs)
+  ) {
+    return null;
+  }
+  return {
+    type: 'serviceStatus',
+    level: value.level as ServiceStatusLevel,
+    message: value.message as string | null,
+    disabledFeatures: value.disabledFeatures as ServiceStatusFeature[],
+    updatedAtEpochMs: value.updatedAtEpochMs,
+  };
+}
+
+/** 運用者が状態を書き換える時の入力（`ServiceStatusResponse`から`type`/`updatedAtEpochMs`を除いた形）。 */
+export interface ServiceStatusUpdateInput {
+  level: ServiceStatusLevel;
+  message: string | null;
+  disabledFeatures: readonly ServiceStatusFeature[];
+}
+
+const SERVICE_STATUS_UPDATE_INPUT_KEYS = ['level', 'message', 'disabledFeatures'] as const;
+
+export function parseServiceStatusUpdateInput(value: unknown): ServiceStatusUpdateInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SERVICE_STATUS_UPDATE_INPUT_KEYS, SERVICE_STATUS_UPDATE_INPUT_KEYS) ||
+    typeof value.level !== 'string' ||
+    !(SERVICE_STATUS_LEVELS as readonly string[]).includes(value.level) ||
+    !validServiceStatusMessage(value.message) ||
+    !validServiceStatusFeatures(value.disabledFeatures)
+  ) {
+    return null;
+  }
+  return {
+    level: value.level as ServiceStatusLevel,
+    message: value.message as string | null,
+    disabledFeatures: value.disabledFeatures as ServiceStatusFeature[],
+  };
+}

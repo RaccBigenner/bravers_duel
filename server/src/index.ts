@@ -4,11 +4,13 @@ import { handleMatchAccessRequest } from './http/matchAccessController';
 import { handleRoomAccessRequest } from './http/roomAccessController';
 import { handleDuelSpaceAccessRequest } from './http/duelSpaceAccessController';
 import { handleQueueAccessRequest } from './http/queueAccessController';
+import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
 export { DuelSpaceDO } from './duelspace/duelSpaceDurableObject';
 export { QueueDO } from './queue/queueDurableObject';
+export { ServiceStatusDO } from './status/serviceStatusDurableObject';
 
 const HEALTH_MATCH_ID = 'olg-102-health';
 
@@ -54,6 +56,9 @@ export default {
     if (request.method === 'GET' && url.pathname === '/health') {
       return health(env);
     }
+
+    const statusResponse = await handleServiceStatusAccessRequest(request, env);
+    if (statusResponse) return statusResponse;
 
     const matchResponse = await handleMatchAccessRequest(request, env);
     if (matchResponse) return matchResponse;

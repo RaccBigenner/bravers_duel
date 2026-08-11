@@ -1,8 +1,13 @@
 import { cardByPrintingId } from '@bravers/engine';
+import type { ServiceStatusFeature } from '@bravers/protocol';
 import { useState, type ReactNode } from 'react';
 import { CardFrame } from '../CardFrame';
 import { IMG } from '../cardAssets';
 import { RulesModal } from './RulesModal';
+
+/** OLG-407: 機能停止時に出す短い理由（開発中バッジと同じ場所に差し替え表示する）。
+ * 既存バッジと同程度の短さに揃え、375px幅でもボタン本文と重ならないようにする。 */
+const FEATURE_STOPPED_NOTE = '現在停止中';
 
 export function Home({
   onBattle,
@@ -11,6 +16,7 @@ export function Home({
   onDuelSpace,
   onQuickMatch,
   recovery,
+  disabledFeatures = [],
 }: {
   onBattle: () => void;
   onGallery: () => void;
@@ -18,8 +24,11 @@ export function Home({
   onDuelSpace: () => void;
   onQuickMatch: () => void;
   recovery?: ReactNode;
+  /** OLG-407: 障害/混雑/メンテナンス時に運用者が個別に止めたオンライン機能。 */
+  disabledFeatures?: readonly ServiceStatusFeature[];
 }) {
   const [showRules, setShowRules] = useState(false);
+  const isStopped = (feature: ServiceStatusFeature) => disabledFeatures.includes(feature);
 
   return (
     <div className="home">
@@ -47,17 +56,21 @@ export function Home({
             バトル
             <span className="btn-note">CPUと対戦</span>
           </button>
-          <button className="big-btn secondary" onClick={onDuelSpace}>
+          <button className="big-btn secondary" onClick={onDuelSpace} disabled={isStopped('duelSpace')}>
             デュエルスペース
-            <span className="btn-note">開発中</span>
+            <span className="btn-note">{isStopped('duelSpace') ? FEATURE_STOPPED_NOTE : '開発中'}</span>
           </button>
-          <button className="big-btn secondary" onClick={onQuickMatch}>
+          <button className="big-btn secondary" onClick={onQuickMatch} disabled={isStopped('quickMatch')}>
             クイック対戦
-            <span className="btn-note">自動で相手を探す（開発中）</span>
+            <span className="btn-note">
+              {isStopped('quickMatch') ? FEATURE_STOPPED_NOTE : '自動で相手を探す（開発中）'}
+            </span>
           </button>
-          <button className="big-btn secondary" onClick={onRoomLobby}>
+          <button className="big-btn secondary" onClick={onRoomLobby} disabled={isStopped('roomInvite')}>
             友達と対戦
-            <span className="btn-note">招待ルーム（開発中）</span>
+            <span className="btn-note">
+              {isStopped('roomInvite') ? FEATURE_STOPPED_NOTE : '招待ルーム（開発中）'}
+            </span>
           </button>
           <button className="big-btn secondary" onClick={() => setShowRules(true)}>
             あそびかた
