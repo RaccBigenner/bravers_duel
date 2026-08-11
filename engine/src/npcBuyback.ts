@@ -30,8 +30,8 @@ export const NPC_SALE_PRICE_BP: Readonly<Record<Rarity, number>> = Object.freeze
 });
 
 /**
- * Printingごとの目標在庫(仕様6.6)。現状はSYSTEM_SEED運用ツール(OLG-209残作業)未実装のため
- * まだどこからも参照されないが、目標在庫超過分のARCHIVE退避を実装するときに使う値をここに固定する。
+ * Printingごとの目標在庫(仕様6.6)。`planDailyStockAdjustment`のSELLABLE⇔ARCHIVE振り分けと
+ * `planSystemSeedBatch`呼び出し側(補充量の目安)が参照する。
  */
 export const NPC_MARKET_TARGET_STOCK: Readonly<Record<Rarity, number>> = Object.freeze({
   C: 12,
@@ -120,4 +120,121 @@ export function npcMarketPurchaseQuoteForPrinting(printingId: PrintingId): NpcMa
     rarity: card.rarity,
     priceBp: NPC_SALE_PRICE_BP[card.rarity],
   };
+}
+
+/**
+ * OLG-209残り: SYSTEM_SEED(安全在庫補充)とSELLABLE⇔ARCHIVE振り分け — 純粋ロジック。
+ * 仕様: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 6.6「在庫と個体移転」1021〜1029行。
+ *
+ * DB書き込み(card_instance.state更新・admin_audit_log記録・トランザクション)は
+ * server側の呼び出し元の責務。ここでは「何をどれだけ動かすべきか」だけを決定論的に決める。
+ */
+
+export interface SystemSeedBatchInput {
+  printingId: PrintingId;
+  /** 発行する個体数 */
+  quantity: number;
+  /** 補充理由(監査ログへそのまま残る、必須) */
+  reason: string;
+  /** 承認者(運営レビュー担当者、必須) */
+  approvedBy: string;
+  /** この弾/期間で呼び出し側が集計した、このbatch以前の発行済み数量 */
+  alreadyIssuedInWindow: number;
+  /** この弾/期間で発行してよい上限(版付き設定から呼び出し側が渡す。仕様6.6「発行hard cap」) */
+  hardCapPerWindow: number;
+}
+
+export type SystemSeedBatchRejectReason =
+  | 'QUANTITY_INVALID'
+  | 'REASON_REQUIRED'
+  | 'APPROVER_REQUIRED'
+  | 'HARD_CAP_EXCEEDED';
+
+export interface SystemSeedBatchPlan {
+  printingId: PrintingId;
+  quantity: number;
+  reason: string;
+  approvedBy: string;
+}
+
+export type PlanSystemSeedBatchResult =
+  | { ok: true; plan: SystemSeedBatchPlan }
+  | { ok: false; reason: SystemSeedBatchRejectReason; remaining?: number };
+
+/**
+ * SYSTEM_SEED batchを承認してよいか判定する(仕様6.6「理由/承認者/期間・弾ごとの発行hard capを監査する」)。
+ * 在庫切れの購入要求を契機とした自動実行は仕様で禁止されているため、この関数は常に
+ * 呼び出し側(運営操作)からの明示的な入力でのみ呼ばれる想定で、ここでは形式検査とhard cap判定だけ行う。
+ */
+export function planSystemSeedBatch(input: SystemSeedBatchInput): PlanSystemSeedBatchResult {
+  if (!Number.isInteger(input.quantity) || input.quantity <= 0) {
+    return { ok: false, reason: 'QUANTITY_INVALID' };
+  }
+  if (input.reason.trim().length === 0) {
+    return { ok: false, reason: 'REASON_REQUIRED' };
+  }
+  if (input.approvedBy.trim().length === 0) {
+    return { ok: false, reason: 'APPROVER_REQUIRED' };
+  }
+  const remaining = input.hardCapPerWindow - input.alreadyIssuedInWindow;
+  if (input.quantity > remaining) {
+    return { ok: false, reason: 'HARD_CAP_EXCEEDED', remaining: Math.max(remaining, 0) };
+  }
+  return {
+    ok: true,
+    plan: {
+      printingId: input.printingId,
+      quantity: input.quantity,
+      reason: input.reason,
+      approvedBy: input.approvedBy,
+    },
+  };
+}
+
+/** SELLABLE/ARCHIVE振り分け対象の個体(呼び出し側のcard_instanceから最小限だけ渡す) */
+export interface StockInstanceRef {
+  instanceId: string;
+  /** 在庫へ入った時刻(epoch ms)。古い個体から優先して扱う(仕様6.6と同じFIFO順) */
+  enteredStockAt: number;
+}
+
+export interface DailyStockAdjustmentInput {
+  rarity: Rarity;
+  /** 現在SELLABLEな同一printingIdの個体一覧 */
+  sellable: readonly StockInstanceRef[];
+  /** 現在ARCHIVEな同一printingIdの個体一覧 */
+  archive: readonly StockInstanceRef[];
+}
+
+export interface DailyStockAdjustmentPlan {
+  /** SELLABLE→ARCHIVEへ移す個体ID */
+  toArchive: string[];
+  /** ARCHIVE→SELLABLEへ戻す個体ID */
+  toRestock: string[];
+}
+
+/**
+ * 毎日04:00 JSTの更新時に呼ぶ、1 printingId分のSELLABLE⇔ARCHIVE振り分け計画(仕様6.6)。
+ * - SELLABLEが目標在庫の2倍を超えたら、超過分をARCHIVEへ移す
+ *   (次の購入割当ては古い個体から行われるため、超過分は新しく入った個体から優先して退避する)
+ * - SELLABLEが目標未満なら、ARCHIVEの古い個体から目標数まで戻す
+ * - 目標〜2倍の範囲内は何もしない
+ */
+export function planDailyStockAdjustment(input: DailyStockAdjustmentInput): DailyStockAdjustmentPlan {
+  const target = NPC_MARKET_TARGET_STOCK[input.rarity];
+  const ceiling = target * 2;
+
+  if (input.sellable.length > ceiling) {
+    const excessCount = input.sellable.length - ceiling;
+    const newestFirst = [...input.sellable].sort((a, b) => b.enteredStockAt - a.enteredStockAt);
+    return { toArchive: newestFirst.slice(0, excessCount).map((i) => i.instanceId), toRestock: [] };
+  }
+
+  if (input.sellable.length < target) {
+    const neededCount = target - input.sellable.length;
+    const oldestFirst = [...input.archive].sort((a, b) => a.enteredStockAt - b.enteredStockAt);
+    return { toArchive: [], toRestock: oldestFirst.slice(0, neededCount).map((i) => i.instanceId) };
+  }
+
+  return { toArchive: [], toRestock: [] };
 }
