@@ -649,7 +649,8 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 
 #### OLG-112 LINE/Google linking
 
-状態: **一部実装済み（OIDC/PKCE純粋層・DB migration/RPC）・controller未着手**（2026-08-08）
+状態: **一部実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store）・
+controller/web UI未着手**（2026-08-11）
 
 設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
 一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
@@ -689,25 +690,54 @@ signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない�
   - 静的guard: `scripts/external-identity-linking-migration.test.mjs`（`test:online-schema`）。
     実stack受入pgTAP: `server/test/db/external_identity_linking.test.sql`（36 assertion、
     happy path・二重claim拒否・他account衝突拒否・期限切れ拒否・入力検証を検査）
-  - **残余リスク**: このセッションではColima/Docker側で
-    `mkdir /Users/maedayuto/.colima/default/docker.sock: operation not supported`により
-    `supabase start`が失敗し、pgTAPを実stackで実行できなかった（OLG-102/111/113のColima導入
-    自体は別セッションで完走済みなので、今回は並行worktreeとの資源競合か一時的な状態と推測。
-    原因追及はせず、次にDocker実stackが使えるセッションでの受入をここへ残す）
+  - **残余リスク**: pgTAP(36 assertion)はまだ実stackで未実行。OLG-102/111/113のDocker/Colima
+    受入と同じ着地点で待機中。次にDocker実stackが使えるセッションでの受入をここへ残す
   - 意図的なスコープ外: 「最後の回復可能な認証手段は削除不可」（設計8.4）は、削除できる
     unlink経路が存在しないこの段階では検査対象がない。unlink実装時に同じmigration方針
     （SECURITY DEFINER RPC・fail closed）で追加する
-- **未着手（次のセッションで着手）**:
-  - controller: `POST /auth/link/{provider}/start`（直近再認証必須、redirect URL+
-    state/PKCE cookieを発行、`begin_identity_link_attempt`呼び出し）と
-    `GET /auth/link/{provider}/callback`（`claim_identity_link_attempt`→provider token
-    exchange→`verifyOidcIdToken`→`finalize_identity_link`）。stateはHttpOnly cookieの
-    HMAC digestで照合し、cookie生値はDBへ保存しない（bootstrap cookieと同じ形）。
-    provider側のauthorize endpoint/JWKS取得・kid解決・token exchangeを行う薄いclient層が
-    別途要る（`deadlineFetch.ts`の期限付きfetch規約に合わせる）
+  - 2026-08-11補足: 上記2層は孤立ブランチ(ship/jmskhgcab119)に残っていたのを本流へ
+    cherry-pick統合した。以後は本流だけを正本として進める
+- **完了（2026-08-11）**: `server/src/auth/externalIdentityProvider.ts`（Google/LINEの
+  OIDC provider向けnetwork層）
+  - `oidcProviderConfig`: 両providerの既知endpoint（authorization/token/jwks_uri）を固定値で
+    持つ。discovery document（`/.well-known/openid-configuration`）はfetchしない
+    （値が変わりにくい2 providerに限った判断。providerが増えたらdiscovery fetchへ切り替える）
+  - `buildAuthorizationUrl`: `response_type=code`・PKCE `code_challenge_method=S256`・
+    state/nonceを積んだauthorize URLを組み立てる純粋関数。redirect_uriはhttps必須
+  - `resolveProviderVerificationKey`: id_tokenのheaderを（署名検証なしで）読んで`kid`を選び、
+    JWKSから一致する鍵を1件返す。選鍵にしか使わず、実検証は`verifyOidcIdToken`が署名込みで行う
+  - `exchangeAuthorizationCode`: Authorization Code + PKCEをtoken endpointへ
+    `application/x-www-form-urlencoded`で送り、`id_token`だけを取り出す
+  - すべて`deadlineFetch.ts`の期限付きfetch規約に従う。vitest 14件（endpoint・PKCE query
+    構築・kid選択・JWKS/token exchangeの失敗系）がgreen
+- **完了（2026-08-11）**: `server/src/auth/externalIdentityLinkStore.ts`（RPC 3種のHTTP wrapper）
+  - `supabaseSessionStore.ts`と同じ`#rpc`規約（apikey/Authorization=secretKey、応答長上限、
+    SQLの`raise exception`messageをallowlistでcode化しそれ以外は`IDENTITY_LINK_STORE_UNAVAILABLE`
+    へ潰す＝内部reasonを漏らさない）。vitest 12件がgreen
+- **未着手（次のセッションで着手。controller配線）**:
+  - controller: `POST /auth/link/{provider}/start`（直近再認証必須、
+    `generatePkceCodeVerifier`/`generateLinkAttemptToken`でPKCE+state+nonceを作り、
+    `beginLinkAttempt`呼び出し→`buildAuthorizationUrl`のredirect先をJSONで返す）と
+    `GET /auth/link/{provider}/callback`（`claimLinkAttempt`→`exchangeAuthorizationCode`→
+    `resolveProviderVerificationKey`→`verifyOidcIdToken`→`finalizeLink`）
+  - **設計判断（2026-08-11調査で確定、次セッションはここから）**: callbackはGoogle/LINEの
+    ドメインからのtop-level navigationで届くため、`Sec-Fetch-Site: same-origin`と固定custom
+    headerを要求する既存の`validateSafeAuthRequest`はそのまま使えない（cross-siteのredirectは
+    どちらも送れない）。callback専用の検証を新設し、`target.origin === appOrigin`・
+    `method === 'GET'`・query以外の形（username/password/hash無し）だけを見て、CSRF対策は
+    OAuth標準どおり`state`パラメータの照合（`claim_identity_link_attempt`のdigest突合・
+    単一使用・10分TTL）に委ねる。startはこれまで通り`validateUnsafeAuthRequest`（POST・
+    exact Origin・custom header必須）でよい
+  - stateはURL query（`?state=...`）でprovider往復するため、bootstrap/sessionのようなHttpOnly
+    cookieには載せない。raw state token自体はDBへ保存せず、`sessionCrypto.ts`の
+    `tokenDigestHex`/`tokenDigestCandidates`と同じHMAC digest方式を使う
+    （`TokenDigestPurpose`へ`'link_state'`を追加する差分1行が必要）
   - Google/LINEの実OAuth client（client_id/secret、redirect URI許可リスト）は実資源作成
-    なので、Docker/Colima判断と同じく社長のアカウント・課金判断が要る（OLG-103と同種）。
-    ここが揃うまでlive smokeはできないが、controllerのunit testは決裁を待たず進められる
+    なので、Docker/Colima判断と同じく社長のアカウント・課金判断が要る（OLG-103と同種、
+    質問箱2026-08-11登録・未回答）。ここが揃うまでlive smokeはできないが、controllerのunit
+    testは決裁を待たず進められる
+  - web UI: 連携ボタン（LINE主/Google副、設計8.1）、`/auth/callback/{provider}`後の
+    連携済み表示。既存の認証UI自体が無いため、この段階では新規実装になる
 - 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
   連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
 
