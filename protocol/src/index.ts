@@ -850,9 +850,10 @@ export interface MatchCommandUpdateServerFrame {
 export type MatchServerFrame = MatchProjectionServerFrame | MatchCommandUpdateServerFrame;
 
 export interface ActiveMatchDescriptor {
-  kind: 'npc';
+  /** OLG-301: room/queue発の対戦は'pvp'。既存のNPC戦discoveryは引き続き'npc'のみを返す。 */
+  kind: 'npc' | 'pvp';
   matchId: MatchId;
-  seat: 'player-1';
+  seat: MatchViewerSeat;
   state: 'provisioning' | 'active' | 'terminal';
 }
 
