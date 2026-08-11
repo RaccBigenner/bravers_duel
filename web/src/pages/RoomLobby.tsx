@@ -1,14 +1,14 @@
 import type { MatchId, RoomDescriptor, RoomSeatId } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { useEffect, useRef, useState } from 'react';
 import { RoomTransportError, type RoomErrorCode, type RoomTransport } from '../online/roomTransport';
 
 /**
  * OLG-300のroom API上に載る招待ルームUI（Step G）。作成/参加/Ready/待機だけを扱う。
  *
- * 対戦本体（MatchDOのPvP core化、OLG-301）は別実装中のため、room.state==='starting'に
- * なった後の実際の対戦開始（seat token発行〜WS接続）はまだ配線しない。ここでは
- * `onRoomReady`でmatchIdを呼び出し元へ渡すところまでを担い、対戦への実際の遷移は
- * OLG-301が完了してから足す（このコンポーネントは変更不要な想定）。
+ * OLG-301: Readyは呼び出し元(App.tsx)から渡された自分のdeckを一緒に送る。room.state===
+ * 'starting'になった後の実際の対戦開始（seat token発行〜WS接続）はこのコンポーネントの
+ * 責務ではなく、`onRoomReady`でmatchIdとviewerSeatを呼び出し元へ渡すところまでを担う。
  */
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -23,6 +23,7 @@ const ERROR_MESSAGES: Record<RoomErrorCode, string> = {
   SESSION_INTEGRITY_FAILURE: '通信の検証に失敗しました。もう一度お試しください。',
   RATE_LIMITED: '短時間に操作しすぎました。少し待ってからもう一度お試しください。',
   ROOM_ACCESS_UNAVAILABLE: '通信エラーが発生しました。もう一度お試しください。',
+  ROOM_MATCH_START_UNAVAILABLE: '対戦の準備に失敗しました。もう一度「準備完了」を押してください。',
   NETWORK: '通信エラーが発生しました。回線を確認してください。',
 };
 
@@ -45,12 +46,15 @@ interface RoomState {
 
 export function RoomLobby({
   transport,
+  deck,
   initialCode = null,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
   onRoomReady,
   onExit,
 }: {
   transport: RoomTransport;
+  /** OLG-301: Ready時に自分の座席用として送るdeck。呼び出し元(App.tsx)が用意する。 */
+  deck: DeckList;
   initialCode?: string | null;
   pollIntervalMs?: number;
   onRoomReady: (matchId: MatchId, viewerSeat: RoomSeatId) => void;
@@ -126,7 +130,7 @@ export function RoomLobby({
     if (!state) return;
     setError(null);
     setBusy('ready');
-    transport.markReady(state.code).then(
+    transport.markReady(state.code, deck).then(
       (response) => {
         setBusy(null);
         setState({ code: state.code, viewerSeat: response.viewerSeat, room: response.room });

@@ -33,6 +33,7 @@ import {
 } from '../src/online/recoveryMachine';
 import { RecoveryBanner } from '../src/online/RecoveryBanner';
 import { MatchRecoveryStorage, type RecoveryStorageLike } from '../src/online/recoveryStorage';
+import { PvpMatchHintStorage } from '../src/online/pvpMatchHint';
 import { OnlineBattle, actionNeedsConfirmation } from '../src/pages/OnlineBattle';
 
 const onlineCss = readFileSync(new URL('../src/online.css', import.meta.url), 'utf8');
@@ -197,11 +198,13 @@ function controllerFixture(options: {
     },
   };
   const memory = options.storage ?? new MemoryStorage();
+  const hintMemory = new MemoryStorage();
   const scheduler = new NoopScheduler();
   let random = 0;
   const controller = new MatchRecoveryController({
     transport,
     storage: new MatchRecoveryStorage(memory),
+    pvpHint: new PvpMatchHintStorage(hintMemory),
     scheduler,
     randomValues(bytes) {
       bytes.fill(random);
@@ -537,6 +540,7 @@ describe('OLG-133 recovery machine', () => {
         async startNpcBattle() { throw new Error('must not start npc battle'); },
       },
       storage: new MatchRecoveryStorage(memory),
+      pvpHint: new PvpMatchHintStorage(new MemoryStorage()),
       scheduler: new NoopScheduler(),
       randomValues: (bytes) => bytes,
       isOnline: () => true,

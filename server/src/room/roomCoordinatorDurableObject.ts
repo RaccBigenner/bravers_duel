@@ -6,6 +6,7 @@ import {
   SPECTATOR_TOKEN_LENGTH,
   SPECTATOR_TOKEN_PATTERN,
 } from '@bravers/protocol';
+import type { DeckList } from '../battle/engineBattleAdapter';
 
 /**
  * OLG-300: 招待ルーム（G3 PvP）の正本。
@@ -20,12 +21,17 @@ import {
  * 扱うのはroom自体の状態遷移（作成・join・ready・matchId/seed予約）だけで、
  * 対戦本体（MatchDOのPvP core化、OLG-301）はここでは行わない。両者Readyが揃った時点で
  * matchId/seedを予約するところまでを担当し、実際にMatchDOへ試合開始を投げるのは
- * HTTPコントローラ（呼び出し側）の責務にする。
+ * HTTPコントローラ（呼び出し側）の責務にする。このDO自体はMATCH_DOへ依存しない。
  *
  * seat識別はaccountId単位。sessionId/sessionVersionはreload/複数タブでも同じseatを
  * 制御し続けられるよう、interactionのたびに最新値へ更新する。session単位の厳密な
  * invalidation floor検査はMatchDO/SessionCoordinatorDOの既存の仕組み（OLG-113/OLG-121）が
  * 試合開始後に担うため、room段階では持ち込まない。
+ *
+ * OLG-301: markReadyはclientから自seat分のdeckも受け取り、両者揃った回だけでなく以後の
+ * 呼び出しでも冪等に`battleStart`材料（両principal/seed/decks）を返す。呼び出し側の
+ * HTTPコントローラがこれをそのまま`MatchDO.startPvpBattle`へ渡す（startPvpBattle自体が
+ * 冪等なので、二重に呼ばれても安全）。
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -49,10 +55,13 @@ interface StoredRoom {
   seed: number | null;
   createdAtEpochMs: number;
   expiresAtEpochMs: number;
-  /** OLG-305: hostが観戦者向け招待リンクを発行した後だけ非null。一度発行したら固定（再発行なし）。 */
+  /** OLG-305: hostが観戦者向け招待リンクを発行した後だけ非null。一度発行したら固定(再発行なし)。 */
   spectatorToken: string | null;
   /** OLG-305: 参加済みaccountIdの一覧。ROOM_MAX_SPECTATORSで頭打ち、host/guestは含まれない。 */
   spectators: string[];
+  /** OLG-301: markReadyのたびに自seat分だけ更新される。両方揃うのはbothReadyと同時。 */
+  hostDeck: DeckList | null;
+  guestDeck: DeckList | null;
 }
 
 export type RoomSeatId = 'host' | 'guest';
@@ -72,6 +81,15 @@ export interface RoomActionInput {
 }
 
 /**
+ * OLG-301: markReadyだけの拡張入力。呼び出し元(client)は自分の座席のdeckだけを渡す
+ * （他seatのdeckを代理送信することはできない）。両者ReadyでmatchIdを予約する回だけでなく、
+ * 毎回のReady呼び出しでdeckを最新化する（reload/複数タブでも同じdeckで再送できる）。
+ */
+export interface RoomReadyActionInput extends RoomActionInput {
+  deck: DeckList;
+}
+
+/**
  * seedはroom.state==='starting'の時だけnon-null。MatchDOのPvP core化（OLG-301）が
  * `startPvpBattle`へ渡すためのserver内部値で、clientへは返さない
  * （protocolの`RoomDescriptor`にはmatchIdだけを載せ、seedを含めない）。
@@ -86,8 +104,32 @@ export type RoomJoinResult =
   | { state: 'full' }
   | { state: 'not_found' };
 
+/**
+ * OLG-301: room.state==='starting'になった以後のupdatedにだけ非nullで乗る、MatchDO起動用の
+ * server内部専用材料。clientへは(roomBody経由で)絶対に返さない — 呼び出し元(HTTPコントローラ)が
+ * `MatchDO.startPvpBattle`へそのまま渡す。毎回のReady呼び出しで冪等に埋まる
+ * （startPvpBattle自体が冪等なので、二重に呼ばれても安全）。
+ *
+ * decksはtupleではなくplayer1/player2の名前付きにする — `RoomCoordinatorPort`はEnvの
+ * `DurableObjectNamespace<RoomCoordinatorDO>`(RPC)経由でも使われ、RPC側の型はtupleを
+ * 固定長配列として保持できず`DeckList[]`へ広がってしまうため、tupleを型に含めると
+ * その広がった型とこのinterfaceが構造的に不一致になり呼び出し側でコンパイルが通らない。
+ */
+export interface RoomBattleStartMaterial {
+  player1: RoomPrincipal;
+  player2: RoomPrincipal;
+  seed: number;
+  decks: { player1: DeckList; player2: DeckList };
+}
+
 export type RoomReadyResult =
-  | { state: 'updated'; seat: RoomSeatId; room: RoomDescriptor; seed: number | null }
+  | {
+      state: 'updated';
+      seat: RoomSeatId;
+      room: RoomDescriptor;
+      seed: number | null;
+      battleStart: RoomBattleStartMaterial | null;
+    }
   | { state: 'not_member' }
   | { state: 'not_found' };
 
@@ -151,6 +193,33 @@ function validateActionInput(input: RoomActionInput): void {
     !positiveInteger(input.sessionVersion)
   ) {
     throw new TypeError('ROOM_ACTION_INPUT_INVALID');
+  }
+}
+
+/** 軽い構造検査だけをここで行う。合法性判定はEngineBattleAdapter.createPvp(MatchDO側)へ委ねる。 */
+function isDeckListCandidate(value: unknown): value is DeckList {
+  return (
+    plainExactObject(value, ['characterIds', 'cardIds']) &&
+    Array.isArray(value.characterIds) &&
+    value.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(value.cardIds) &&
+    value.cardIds.every((id) => typeof id === 'string')
+  );
+}
+
+function validateReadyActionInput(input: RoomReadyActionInput): void {
+  if (
+    !plainExactObject(input, ['code', 'accountId', 'sessionId', 'sessionVersion', 'deck']) ||
+    typeof input.code !== 'string' ||
+    !ROOM_CODE_PATTERN.test(input.code) ||
+    typeof input.accountId !== 'string' ||
+    !UUID_PATTERN.test(input.accountId) ||
+    typeof input.sessionId !== 'string' ||
+    !UUID_PATTERN.test(input.sessionId) ||
+    !positiveInteger(input.sessionVersion) ||
+    !isDeckListCandidate(input.deck)
+  ) {
+    throw new TypeError('ROOM_READY_ACTION_INPUT_INVALID');
   }
 }
 
@@ -251,6 +320,8 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
         expiresAtEpochMs: now + ROOM_TTL_MS,
         spectatorToken: null,
         spectators: [],
+        hostDeck: null,
+        guestDeck: null,
       };
       await transaction.put(ROOM_STATE_KEY, next);
       return { state: 'created', created: true, room: describeRoom(next), seed: next.seed } as const;
@@ -282,9 +353,14 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
     });
   }
 
-  /** 自seatをReadyにする。両者揃った時点でmatchId/seedを一度だけ予約する。 */
-  async markReady(input: RoomActionInput): Promise<RoomReadyResult> {
-    validateActionInput(input);
+  /**
+   * 自seatをReadyにする。両者揃った時点でmatchId/seedを一度だけ予約する。OLG-301: 呼び出し元
+   * が自seatのdeckも渡す（他seatの代理送信は不可）。room.state==='starting'になった以後は
+   * 呼び出しのたびに`battleStart`が冪等に埋まる — HTTPコントローラがこれをそのまま
+   * `MatchDO.startPvpBattle`へ渡す（このDO自体はMATCH_DOへ依存しない、設計コメント参照）。
+   */
+  async markReady(input: RoomReadyActionInput): Promise<RoomReadyResult> {
+    validateReadyActionInput(input);
     validateIdentity(this.ctx.id.name, input.code);
     return this.ctx.storage.transaction(async (transaction) => {
       const now = Date.now();
@@ -295,8 +371,8 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
 
       const withRefreshedPrincipal: StoredRoom =
         seat === 'host'
-          ? { ...existing, host: principalFrom(input), hostReady: true }
-          : { ...existing, guest: principalFrom(input), guestReady: true };
+          ? { ...existing, host: principalFrom(input), hostReady: true, hostDeck: input.deck }
+          : { ...existing, guest: principalFrom(input), guestReady: true, guestDeck: input.deck };
 
       const bothReady =
         withRefreshedPrincipal.hostReady &&
@@ -312,7 +388,16 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
           : withRefreshedPrincipal;
 
       await transaction.put(ROOM_STATE_KEY, next);
-      return { state: 'updated', seat, room: describeRoom(next), seed: next.seed } as const;
+      const battleStart: RoomBattleStartMaterial | null =
+        next.matchId !== null && next.guest !== null && next.hostDeck !== null && next.guestDeck !== null
+          ? {
+              player1: next.host,
+              player2: next.guest,
+              seed: next.seed!,
+              decks: { player1: next.hostDeck, player2: next.guestDeck },
+            }
+          : null;
+      return { state: 'updated', seat, room: describeRoom(next), seed: next.seed, battleStart } as const;
     });
   }
 
@@ -397,7 +482,7 @@ export interface RoomCoordinatorNamespace {
 export interface RoomCoordinatorPort {
   createRoom(input: RoomActionInput): Promise<RoomCreateResult>;
   joinRoom(input: RoomActionInput): Promise<RoomJoinResult>;
-  markReady(input: RoomActionInput): Promise<RoomReadyResult>;
+  markReady(input: RoomReadyActionInput): Promise<RoomReadyResult>;
   readRoom(input: RoomActionInput): Promise<RoomReadResult>;
   issueSpectatorInvite(input: RoomActionInput): Promise<RoomSpectatorInviteResult>;
   joinAsSpectator(input: RoomSpectateActionInput): Promise<RoomSpectateJoinResult>;

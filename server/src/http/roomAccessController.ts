@@ -30,15 +30,18 @@ import {
 import {
   roomCoordinatorStub,
   type RoomActionInput,
+  type RoomBattleStartMaterial,
   type RoomCoordinatorBindings,
   type RoomCoordinatorPort,
   type RoomCreateResult,
   type RoomJoinResult,
   type RoomReadResult,
+  type RoomReadyActionInput,
   type RoomReadyResult,
   type RoomSpectateJoinResult,
   type RoomSpectatorInviteResult,
 } from '../room/roomCoordinatorDurableObject';
+import type { DeckList } from '../battle/engineBattleAdapter';
 import {
   AuthRequestError,
   hasOnlyObjectKeys,
@@ -55,6 +58,11 @@ import {
  * `POST /rooms`を呼ぶと、SessionCoordinatorDOのreserveNpcMatchと違いroomはsession単位で
  * 追跡していないため、新しい別のroomが作られる。host自身のreload復帰はroom code/招待URLの
  * client側保持（Step G）で担保し、サーバー側のreconnect対応はOLG-303で扱う。
+ *
+ * OLG-301: `/rooms/:code/ready`は自seat分のdeckも受け取る。room.state==='starting'に
+ * なった回（以後の冪等な再送も含む）は`RoomCoordinatorDO.markReady`が返す`battleStart`材料を
+ * そのまま`MatchDO.startPvpBattle`へ渡す（このコントローラが両者の橋渡し役 — 設計コメント
+ * `roomCoordinatorDurableObject.ts`参照）。
  */
 
 const ROOMS_PATH = '/rooms';
@@ -67,11 +75,34 @@ const ROOM_SPECTATE_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})\/spectate$/;
 /** codeが衝突し続けた場合に諦めるまでの試行回数。31^6の空間で現実的な衝突率は極小。 */
 const MAX_ROOM_CODE_ATTEMPTS = 5;
 
-export interface RoomAccessBindings extends SessionRuntimeBindings, RoomCoordinatorBindings {}
+/**
+ * OLG-301: markReadyがroom.state==='starting'を返した回だけ`MatchDO.startPvpBattle`を呼ぶ。
+ * `matchAccessController.ts`のMatchStub/MatchNamespaceと同じ最小dependency injectionの形に揃える
+ * （このコントローラはMatchDOの他メソッドを一切使わないため、この1メソッドだけ持つ）。
+ */
+interface MatchStub {
+  startPvpBattle(input: {
+    player1: { accountId: string; sessionId: string; sessionVersion: number };
+    player2: { accountId: string; sessionId: string; sessionVersion: number };
+    seed: number;
+    decks: [DeckList, DeckList];
+    rated: boolean;
+  }): Promise<{ state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }>;
+}
+
+interface MatchNamespace {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): MatchStub;
+}
+
+export interface RoomAccessBindings extends SessionRuntimeBindings, RoomCoordinatorBindings {
+  MATCH_DO?: MatchNamespace;
+}
 
 export interface RoomAccessDependencies {
   createStore(credential: SessionStoreCredential, signal: AbortSignal): SessionStore;
   roomStub(bindings: RoomAccessBindings, code: string): RoomCoordinatorPort;
+  matchStub(bindings: RoomAccessBindings, matchId: string): MatchStub;
   randomRoomCode(): string;
 }
 
@@ -88,6 +119,10 @@ const DEFAULT_DEPENDENCIES = Object.freeze({
   createStore: (credential, signal) =>
     new SupabaseSessionStore(credential, { signal, timeoutMs: 7_000 }),
   roomStub: (bindings, code) => roomCoordinatorStub(bindings, code),
+  matchStub: (bindings, matchId) => {
+    if (!bindings.MATCH_DO) throw new Error('MATCH_NAMESPACE_UNAVAILABLE');
+    return bindings.MATCH_DO.get(bindings.MATCH_DO.idFromName(matchId));
+  },
   randomRoomCode,
 } satisfies RoomAccessDependencies);
 
@@ -121,6 +156,11 @@ function unavailable(): Response {
   return roomJson({ error: 'ROOM_ACCESS_UNAVAILABLE' }, 503);
 }
 
+/** OLG-301: room自体は更新済みだが対戦開始(MatchDO)呼び出しが失敗した場合。再送で自然回復する。 */
+function matchStartUnavailable(): Response {
+  return roomJson({ error: 'ROOM_MATCH_START_UNAVAILABLE' }, 503);
+}
+
 function roomNotFound(): Response {
   return roomJson({ error: 'ROOM_NOT_FOUND' }, 404);
 }
@@ -143,6 +183,19 @@ function roomSpectateIsParticipant(): Response {
 
 function roomSpectateFull(): Response {
   return roomJson({ error: 'ROOM_SPECTATE_FULL' }, 409);
+}
+
+/** HTTP境界での軽い構造検査だけ。合法性判定はEngineBattleAdapter.createPvp(MatchDO側)へ委ねる。 */
+function isDeckListBody(value: unknown): value is DeckList {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    Object.keys(candidate).length === 2 &&
+    Array.isArray(candidate.characterIds) &&
+    candidate.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(candidate.cardIds) &&
+    candidate.cardIds.every((id) => typeof id === 'string')
+  );
 }
 
 async function resolvePrincipal(
@@ -171,6 +224,14 @@ function actionInput(code: string, principal: SessionPrincipal): RoomActionInput
     sessionId: principal.sessionId,
     sessionVersion: principal.sessionVersion,
   };
+}
+
+function readyActionInput(
+  code: string,
+  principal: SessionPrincipal,
+  deck: DeckList,
+): RoomReadyActionInput {
+  return { ...actionInput(code, principal), deck };
 }
 
 function roomBody(
@@ -254,16 +315,35 @@ async function handleJoin(
   return roomJson(parsed, result.created ? 201 : 200);
 }
 
+/**
+ * OLG-301: markReadyがbattleStart材料を返した(=room.state==='starting')場合は、応答を組む前に
+ * `MatchDO.startPvpBattle`を呼ぶ。両者いずれのreadyコールでも冪等に呼べるため、片方が失敗しても
+ * もう片方(または同じ側の再送)が自然に回復させる。ここで失敗したらroom更新自体は既に成功して
+ * いるため503を返して再送を促す（room stateは既に'starting'なので、client側はready連打で復帰する）。
+ */
 async function handleReady(
   bindings: RoomAccessBindings,
   code: string,
   principal: SessionPrincipal,
+  deck: DeckList,
   dependencies: RoomAccessDependencies,
 ): Promise<Response> {
   const stub = dependencies.roomStub(bindings, code);
-  const result: RoomReadyResult = await stub.markReady(actionInput(code, principal));
+  const result: RoomReadyResult = await stub.markReady(readyActionInput(code, principal, deck));
   if (result.state === 'not_found') return roomNotFound();
   if (result.state === 'not_member') return roomNotMember();
+  if (result.battleStart) {
+    const started = await dependencies
+      .matchStub(bindings, result.room.matchId!)
+      .startPvpBattle({
+        player1: result.battleStart.player1,
+        player2: result.battleStart.player2,
+        seed: result.battleStart.seed,
+        decks: [result.battleStart.decks.player1, result.battleStart.decks.player2],
+        rated: false,
+      });
+    if (started.state !== 'ready') return matchStartUnavailable();
+  }
   const body = roomBody(code, result.seat, result.room);
   const parsed = parseRoomResponse(body);
   return parsed ? roomJson(parsed, 200) : unavailable();
@@ -346,16 +426,26 @@ export function createRoomAccessRequestHandler(
     try {
       const policy = createSessionRequestPolicy(bindings);
       let spectatorToken: string | null = null;
+      let deck: DeckList | null = null;
       if (matched.method === 'POST') {
         validateUnsafeAuthRequest(request, policy.appOrigin);
         const body = await readAuthJsonObject(request);
-        const allowedBodyKeys = matched.kind === 'spectate' ? (['spectatorToken'] as const) : ([] as const);
+        const allowedBodyKeys =
+          matched.kind === 'spectate'
+            ? (['spectatorToken'] as const)
+            : matched.kind === 'ready'
+              ? (['deck'] as const)
+              : ([] as const);
         if (!hasOnlyObjectKeys(body, allowedBodyKeys)) {
           throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         }
         if (matched.kind === 'spectate') {
           spectatorToken = parseSpectatorToken(body.spectatorToken);
           if (!spectatorToken) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        }
+        if (matched.kind === 'ready') {
+          if (!isDeckListBody(body.deck)) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+          deck = body.deck;
         }
       } else {
         validateSafeAuthRequest(request, policy.appOrigin);
@@ -369,7 +459,9 @@ export function createRoomAccessRequestHandler(
 
       if (matched.kind === 'create') return handleCreate(bindings, principal, dependencies);
       if (matched.kind === 'join') return handleJoin(bindings, matched.code, principal, dependencies);
-      if (matched.kind === 'ready') return handleReady(bindings, matched.code, principal, dependencies);
+      if (matched.kind === 'ready') {
+        return handleReady(bindings, matched.code, principal, deck!, dependencies);
+      }
       if (matched.kind === 'spectatorInvite') {
         return handleSpectatorInvite(bindings, matched.code, principal, dependencies);
       }

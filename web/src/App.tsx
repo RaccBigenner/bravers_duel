@@ -1,4 +1,4 @@
-import type { DeckList, NamedDeck } from '@bravers/engine';
+import { sampleArchetypeDecks, type DeckList, type NamedDeck } from '@bravers/engine';
 import { useEffect, useRef, useState } from 'react';
 import { logEvent } from './telemetry';
 import { decodeSharedLog, type SharedLog } from './shareLog';
@@ -15,6 +15,7 @@ import { MyDecks } from './pages/MyDecks';
 import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
+import { Shop } from './pages/Shop';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
@@ -54,6 +55,7 @@ type View =
   | { name: 'starterSelect' }
   | { name: 'myDecks' }
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
+  | { name: 'shop' }
   | { name: 'support' }
   | { name: 'sharedLog'; log: SharedLog };
 
@@ -61,6 +63,11 @@ export function App() {
   const [view, setView] = useState<View>({ name: 'home' });
   const [customDeck, setCustomDeck] = useState<CustomDeck | null>(null);
   const recovery = useMatchRecovery();
+  // OLG-301: 招待ルームのdeck選択画面はまだ無いため、暫定でcustomDeckがあればそれを、
+  // 無ければ既存の標準デッキ先頭を使う（DeckSelect.tsxと同じ束）。専用の選択UIは後日追加する。
+  const defaultRoomDeckRef = useRef<DeckList>();
+  if (!defaultRoomDeckRef.current) defaultRoomDeckRef.current = sampleArchetypeDecks()[0]!.deck;
+  const roomDeck = customDeck?.deck ?? defaultRoomDeckRef.current;
   const roomTransportRef = useRef<ReturnType<typeof createBrowserRoomTransport>>();
   if (!roomTransportRef.current) roomTransportRef.current = createBrowserRoomTransport();
   const duelSpaceTransportRef = useRef<ReturnType<typeof createBrowserDuelSpaceTransport>>();
@@ -139,6 +146,7 @@ export function App() {
             onQuickMatch={() => setView({ name: 'quickMatch' })}
             onStarterSelect={() => setView({ name: 'starterSelect' })}
             onMyDecks={() => setView({ name: 'myDecks' })}
+            onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
@@ -164,6 +172,8 @@ export function App() {
             onSaved={() => setView({ name: 'myDecks' })}
           />
         );
+      case 'shop':
+        return <Shop onBack={() => setView({ name: 'home' })} />;
       case 'deckSelect':
         return (
           <DeckSelect
@@ -264,11 +274,20 @@ export function App() {
         return (
           <RoomLobby
             transport={roomTransportRef.current}
+            deck={roomDeck}
             initialCode={view.initialCode}
             onRoomReady={(matchId, viewerSeat) => {
-              // OLG-301（MatchDOのPvP core化）完了までは対戦開始できないため記録のみ。
-              // 301が入ったらここでmatchIdを使い実際の対戦画面へ遷移する。
+              // OLG-301: room.state==='starting'(=MatchDOが起動済み)になったら、そのまま
+              // 実際の対戦へつなぐ。host→player-1、guest→player-2(RoomCoordinatorDO/
+              // roomAccessController.tsのbattleStart材料と同じ対応)。
               logEvent('room_ready', { matchId, viewerSeat });
+              const seat = viewerSeat === 'host' ? 'player-1' : 'player-2';
+              // 成功/失敗どちらでも'onlineBattle'画面へ遷移する。失敗時はrecovery.snapshotが
+              // エラー状態になっており、その画面がRecoveryBanner(エラー文言+再試行)を出す
+              // （RoomLobbyには専用の再試行導線が無いため、空白/行き止まりを防ぐ）。
+              void recovery.controller.connectRoomMatch(matchId, seat).then(() => {
+                setView({ name: 'onlineBattle' });
+              });
             }}
             onExit={() => setView({ name: 'home' })}
           />

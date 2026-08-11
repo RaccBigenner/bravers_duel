@@ -169,3 +169,175 @@ describe('OLG-205 shopTransport', () => {
     await expect(transport.openBooster()).rejects.toMatchObject({ kind: 'protocol' });
   });
 });
+
+describe('OLG-211 shopTransport(NPCシングル購入/売却)', () => {
+  it('buyCardはprintingIdをbodyへ入れ、/me/cards/buyへ200成功で台帳を消す', async () => {
+    let sentBody: unknown;
+    let sentPath: string | undefined;
+    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      sentPath = String(input);
+      sentBody = JSON.parse(String(init.body));
+      return new Response(
+        JSON.stringify({ instanceId: 'i-buy-1', priceBp: 60, balanceAfter: 940 }),
+        { status: 200 },
+      );
+    };
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'buy-key' });
+
+    const result = await transport.buyCard('1-C001-XYZ');
+
+    expect(sentPath).toBe('/me/cards/buy');
+    expect(sentBody).toEqual({ printingId: '1-C001-XYZ' });
+    expect(result).toEqual({
+      kind: 'npc-market-buy',
+      instanceId: 'i-buy-1',
+      priceBp: 60,
+      balanceAfter: 940,
+    });
+    expect(transport.hasPendingOrder()).toBe(false);
+  });
+
+  it('sellCardはprintingIdをbodyへ入れ、/me/cards/sellへ200成功で台帳を消す', async () => {
+    let sentBody: unknown;
+    let sentPath: string | undefined;
+    const fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      sentPath = String(input);
+      sentBody = JSON.parse(String(init.body));
+      return new Response(
+        JSON.stringify({ instanceId: 'i-sell-1', priceBp: 14, balanceAfter: 1014 }),
+        { status: 200 },
+      );
+    };
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'sell-key' });
+
+    const result = await transport.sellCard('1-C001-XYZ');
+
+    expect(sentPath).toBe('/me/cards/sell');
+    expect(sentBody).toEqual({ printingId: '1-C001-XYZ' });
+    expect(result).toEqual({
+      kind: 'npc-buyback-sell',
+      instanceId: 'i-sell-1',
+      priceBp: 14,
+      balanceAfter: 1014,
+    });
+    expect(transport.hasPendingOrder()).toBe(false);
+  });
+
+  it('NPC_MARKET_NO_STOCK(409)はno_stockとして台帳を消す', async () => {
+    const fetch = async () => new Response(JSON.stringify({ error: 'NPC_MARKET_NO_STOCK' }), { status: 409 });
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.buyCard('1-C001-XYZ')).rejects.toMatchObject({ kind: 'no_stock' });
+    expect(transport.hasPendingOrder()).toBe(false);
+  });
+
+  it('NPC_MARKET_ACCOUNT_ORACLE_PURCHASE_CAP_EXCEEDED(409)はoracle_cap_exceededにする', async () => {
+    const fetch = async () =>
+      new Response(
+        JSON.stringify({ error: 'NPC_MARKET_ACCOUNT_ORACLE_PURCHASE_CAP_EXCEEDED', boughtRecently: 5 }),
+        { status: 409 },
+      );
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.buyCard('1-C001-XYZ')).rejects.toMatchObject({
+      kind: 'oracle_cap_exceeded',
+      balance: 5,
+    });
+  });
+
+  it('NPC_BUYBACK_NO_SELLABLE_INSTANCE(409)はno_sellable_instanceにする', async () => {
+    const fetch = async () =>
+      new Response(JSON.stringify({ error: 'NPC_BUYBACK_NO_SELLABLE_INSTANCE' }), { status: 409 });
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.sellCard('1-C001-XYZ')).rejects.toMatchObject({
+      kind: 'no_sellable_instance',
+    });
+  });
+
+  it('NPC_BUYBACK_ACCOUNT_DAILY_CAP_EXCEEDED(409)はdaily_cap_exceededにする', async () => {
+    const fetch = async () =>
+      new Response(
+        JSON.stringify({ error: 'NPC_BUYBACK_ACCOUNT_DAILY_CAP_EXCEEDED', remainingBp: 10 }),
+        { status: 409 },
+      );
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.sellCard('1-C001-XYZ')).rejects.toMatchObject({
+      kind: 'daily_cap_exceeded',
+      balance: 10,
+    });
+  });
+
+  it('NPC_BUYBACK_ACCOUNT_ORACLE_CAP_EXCEEDED(409)はoracle_cap_exceededにする', async () => {
+    const fetch = async () =>
+      new Response(
+        JSON.stringify({ error: 'NPC_BUYBACK_ACCOUNT_ORACLE_CAP_EXCEEDED', soldToday: 4 }),
+        { status: 409 },
+      );
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.sellCard('1-C001-XYZ')).rejects.toMatchObject({
+      kind: 'oracle_cap_exceeded',
+      balance: 4,
+    });
+  });
+
+  it('NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED(409)はdaily_cap_exceededにする', async () => {
+    const fetch = async () =>
+      new Response(JSON.stringify({ error: 'NPC_BUYBACK_GLOBAL_DAILY_CAP_EXCEEDED' }), { status: 409 });
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.sellCard('1-C001-XYZ')).rejects.toMatchObject({ kind: 'daily_cap_exceeded' });
+  });
+
+  it('PRINTING_NOT_FOUND(404)はnot_foundとして台帳を消す', async () => {
+    const fetch = async () => new Response(JSON.stringify({ error: 'PRINTING_NOT_FOUND' }), { status: 404 });
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({ fetch, storage, createIdempotencyKey: () => 'k' });
+
+    await expect(transport.buyCard('1-C001-XYZ')).rejects.toMatchObject({ kind: 'not_found' });
+    expect(transport.hasPendingOrder()).toBe(false);
+  });
+
+  it('通信が途中で切れても台帳を残し、再送で同じIdempotency-Keyのbuyを再送する', async () => {
+    let calls = 0;
+    const fetch = async (_input: RequestInfo | URL, init: RequestInit = {}) => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('network error');
+      const headers = new Headers(init.headers);
+      expect(headers.get('Idempotency-Key')).toBe('resume-key');
+      return new Response(
+        JSON.stringify({ instanceId: 'i-buy-2', priceBp: 60, balanceAfter: 880 }),
+        { status: 200 },
+      );
+    };
+    const storage = new MemoryStorage();
+    const transport = new BrowserShopTransport({
+      fetch,
+      storage,
+      createIdempotencyKey: () => 'resume-key',
+    });
+
+    await expect(transport.buyCard('1-C001-XYZ')).rejects.toThrow(ShopTransportError);
+    expect(transport.hasPendingOrder()).toBe(true);
+
+    const resumed = await transport.resumePendingOrder();
+    expect(resumed).toEqual({
+      kind: 'npc-market-buy',
+      instanceId: 'i-buy-2',
+      priceBp: 60,
+      balanceAfter: 880,
+    });
+    expect(calls).toBe(2);
+    expect(transport.hasPendingOrder()).toBe(false);
+  });
+});

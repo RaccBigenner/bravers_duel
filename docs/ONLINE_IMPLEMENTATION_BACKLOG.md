@@ -1125,6 +1125,14 @@ P1 exit:
 | USR | 360 BP | 80 BP | 2 |
 | LSR | 480 BP | 110 BP | 1 |
 
+進捗(2026-08-12): SYSTEM_SEED batch承認(理由/承認者必須・期間別hard cap判定)とSELLABLE⇔ARCHIVE
+振り分け(2倍超過分を新しい個体から優先archive、不足分をARCHIVEの古い個体から復帰)の純粋ロジックを
+`engine/src/npcBuyback.ts`の`planSystemSeedBatch`/`planDailyStockAdjustment`として実装、
+24 testsで検査済み(`engine/test/npcBuyback.test.ts`)。残作業: card_instance migration側の
+state（`SYSTEM_STOCK`のSELLABLE/ARCHIVE区分）・admin_audit_logへの記録・毎日04:00 JSTの
+restock cronジョブ・SYSTEM_SEED実行の管理画面/CLI導線。hard cap自体の具体的な数値(何個体/何日)は
+まだracc決定事項として残っている(呼び出し側が`hardCapPerWindow`を渡す設計にして先送りした)。
+
 ### OLG-210 atomic quote/order
 
 - 購入quoteは`printingId`、単価、数量、観測時在庫数、期限、価格versionを返すが、
@@ -1153,6 +1161,15 @@ P1 exit:
 - スマホは片手で確認と確定ができ、PCではカード詳細と在庫を同時表示する
 - quote失効、売り切れ、上限到達、lock中、kill switch中をそれぞれ異なる文言で表示する
 - quote、成立、拒否理由、在庫推移、ユニーク購入者/売却者を個人情報なしで計測する
+
+2026-08-12実装: web/src/pages/Shop.tsx(買う/売る一覧・確認ダイアログ・所持数によるsellボタン
+無効化)とweb/src/online/shopTransport.ts(buyCard/sellCard、starter購入と同じIdempotency-Key
+送信前保存パターン)を新規実装。価格は@bravers/engineのnpcMarketPurchaseQuoteForPrinting/
+npcBuybackQuoteForPrinting(純粋関数、固定価格期はDB往復不要)で一覧表示時に即時計算し、
+在庫の有無は実際の注文時のサーバーエラー(NPC_MARKET_NO_STOCK等)で確定させる設計。
+残作業: quote失効・lock中・kill switch中の個別文言(現状は在庫不足/上限系のみ区別)、
+telemetry計測、デッキ不足警告からの導線。P2 exit条件(NPCの有限在庫から固定価格でシングル
+購入/売却を完走)自体はこれで満たす(commit 3458014、npm test全緑)。
 
 ### OLG-212 固定価格raw集計と価格policy承認
 
@@ -1192,7 +1209,15 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 ## 7. Milestone P3: ルームPvP
 
 - OLG-300 招待URL/6文字code
-- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema
+- OLG-301 2人用seat認可＋両seat対応のabandon terminal schema。
+  RoomCoordinatorDO.markReadyが両者揃った回（以後の再送も含め冪等に）`battleStart`材料
+  （両principal/seed/decks）を返し、`roomAccessController.ts`の`/rooms/:code/ready`が
+  それをそのまま`MatchDO.startPvpBattle`へ橋渡しする配線まで実装済み（deckはclientから
+  自seat分だけ受け取る、他seatの代理送信は不可）。Web側もApp.tsx→RoomLobby→
+  recoveryMachine.connectRoomMatchでroom.state==='starting'から実際のWS接続まで配線済み
+  （reload後の再発見はpvpMatchHint.ts）。deck自体は専用の選択UIがまだ無く、
+  customDeck（DeckBuilder）があればそれを、無ければsampleArchetypeDecksの先頭を暫定で
+  使う（どのデッキを持ち込むか選ぶUIは別増分）。
 - OLG-302 2 seat / 2端末でOLG-124 projection契約を再検証する漏洩検査
 - OLG-303 clock（標準/ゆっくりpreset・設計: 4.3）/reconnect/複数タブ
 - OLG-304 共通BPと同一ペア逓減

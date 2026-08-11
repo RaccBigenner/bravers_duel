@@ -26,6 +26,9 @@ const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
 const SESSION_ID = '44444444-5555-4666-8777-888888888888';
 const ROOM_CODE = 'ABCDEF';
 const SPECTATOR_TOKEN = 'ABCDEFGHJKMNPQRS';
+/** OLG-301: /rooms/:code/readyのbody検査用。中身の合法性はMatchDO側の責務なので形だけ。 */
+const DUMMY_DECK = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
+const READY_BODY = JSON.stringify({ deck: DUMMY_DECK });
 
 const opaqueToken = (byte: number) =>
   generateOpaqueToken((bytes) => {
@@ -99,6 +102,7 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     seat: 'host',
     room: { state: 'waiting_for_ready', hostReady: true, guestReady: false, matchId: null },
     seed: null,
+    battleStart: null,
   }));
   const readRoom = vi.fn(async (): Promise<RoomReadResult> => ({
     state: 'found',
@@ -124,9 +128,19 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     joinAsSpectator,
   } as unknown as RoomCoordinatorPort;
   const roomStub = vi.fn((_bindings: RoomAccessBindings, _code: string) => port);
+  // OLG-301: markReadyがbattleStartを返した時だけhandleReadyが呼ぶ。既定は成功。
+  const startPvpBattle = vi.fn(
+    async (): Promise<
+      { state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }
+    > => ({ state: 'ready', created: true }),
+  );
+  const matchStub = vi.fn((_bindings: RoomAccessBindings, _matchId: string) => ({
+    startPvpBattle,
+  }));
   const dependencies = {
     createStore,
     roomStub,
+    matchStub,
     randomRoomCode,
   } satisfies RoomAccessDependencies;
 
@@ -140,6 +154,8 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     issueSpectatorInvite,
     joinAsSpectator,
     roomStub,
+    matchStub,
+    startPvpBattle,
   };
 }
 
@@ -308,15 +324,38 @@ describe('OLG-300 room access controller', () => {
     });
   });
 
+  it('POST /rooms/:code/readyはdeckを必須とし、無い/形が違えば400を返す', async () => {
+    const flow = testFlow();
+    const noBody = await flow.handle(
+      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(noBody?.status).toBe(400);
+    expect(await noBody?.json()).toEqual({ error: 'AUTH_BODY_INVALID' });
+    expect(flow.markReady).not.toHaveBeenCalled();
+
+    const badShape = await flow.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/ready`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ deck: { characterIds: ['c1'] } }),
+      }),
+      localBindings(),
+    );
+    expect(badShape?.status).toBe(400);
+    expect(flow.markReady).not.toHaveBeenCalled();
+  });
+
   it('POST /rooms/:code/readyは両者揃うとstarting+matchIdを返し、not_memberは403', async () => {
     const notMember = testFlow();
     notMember.markReady.mockResolvedValue({ state: 'not_member' });
     const notMemberResponse = await notMember.handle(
-      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE }),
+      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE, body: READY_BODY }),
       localBindings(),
     );
     expect(notMemberResponse?.status).toBe(403);
     expect(await notMemberResponse?.json()).toEqual({ error: 'ROOM_NOT_MEMBER' });
+    expect(notMember.matchStub).not.toHaveBeenCalled();
 
     const flow = testFlow();
     const matchId = 'pvp-11111111-2222-4333-8444-555555555555';
@@ -325,9 +364,10 @@ describe('OLG-300 room access controller', () => {
       seat: 'guest',
       room: { state: 'starting', hostReady: true, guestReady: true, matchId },
       seed: 0x1234_5678,
+      battleStart: null,
     });
     const response = await flow.handle(
-      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE }),
+      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE, body: READY_BODY }),
       localBindings(),
     );
     expect(response?.status).toBe(200);
@@ -336,6 +376,72 @@ describe('OLG-300 room access controller', () => {
       viewerSeat: 'guest',
       room: { code: ROOM_CODE, state: 'starting', hostReady: true, guestReady: true, matchId },
     });
+    expect(flow.markReady).toHaveBeenCalledWith({
+      code: ROOM_CODE,
+      accountId: ACCOUNT_ID,
+      sessionId: SESSION_ID,
+      sessionVersion: 3,
+      deck: DUMMY_DECK,
+    });
+    // このケースはbattleStart:nullなのでMatchDOは呼ばない(片方だけreadyの通常経路)
+    expect(flow.matchStub).not.toHaveBeenCalled();
+  });
+
+  it('OLG-301: markReadyがbattleStartを返した回だけMatchDO.startPvpBattleを呼ぶ', async () => {
+    const flow = testFlow();
+    const matchId = 'pvp-11111111-2222-4333-8444-555555555555';
+    const host = { accountId: 'aaaaaaaa-1111-4111-8111-111111111111', sessionId: 'bbbbbbbb-1111-4111-8111-111111111111', sessionVersion: 1 };
+    const guest = { accountId: ACCOUNT_ID, sessionId: SESSION_ID, sessionVersion: 3 };
+    flow.markReady.mockResolvedValue({
+      state: 'updated',
+      seat: 'guest',
+      room: { state: 'starting', hostReady: true, guestReady: true, matchId },
+      seed: 42,
+      battleStart: {
+        player1: host,
+        player2: guest,
+        seed: 42,
+        decks: { player1: DUMMY_DECK, player2: DUMMY_DECK },
+      },
+    });
+    const response = await flow.handle(
+      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE, body: READY_BODY }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(200);
+    expect(flow.matchStub).toHaveBeenCalledWith(expect.anything(), matchId);
+    expect(flow.startPvpBattle).toHaveBeenCalledWith({
+      player1: host,
+      player2: guest,
+      seed: 42,
+      decks: [DUMMY_DECK, DUMMY_DECK],
+      rated: false,
+    });
+  });
+
+  it('OLG-301: MatchDO.startPvpBattleが失敗したらroom更新は成功していても503を返す(再送で回復)', async () => {
+    const flow = testFlow();
+    const matchId = 'pvp-11111111-2222-4333-8444-555555555555';
+    const seatPrincipal = { accountId: ACCOUNT_ID, sessionId: SESSION_ID, sessionVersion: 3 };
+    flow.markReady.mockResolvedValue({
+      state: 'updated',
+      seat: 'guest',
+      room: { state: 'starting', hostReady: true, guestReady: true, matchId },
+      seed: 42,
+      battleStart: {
+        player1: seatPrincipal,
+        player2: seatPrincipal,
+        seed: 42,
+        decks: { player1: DUMMY_DECK, player2: DUMMY_DECK },
+      },
+    });
+    flow.startPvpBattle.mockResolvedValue({ state: 'unavailable' });
+    const response = await flow.handle(
+      req({ path: `/rooms/${ROOM_CODE}/ready`, cookie: SESSION_COOKIE, body: READY_BODY }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(503);
+    expect(await response?.json()).toEqual({ error: 'ROOM_MATCH_START_UNAVAILABLE' });
   });
 
   it('GET /rooms/:codeはmemberだけ状態を読め、非memberは403', async () => {
