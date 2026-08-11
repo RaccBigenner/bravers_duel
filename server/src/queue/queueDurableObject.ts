@@ -13,9 +13,18 @@ import { DurableObject } from 'cloudflare:workers';
  *
  * **意図的に縮小した範囲（土台のみ）:**
  * - レート/Glicko-2によるマッチング（OLG-404）は無く、先着順の単純なFIFO
- * - 同一ペア連続回避（OLG-405）は無い
+ * - 同一ペア連続回避（OLG-405）は、マッチング時点の回避のみ実装（下記参照）。
+ *   BP逓減・不正検知フラグ側（設計: 6.2「反復対策」）はPvP報酬計算自体が
+ *   未配線のため別増分の責務とする
  * - 単一ロケール・単一formatの単一queueのみ（DuelSpaceDOと同じ`ja-JP`固定ID）
  * - 待ち時間中央値の表示（試合数が十分な時だけ出す設計）は無い
+ *
+ * **OLG-405（マッチング回避）の実装方針:**
+ * 設計（4.2「同一ペアの短時間反復は、他の相手を優先して避ける。低人口時に遊べなくなる
+ * ことは避け…」）に沿い、直前の対戦相手1人だけを`recentOpponents`に記録する。joinのたびに
+ * 「直前の相手以外に待機者がいればそちらを優先」し、直前の相手しかいない場合は
+ * `QUEUE_RECENT_OPPONENT_GRACE_MS`だけ待って他の待機者の出現を待つ。猶予を過ぎても
+ * 直前の相手しかいなければ、遊べなくなることを避けるためそのまま組む。
  *
  * このDOは**単一のグローバルinstance**で全待機者を扱う（DuelSpaceDOと同じ設計判断）。
  * DOは単一スレッドで処理されるため、`ctx.storage.transaction`内の照合〜pop〜書き込みは
@@ -29,6 +38,16 @@ export const QUEUE_WAITING_TTL_MS = 25_000;
 
 /** matched後、相手のpollがまだ届いていない場合に記録を残しておく猶予。 */
 export const QUEUE_MATCH_RETENTION_MS = 5 * 60 * 1_000;
+
+/**
+ * OLG-405: 待機者が直前の対戦相手しかいない時、他の待機者が現れるのを待つ猶予。
+ * QuickMatch画面のpoll間隔（2秒）の数周期分を確保しつつ、QUEUE_WAITING_TTL_MS（25秒）で
+ * 待機者ごと棚卸しされるより十分短く設定する。
+ */
+export const QUEUE_RECENT_OPPONENT_GRACE_MS = 8_000;
+
+/** OLG-405: 「直前」とみなす記憶の長さ。長時間経ってからの再戦まで避け続けない。 */
+export const QUEUE_RECENT_OPPONENT_MEMORY_MS = 15 * 60 * 1_000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -55,10 +74,18 @@ interface StoredMatch {
   createdAtEpochMs: number;
 }
 
+/** OLG-405: accountIdが直前に組まれた相手（1人だけ、上書き記憶）。 */
+interface StoredRecentOpponent {
+  opponentAccountId: string;
+  matchedAtEpochMs: number;
+}
+
 interface StoredQueue {
   /** FIFO順（先頭が最も長く待っている人）。 */
   waiting: StoredWaiting[];
   matches: Record<string, StoredMatch>;
+  /** OLG-405: accountId -> 直前に組まれた相手。 */
+  recentOpponents: Record<string, StoredRecentOpponent>;
 }
 
 export type QueueJoinResult =
@@ -108,7 +135,7 @@ function randomUint32(): number {
 }
 
 function emptyQueue(): StoredQueue {
-  return { waiting: [], matches: {} };
+  return { waiting: [], matches: {}, recentOpponents: {} };
 }
 
 function prunedQueue(stored: StoredQueue, nowEpochMs: number): StoredQueue {
@@ -119,6 +146,12 @@ function prunedQueue(stored: StoredQueue, nowEpochMs: number): StoredQueue {
     matches: Object.fromEntries(
       Object.entries(stored.matches).filter(
         ([, match]) => nowEpochMs - match.createdAtEpochMs <= QUEUE_MATCH_RETENTION_MS,
+      ),
+    ),
+    // 旧stateにrecentOpponentsが無くても(未配信のためデータ移行の必要は無いが念のため)安全側に倒す。
+    recentOpponents: Object.fromEntries(
+      Object.entries(stored.recentOpponents ?? {}).filter(
+        ([, recent]) => nowEpochMs - recent.matchedAtEpochMs <= QUEUE_RECENT_OPPONENT_MEMORY_MS,
       ),
     ),
   };
@@ -156,10 +189,25 @@ export class QueueDO extends DurableObject<Env> {
       }
 
       const selfWaitingIndex = pruned.waiting.findIndex((entry) => entry.accountId === input.accountId);
-      const partnerIndex = pruned.waiting.findIndex((entry) => entry.accountId !== input.accountId);
+      const waitingSinceEpochMs =
+        selfWaitingIndex !== -1 ? pruned.waiting[selfWaitingIndex]!.queuedAtEpochMs : now;
 
-      if (partnerIndex !== -1) {
-        const partner = pruned.waiting[partnerIndex]!;
+      // OLG-405: 直前の相手以外の候補を優先する。直前の相手しか居なければ、
+      // QUEUE_RECENT_OPPONENT_GRACE_MSだけ他の待機者の出現を待ってから組む
+      // （低人口時に遊べなくならないよう、猶予を過ぎたら直前の相手でも組む）。
+      const candidates = pruned.waiting.filter((entry) => entry.accountId !== input.accountId);
+      const recentOpponentId = pruned.recentOpponents[input.accountId]?.opponentAccountId;
+      const freshCandidates = candidates.filter((entry) => entry.accountId !== recentOpponentId);
+      const graceElapsed = now - waitingSinceEpochMs >= QUEUE_RECENT_OPPONENT_GRACE_MS;
+      const partner =
+        freshCandidates.length > 0
+          ? freshCandidates[0]!
+          : candidates.length > 0 && graceElapsed
+            ? candidates[0]!
+            : null;
+
+      if (partner) {
+        const partnerIndex = pruned.waiting.findIndex((entry) => entry.accountId === partner.accountId);
         const remainingWaiting = pruned.waiting.filter((_, index) => index !== partnerIndex && index !== selfWaitingIndex);
         const matchId = `pvp-${crypto.randomUUID()}`;
         const seed = randomUint32();
@@ -182,14 +230,18 @@ export class QueueDO extends DurableObject<Env> {
               createdAtEpochMs: now,
             },
           },
+          recentOpponents: {
+            ...pruned.recentOpponents,
+            [input.accountId]: { opponentAccountId: partner.accountId, matchedAtEpochMs: now },
+            [partner.accountId]: { opponentAccountId: input.accountId, matchedAtEpochMs: now },
+          },
         };
         await transaction.put(QUEUE_STATE_KEY, next);
         return { state: 'matched', matchId, seed, seat: 'second' } as const;
       }
 
-      // 相手がいなければ自分を待機列へ（既に並んでいれば元のqueuedAtEpochMsを保って公平さを保つ）。
-      const waitingSinceEpochMs =
-        selfWaitingIndex !== -1 ? pruned.waiting[selfWaitingIndex]!.queuedAtEpochMs : now;
+      // 相手がいない、または直前の相手しか居らず猶予中のため、自分を待機列へ
+      // （既に並んでいれば元のqueuedAtEpochMsを保って公平さ・猶予の起点を保つ）。
       const refreshedSelf: StoredWaiting = {
         accountId: input.accountId,
         sessionId: input.sessionId,
@@ -200,7 +252,11 @@ export class QueueDO extends DurableObject<Env> {
         selfWaitingIndex !== -1
           ? pruned.waiting.map((entry, index) => (index === selfWaitingIndex ? refreshedSelf : entry))
           : [...pruned.waiting, refreshedSelf];
-      await transaction.put(QUEUE_STATE_KEY, { waiting: nextWaiting, matches: pruned.matches });
+      await transaction.put(QUEUE_STATE_KEY, {
+        waiting: nextWaiting,
+        matches: pruned.matches,
+        recentOpponents: pruned.recentOpponents,
+      });
       return { state: 'waiting', waitingSinceEpochMs } as const;
     });
   }
@@ -218,7 +274,11 @@ export class QueueDO extends DurableObject<Env> {
         return { state: 'not_waiting' } as const;
       }
       const nextWaiting = pruned.waiting.filter((_, entryIndex) => entryIndex !== index);
-      await transaction.put(QUEUE_STATE_KEY, { waiting: nextWaiting, matches: pruned.matches });
+      await transaction.put(QUEUE_STATE_KEY, {
+        waiting: nextWaiting,
+        matches: pruned.matches,
+        recentOpponents: pruned.recentOpponents,
+      });
       return { state: 'cancelled' } as const;
     });
   }
