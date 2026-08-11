@@ -1128,7 +1128,11 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 - OLG-302 2 seat / 2端末でOLG-124 projection契約を再検証する漏洩検査
 - OLG-303 clock（標準/ゆっくりpreset・設計: 4.3）/reconnect/複数タブ
 - OLG-304 共通BPと同一ペア逓減
-- OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）
+- OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）。
+  SpectatorProjection型/parser/createSpectatorBattleProjection・招待URL導線
+  （RoomCoordinatorDO: issueSpectatorInvite/joinAsSpectator、host専用token発行+read-only参加登録、
+  上限20人）まで実装済み。残りはMatchDO/WebSocket側でこのprojectionをspectatorへ配信する経路
+  （OLG-301完了後の配線）とWeb UI。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 

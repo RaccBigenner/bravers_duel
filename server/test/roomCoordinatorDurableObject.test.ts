@@ -223,4 +223,95 @@ describe('OLG-300 RoomCoordinatorDO', () => {
       seed: started.seed,
     });
   });
+
+  it('OLG-305: 観戦招待tokenはhostだけが発行でき、一度発行したら固定される', async () => {
+    const code = nextCode();
+    const stub = room(code);
+    const host = principal();
+    const guest = principal();
+    await stub.createRoom({ code, ...host });
+    await stub.joinRoom({ code, ...guest });
+
+    await expect(stub.issueSpectatorInvite({ code, ...guest })).resolves.toEqual({
+      state: 'not_host',
+    });
+
+    const issued = await stub.issueSpectatorInvite({ code, ...host });
+    if (issued.state !== 'issued') throw new Error('Expected issued');
+    expect(issued.spectatorToken).toMatch(/^[ABCDEFGHJKMNPQRSTUVWXYZ23456789]{16}$/);
+
+    // 冪等: 再発行しても同じtoken
+    await expect(stub.issueSpectatorInvite({ code, ...host })).resolves.toEqual(issued);
+
+    const someone = principal();
+    await expect(
+      stub.issueSpectatorInvite({ code, ...someone }),
+    ).resolves.toEqual({ state: 'not_host' });
+
+    const missing = nextCode();
+    await expect(
+      room(missing).issueSpectatorInvite({ code: missing, ...principal() }),
+    ).resolves.toEqual({ state: 'not_found' });
+  });
+
+  it('OLG-305: tokenを持つ人だけがread-onlyで観戦参加でき、host/guest本人・満室・無効tokenを拒否する', async () => {
+    const code = nextCode();
+    const stub = room(code);
+    const host = principal();
+    const guest = principal();
+    await stub.createRoom({ code, ...host });
+    await stub.joinRoom({ code, ...guest });
+
+    const spectatorAccountId = principal();
+    await expect(
+      stub.joinAsSpectator({
+        code,
+        spectatorToken: 'AAAAAAAAAAAAAAAA',
+        ...spectatorAccountId,
+      }),
+    ).resolves.toEqual({ state: 'invalid_token' });
+
+    const issued = await stub.issueSpectatorInvite({ code, ...host });
+    if (issued.state !== 'issued') throw new Error('Expected issued');
+    const { spectatorToken } = issued;
+
+    // hostもguestも自分自身は観戦者枠を消費しない(既にplayer視点で見えているため)
+    await expect(
+      stub.joinAsSpectator({ code, spectatorToken, ...host }),
+    ).resolves.toEqual({ state: 'is_participant' });
+    await expect(
+      stub.joinAsSpectator({ code, spectatorToken, ...guest }),
+    ).resolves.toEqual({ state: 'is_participant' });
+
+    const first = await stub.joinAsSpectator({ code, spectatorToken, ...spectatorAccountId });
+    expect(first).toEqual({
+      state: 'joined',
+      spectatorCount: 1,
+      room: { state: 'waiting_for_ready', matchId: null },
+    });
+
+    // 冪等: 同じspectatorの再送はcountを増やさない
+    await expect(
+      stub.joinAsSpectator({ code, spectatorToken, ...spectatorAccountId }),
+    ).resolves.toEqual(first);
+
+    // 誤ったtokenは拒否
+    await expect(
+      stub.joinAsSpectator({ code, spectatorToken: 'ZZZZZZZZZZZZZZZZ', ...principal() }),
+    ).resolves.toEqual({ state: 'invalid_token' });
+
+    // ROOM_MAX_SPECTATORS(20)まで埋めると次の1人はfull
+    for (let index = 1; index < 20; index += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await stub.joinAsSpectator({ code, spectatorToken, ...principal() });
+    }
+    await expect(
+      stub.joinAsSpectator({ code, spectatorToken, ...principal() }),
+    ).resolves.toEqual({ state: 'full' });
+
+    const missing = nextCode();
+    await expect(
+      room(missing).joinAsSpectator({ code: missing, spectatorToken, ...principal() }),
+    ).resolves.toEqual({ state: 'not_found' });
+  });
 });
