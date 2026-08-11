@@ -103,3 +103,6 @@
 
 ## 2026-08-11 13:13 — deploy:verifyで本番Productionに新管理画面が出ていると確かめる
 - 4ddece0 資産更新: 作業記録の自動保存
+
+## 2026-08-11 13:27 — 管理画面からpublishを実行し、公開commit・Actions表示・WIP cleanupを確
+- 4cceccf 資産更新: 作業記録の自動保存
