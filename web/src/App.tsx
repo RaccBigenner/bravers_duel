@@ -6,13 +6,17 @@ import { excludeForPlayer, rollEnemy } from './randomEnemy';
 import { Battle } from './pages/Battle';
 import { BattleLogPage } from './pages/BattleLog';
 import { DeckBuilder, type CustomDeck } from './pages/DeckBuilder';
+import { DeckDraft } from './pages/DeckDraft';
 import { DeckSelect } from './pages/DeckSelect';
 import { Gallery } from './pages/Gallery';
 import { DuelSpace } from './pages/DuelSpace';
 import { Home } from './pages/Home';
+import { MyDecks } from './pages/MyDecks';
 import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
+import { StarterSelect } from './pages/StarterSelect';
+import type { SavedDeckSummary } from './online/deckTransport';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { StatusBanner } from './online/StatusBanner';
@@ -45,6 +49,9 @@ type View =
   | { name: 'duelSpace' }
   | { name: 'roomLobby'; initialCode: string | null }
   | { name: 'quickMatch' }
+  | { name: 'starterSelect' }
+  | { name: 'myDecks' }
+  | { name: 'deckDraft'; editing: SavedDeckSummary | null }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
@@ -125,12 +132,32 @@ export function App() {
             onRoomLobby={() => setView({ name: 'roomLobby', initialCode: null })}
             onDuelSpace={() => setView({ name: 'duelSpace' })}
             onQuickMatch={() => setView({ name: 'quickMatch' })}
+            onStarterSelect={() => setView({ name: 'starterSelect' })}
+            onMyDecks={() => setView({ name: 'myDecks' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
         );
       case 'gallery':
         return <Gallery onBack={() => setView({ name: 'home' })} />;
+      case 'starterSelect':
+        return <StarterSelect onBack={() => setView({ name: 'home' })} />;
+      case 'myDecks':
+        return (
+          <MyDecks
+            onBack={() => setView({ name: 'home' })}
+            onCreateNew={() => setView({ name: 'deckDraft', editing: null })}
+            onEdit={(deck) => setView({ name: 'deckDraft', editing: deck })}
+          />
+        );
+      case 'deckDraft':
+        return (
+          <DeckDraft
+            existing={view.editing}
+            onBack={() => setView({ name: 'myDecks' })}
+            onSaved={() => setView({ name: 'myDecks' })}
+          />
+        );
       case 'deckSelect':
         return (
           <DeckSelect

@@ -15,6 +15,8 @@ export function Home({
   onRoomLobby,
   onDuelSpace,
   onQuickMatch,
+  onStarterSelect,
+  onMyDecks,
   recovery,
   disabledFeatures = [],
 }: {
@@ -23,6 +25,8 @@ export function Home({
   onRoomLobby: () => void;
   onDuelSpace: () => void;
   onQuickMatch: () => void;
+  onStarterSelect?: () => void;
+  onMyDecks?: () => void;
   recovery?: ReactNode;
   /** OLG-407: 障害/混雑/メンテナンス時に運用者が個別に止めたオンライン機能。 */
   disabledFeatures?: readonly ServiceStatusFeature[];
@@ -78,6 +82,18 @@ export function Home({
           <button className="big-btn secondary" onClick={onGallery}>
             カード一覧
           </button>
+          {onStarterSelect && (
+            <button className="big-btn secondary" onClick={onStarterSelect}>
+              スターターを選ぶ
+              <span className="btn-note">オンライン版・準備中</span>
+            </button>
+          )}
+          {onMyDecks && (
+            <button className="big-btn secondary" onClick={onMyDecks}>
+              マイデッキ
+              <span className="btn-note">オンライン版・所持カードで編成</span>
+            </button>
+          )}
         </div>
         <p className="home-note">
           プロトタイプ版 — まずはCPU対戦をお試しください。
