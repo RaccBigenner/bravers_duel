@@ -130,3 +130,6 @@
 
 ## 2026-08-12 04:19 — G2 Collection Closed Beta：無償スターター・BP・パック・NPCシングル市場
 - c3605b9 統合: G2 Collection Closed Beta：無償スターター・BP・パック・NPCシングル市場
+
+## 2026-08-12 05:25 — 同一のmigrationファイルをserver/migrationsとsupabase両方に置く
+- 6bcf0e4 統合: 同一のmigrationファイルをserver/migrationsとsupabase両方に置く
