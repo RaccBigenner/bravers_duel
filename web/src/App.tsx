@@ -177,7 +177,6 @@ export function App() {
             onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
             recovery={recoveryBanner}
-              identityLink={identityLinkPanel}
             identityLink={identityLinkPanel}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
@@ -277,6 +276,7 @@ export function App() {
               onQuickMatch={() => setView({ name: 'quickMatch' })}
               onSupport={() => setView({ name: 'support' })}
               recovery={recoveryBanner}
+              identityLink={identityLinkPanel}
               disabledFeatures={serviceStatus.disabledFeatures}
             />
           );
