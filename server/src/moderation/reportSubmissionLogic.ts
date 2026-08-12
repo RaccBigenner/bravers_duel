@@ -177,3 +177,25 @@ export class InMemoryReportSubmissionStore implements ReportSubmissionStore {
     return this.#byIdempotencyKey.size;
   }
 }
+
+/**
+ * 証跡の保存(`submitReportWithReceiptRetry`)が終わった直後に、通報者へそのまま返す
+ * レスポンスを組み立てる。設計3.4「report受付番号...を本人が確認できる」の通り、
+ * 新規保存(`'created'`)・同一内容の再送(`'replay'`)のどちらも保存済みの受付番号を
+ * 即座に返してよいので、両方をこの1関数で処理する
+ * (`supportAccessController.ts`の`submitWithReceiptRetry`+`parseSupportTicketResponse`と同じ形)。
+ *
+ * `'key_conflict'`/`'receipt_exhausted'`は保存できていない失敗状態なので、
+ * 受付番号を持たずここではレスポンスを組み立てず`null`を返す
+ * （呼び出し側がエラー応答を組み立てる責務、`SupportTicketResponse`系と同じ分離）。
+ */
+export function buildReportSubmissionResponse(
+  outcome: ReportSubmitOutcome,
+): ReportSubmissionResponse | null {
+  if (outcome.state !== 'created' && outcome.state !== 'replay') return null;
+  return parseReportSubmissionResponse({
+    type: 'reportSubmission',
+    receiptId: outcome.record.receiptId,
+    category: outcome.record.evidence.category,
+  });
+}
