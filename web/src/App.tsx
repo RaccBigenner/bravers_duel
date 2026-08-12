@@ -21,7 +21,9 @@ import { Spectate } from './pages/Spectate';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
+import { SupportAdminQueue } from './pages/SupportAdminQueue';
 import { createBrowserIdentityLinkTransport } from './online/identityLinkTransport';
+import { createBrowserSupportAdminTransport } from './online/supportAdminTransport';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { StatusBanner } from './online/StatusBanner';
@@ -61,6 +63,7 @@ type View =
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
   | { name: 'shop' }
   | { name: 'support' }
+  | { name: 'supportAdminQueue' }
   | { name: 'accountLink' }
   | { name: 'sharedLog'; log: SharedLog };
 
@@ -86,6 +89,8 @@ export function App() {
   if (!supportTransportRef.current) supportTransportRef.current = createBrowserSupportTicketTransport();
   const accountLinkTransportRef = useRef<ReturnType<typeof createBrowserIdentityLinkTransport>>();
   if (!accountLinkTransportRef.current) accountLinkTransportRef.current = createBrowserIdentityLinkTransport();
+  const supportAdminTransportRef = useRef<ReturnType<typeof createBrowserSupportAdminTransport>>();
+  if (!supportAdminTransportRef.current) supportAdminTransportRef.current = createBrowserSupportAdminTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -161,6 +166,14 @@ export function App() {
   useEffect(() => {
     if (new URLSearchParams(location.search).has('identityLink')) {
       setView({ name: 'accountLink' });
+    }
+  }, []);
+
+  // OLG-406 残り: 問い合わせ管理画面キューは運用者専用で、プレイヤー向けのメニューからは辿らせない。
+  // `?admin=support-tickets`を直接開いた時だけ遷移する(AccountLinkのquery誘導と同じ形)。
+  useEffect(() => {
+    if (new URLSearchParams(location.search).get('admin') === 'support-tickets') {
+      setView({ name: 'supportAdminQueue' });
     }
   }, []);
 
@@ -363,6 +376,13 @@ export function App() {
         return (
           <SupportForm
             transport={supportTransportRef.current}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'supportAdminQueue':
+        return (
+          <SupportAdminQueue
+            transport={supportAdminTransportRef.current}
             onExit={() => setView({ name: 'home' })}
           />
         );
