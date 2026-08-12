@@ -1413,8 +1413,28 @@ starterIssuance/openBooster/deckManagement/npcBuyback(sell/buy)を実物のま�
   `OnlineBattle.tsx`のCardVisualは流用せず専用実装（key生成はseatIndex+slotで代替）。
   npm test全緑（server696/protocol/engine/web180/admin）、screenshots/olg-305-spectate-*.png・
   olg-305-room-lobby-spectator-invite-*.pngで375/1280px崩れ0件・タップ領域44px以上（room-lobby
-  カードの`.big-btn.slim`に`min-height: 44px`を追加是正）を確認。残るG3全体は招待ルーム経由の
-  PvP実機検証（複数タブ、docs/G3_IMPLEMENTATION_PLAN_2026-08-07.md Step D）のみ。
+  カードの`.big-btn.slim`に`min-height: 44px`を追加是正）を確認。
+
+**2026-08-12、G3 PvP Closed Betaを実機相当のE2Eで完走し達成**（ship/jmsps57mn997）。
+このブランチには上記のOLG-305観戦者Web UI/MatchDO側spectator配信が孤立ブランチ
+（ship/jmspo9zt8789）にのみ存在し未マージだったこと、および招待ルームPvPの
+reload再接続に重大バグ（`EngineBattleAdapter.restoreFromHistory`がPvP対戦の復旧を
+NPC専用の検査条件で必ず拒否しており、MatchDOが再起動するたびに再接続が失敗する）が
+残っていたことが、実際にローカルの実サーバー（Supabase local + wrangler dev + vite）を
+起動して検証して初めて判明した（過去の「reload後の再接続成功」screenshotは実際には
+接続エラー画面を撮っており、この時点では未解決だった）。ship/jmsor33ik844から
+このバグ修正とE2Eスモーク基盤をcherry-pick統合し、加えて`npm run dev:online`の
+起動自体を塞いでいた`chat_report.test.sql`のpgTAP fixtureバグ（guest bootstrap
+triggerの前提を満たさず`INVALID_GUEST_BOOTSTRAP_METADATA`で必ず失敗）も修正した。
+`scripts/g3-room-pvp-spectate-smoke.mjs`（host/guest/観戦者の3ブラウザコンテキスト）で
+招待ルーム作成→コード参加→両者Ready→PvP対戦→観戦者招待URL発行→観戦画面
+（操作パネル無し・両者の手札が伏せ札のまま）→SEAT_TOKEN_TTL経過後のguest reload→
+再接続→観戦画面が生きたまま、を実際に完走（commit a5eaa8b）。
+screenshots/g3-spectate-e2e-*.pngに証跡あり。npm test全緑（server674/protocol27/
+web156/admin47、root npm testもmigration/scriptテスト込みでexit 0）。
+
+残るのはOLG-304（共通BPと同一ペア逓減の日次永続化）で、これはG3の受け入れ条件
+（招待ルーム戦・再接続・招待観戦）には含まれないため非ブロッキングの後続作業として残す。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 
