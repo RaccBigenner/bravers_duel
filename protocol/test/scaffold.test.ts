@@ -55,6 +55,7 @@ import {
   COMMUNITY_REPORT_CATEGORIES,
   parseCommunityReportCategory,
   isValidReportReceiptIdFormat,
+  parseReportSubmissionInput,
   parseReportSubmissionResponse,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
@@ -1266,6 +1267,50 @@ describe('@bravers/protocol scaffold', () => {
       expect(isValidReportReceiptIdFormat(bad), String(bad)).toBe(false);
     }
     expect(isValidReportReceiptIdFormat('RPT-20260807-000001')).toBe(true);
+  });
+
+  it('OLG-502 parseReportSubmissionInput: 通報の対象文・チャンネル・分類を送るリクエストを読み取る', () => {
+    for (const category of COMMUNITY_REPORT_CATEGORIES) {
+      const input = {
+        channel: 'general',
+        category,
+        targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+      };
+      expect(parseReportSubmissionInput(input), category).toEqual(input);
+    }
+
+    const input = {
+      channel: 'general',
+      category: 'spam',
+      targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+    } as const;
+    // bodyは空文字も許容する（削除済みメッセージ等の証跡を落とさないため）。
+    expect(parseReportSubmissionInput({
+      ...input,
+      targetMessage: { ...input.targetMessage, body: '' },
+    })).toEqual({
+      ...input,
+      targetMessage: { ...input.targetMessage, body: '' },
+    });
+
+    for (const invalid of [
+      { ...input, extra: true },
+      { ...input, channel: '' },
+      { ...input, channel: 0 },
+      { ...input, category: 'unknown' },
+      { ...input, targetMessage: { ...input.targetMessage, extra: true } },
+      { ...input, targetMessage: { ...input.targetMessage, messageId: '' } },
+      { ...input, targetMessage: { ...input.targetMessage, messageId: 0 } },
+      { ...input, targetMessage: { ...input.targetMessage, body: 0 } },
+      { ...input, targetMessage: null },
+      { channel: input.channel, category: input.category },
+      {},
+      null,
+      undefined,
+      'general',
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
   });
 
   it('OLG-502 parseReportSubmissionResponse: 通報の受付レスポンスを読み取る', () => {
