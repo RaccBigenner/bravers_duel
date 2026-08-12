@@ -9,6 +9,7 @@ import {
   type ServiceStatusBindings,
   type ServiceStatusCoordinatorPort,
 } from '../status/serviceStatusDurableObject';
+import { checkAdminBearerToken } from './adminBearerToken';
 import {
   AuthRequestError,
   readAuthJsonObject,
@@ -71,31 +72,6 @@ function adminTokenInvalid(): Response {
   return statusJson({ error: 'SERVICE_STATUS_ADMIN_TOKEN_INVALID' }, 403);
 }
 
-/** 定数時間比較（早期returnによる長さ・内容のtiming leakを避ける）。真の暗号鍵ではないため
- * Node固有APIには依存せず、固定長で両辺を舐める素朴な実装で十分とする。 */
-function timingSafeEqualUtf8(a: string, b: string): boolean {
-  const encoder = new TextEncoder();
-  const left = encoder.encode(a);
-  const right = encoder.encode(b);
-  const length = Math.max(left.length, right.length, 32);
-  let diff = left.length ^ right.length;
-  for (let index = 0; index < length; index += 1) {
-    diff |= (left[index] ?? 0) ^ (right[index] ?? 0);
-  }
-  return diff === 0;
-}
-
-type AdminTokenCheck = 'ok' | 'unavailable' | 'invalid';
-
-function checkAdminToken(request: Request, bindings: ServiceStatusAccessBindings): AdminTokenCheck {
-  const configured = bindings.SERVICE_STATUS_ADMIN_TOKEN;
-  if (typeof configured !== 'string' || configured.length === 0) return 'unavailable';
-  const header = request.headers.get('Authorization') ?? '';
-  const match = /^Bearer (.+)$/.exec(header);
-  if (!match || !timingSafeEqualUtf8(match[1], configured)) return 'invalid';
-  return 'ok';
-}
-
 function route(pathname: string): { kind: 'read' } | { kind: 'write' } | null {
   if (pathname === STATUS_PATH) return { kind: 'read' };
   if (pathname === STATUS_ADMIN_PATH) return { kind: 'write' };
@@ -133,7 +109,7 @@ export function createServiceStatusAccessRequestHandler(
         return statusJson({ error: 'METHOD_NOT_ALLOWED' }, 405, { Allow: 'POST' });
       }
       validateUnsafeAuthRequest(request, policy.appOrigin);
-      const tokenCheck = checkAdminToken(request, bindings);
+      const tokenCheck = checkAdminBearerToken(request, bindings.SERVICE_STATUS_ADMIN_TOKEN);
       if (tokenCheck === 'unavailable') return adminUnavailable();
       if (tokenCheck === 'invalid') return adminTokenInvalid();
       const body = await readAuthJsonObject(request);
