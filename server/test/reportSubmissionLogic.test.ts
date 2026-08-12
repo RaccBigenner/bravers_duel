@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isValidReportReceiptIdFormat } from '@bravers/protocol';
+import { isValidReportReceiptIdFormat, parseReportSubmissionResponse } from '@bravers/protocol';
 import { buildReportEvidenceSnapshot } from '../src/moderation/reportEvidenceSnapshot';
 import {
   InMemoryReportSubmissionStore,
@@ -341,5 +341,23 @@ describe('OLG-502 buildReportSubmissionResponse: 保存が終わった直後に�
       submittedAt,
     );
     expect(buildReportSubmissionResponse(result)).toBeNull();
+  });
+
+  it('生成したレスポンスは@bravers/protocolのparseReportSubmissionResponseで読み取れる形と一致する(型の整合確認)', async () => {
+    // buildReportSubmissionResponse自体が内部でparseReportSubmissionResponseを呼んでいるため
+    // TypeScriptの型注釈だけでも静的には整合するが、ここでは実際の戻り値を独立にもう一度
+    // parseReportSubmissionResponseへ通し、実行時の値としても`@bravers/protocol`側の
+    // ReportSubmissionResponseの検査条件(exact keys・receiptId形式・categoryの妥当性)を
+    // 満たしていることを確認する。
+    const store = new InMemoryReportSubmissionStore();
+    const result = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1') },
+      () => 0,
+      submittedAt,
+    );
+    const response = buildReportSubmissionResponse(result);
+    expect(response).not.toBeNull();
+    expect(parseReportSubmissionResponse(response)).toEqual(response);
   });
 });

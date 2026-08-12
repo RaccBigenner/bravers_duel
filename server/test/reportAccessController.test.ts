@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { parseReportSubmissionResponse } from '@bravers/protocol';
 import { generateOpaqueToken } from '../src/auth/sessionCrypto';
 import type {
   SessionPrincipal,
@@ -287,6 +288,23 @@ describe('OLG-502 report access controller (POST /chat/report)', () => {
     });
   });
 
+  it('成功時のレスポンス本文はprotocolのparseReportSubmissionResponseでそのまま読み取れる(wire形式の整合確認)', async () => {
+    // 上のテストはハードコードした期待値との構造一致のみを見る。ここでは実際にHTTPを通った
+    // bytes(JSON.stringify→JSON.parse後)を、client側が使うのと同じ`@bravers/protocol`の
+    // parseReportSubmissionResponseへそのまま渡し、サーバーの応答形とprotocolの型定義が
+    // 実際にずれていないか(将来protocol側にキーが増減しても検査できる形で)確認する。
+    const flow = testFlow();
+    const response = await flow.handle(
+      req({ path: '/chat/report', cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(200);
+    const rawJson = await response?.json();
+    const parsed = parseReportSubmissionResponse(rawJson);
+    expect(parsed).not.toBeNull();
+    expect(parsed).toEqual(rawJson);
+  });
+
   it('同一idempotencyKey・同一内容の再送は証跡を増やさず同じ受付番号を返す(replay)', async () => {
     const store = new InMemoryReportSubmissionStore();
     const flow = testFlow({ submissionStore: store });
@@ -295,7 +313,11 @@ describe('OLG-502 report access controller (POST /chat/report)', () => {
 
     expect(first?.status).toBe(200);
     expect(resend?.status).toBe(200);
-    expect(await first?.json()).toEqual(await resend?.json());
+    const firstJson = await first?.json();
+    const resendJson = await resend?.json();
+    expect(firstJson).toEqual(resendJson);
+    // replay分もprotocolのレスポンス型として読み取れることを確認する(整合確認)
+    expect(parseReportSubmissionResponse(resendJson)).toEqual(resendJson);
     expect(store.recordCount).toBe(1);
   });
 
