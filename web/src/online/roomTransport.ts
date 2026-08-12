@@ -1,4 +1,13 @@
-import { parseRoomResponse, type RoomResponse } from '@bravers/protocol';
+import {
+  parseRoomResponse,
+  parseRoomSpectateResponse,
+  parseRoomSpectatorInviteResponse,
+  parseRoomSpectatorProjectionResponse,
+  type RoomResponse,
+  type RoomSpectateResponse,
+  type RoomSpectatorInviteResponse,
+  type RoomSpectatorProjectionResponse,
+} from '@bravers/protocol';
 import type { DeckList } from '@bravers/engine';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from './matchTransport';
 
@@ -15,7 +24,13 @@ export type RoomErrorCode =
   | 'ROOM_FULL'
   | 'ROOM_SELF_JOIN'
   | 'ROOM_NOT_MEMBER'
+  | 'ROOM_NOT_HOST'
   | 'ROOM_CODE_EXHAUSTED'
+  | 'ROOM_SPECTATE_TOKEN_INVALID'
+  | 'ROOM_SPECTATE_IS_PARTICIPANT'
+  | 'ROOM_SPECTATE_FULL'
+  /** OLG-305 残り: /spectateで参加登録する前に/spectate/projectionを叩いた場合。 */
+  | 'ROOM_SPECTATE_NOT_MEMBER'
   | 'SESSION_REQUIRED'
   | 'SESSION_INTEGRITY_FAILURE'
   | 'RATE_LIMITED'
@@ -29,7 +44,12 @@ const KNOWN_ROOM_ERROR_CODES: readonly RoomErrorCode[] = [
   'ROOM_FULL',
   'ROOM_SELF_JOIN',
   'ROOM_NOT_MEMBER',
+  'ROOM_NOT_HOST',
   'ROOM_CODE_EXHAUSTED',
+  'ROOM_SPECTATE_TOKEN_INVALID',
+  'ROOM_SPECTATE_IS_PARTICIPANT',
+  'ROOM_SPECTATE_FULL',
+  'ROOM_SPECTATE_NOT_MEMBER',
   'SESSION_REQUIRED',
   'SESSION_INTEGRITY_FAILURE',
   'ROOM_MATCH_START_UNAVAILABLE',
@@ -118,6 +138,16 @@ async function parseRoomBody(response: Response): Promise<RoomResponse> {
   return parsed;
 }
 
+/** OLG-305 残り: 観戦者向けレスポンスも同じ8KB上限・fail closedパースを使う。 */
+async function parseSpectatorBody<T>(
+  response: Response,
+  parser: (value: unknown) => T | null,
+): Promise<T> {
+  const parsed = parser(await readBoundedJson(response));
+  if (!parsed) throw new RoomTransportError('ROOM_ACCESS_UNAVAILABLE', response.status);
+  return parsed;
+}
+
 async function post(
   dependencies: RoomTransportDependencies,
   path: string,
@@ -158,6 +188,12 @@ export interface RoomTransport {
   /** OLG-301: 自seatのdeckを渡す。room.state==='starting'になった回はサーバー側がMatchDOを起動する。 */
   markReady(code: string, deck: DeckList): Promise<RoomResponse>;
   roomState(code: string): Promise<RoomResponse>;
+  /** OLG-305: hostだけが観戦用招待token（room codeとは別値）を発行できる。 */
+  issueSpectatorInvite(code: string): Promise<RoomSpectatorInviteResponse>;
+  /** OLG-305: 招待tokenを持つ人だけがread-onlyで観戦参加できる（在籍を登録する）。 */
+  spectate(code: string, spectatorToken: string): Promise<RoomSpectateResponse>;
+  /** OLG-305 残り: 参加済み観戦者がpollingで対戦盤面を取る。対戦未開始ならprojection: null。 */
+  spectateProjection(code: string, spectatorToken: string): Promise<RoomSpectatorProjectionResponse>;
 }
 
 export class BrowserRoomTransport implements RoomTransport {
@@ -189,6 +225,35 @@ export class BrowserRoomTransport implements RoomTransport {
     const response = await get(this.dependencies, `/rooms/${encodeURIComponent(code)}`);
     if (response.status !== 200) throw await classifyErrorResponse(response);
     return parseRoomBody(response);
+  }
+
+  async issueSpectatorInvite(code: string): Promise<RoomSpectatorInviteResponse> {
+    const response = await post(
+      this.dependencies,
+      `/rooms/${encodeURIComponent(code)}/spectator-invite`,
+    );
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    return parseSpectatorBody(response, parseRoomSpectatorInviteResponse);
+  }
+
+  async spectate(code: string, spectatorToken: string): Promise<RoomSpectateResponse> {
+    const response = await post(
+      this.dependencies,
+      `/rooms/${encodeURIComponent(code)}/spectate`,
+      JSON.stringify({ spectatorToken }),
+    );
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    return parseSpectatorBody(response, parseRoomSpectateResponse);
+  }
+
+  async spectateProjection(code: string, spectatorToken: string): Promise<RoomSpectatorProjectionResponse> {
+    const response = await post(
+      this.dependencies,
+      `/rooms/${encodeURIComponent(code)}/spectate/projection`,
+      JSON.stringify({ spectatorToken }),
+    );
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    return parseSpectatorBody(response, parseRoomSpectatorProjectionResponse);
   }
 }
 

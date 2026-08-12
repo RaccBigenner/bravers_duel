@@ -640,6 +640,19 @@
   outline-offset: 3px;
 }
 
+/*
+ * OLG-305 残り: Spectate.tsxは操作パネル(.ob-rail)を持たない盤面だけの画面。
+ * .ob-layoutの2カラムgridを子1つのまま使うと760px超で右側の列(270〜320px)が空いたまま
+ * 残ってしまうため、盤面だけを中央寄せの1カラムへ切り替える(760px以下は既存の縦積みのまま)。
+ */
+.spectate-view .ob-layout {
+  display: block;
+}
+.spectate-view .ob-board {
+  max-width: 900px;
+  margin: 0 auto;
+}
+
 @media (max-width: 760px) {
   .ob-layout {
     display: flex;
@@ -817,6 +830,9 @@
 .room-lobby-status dt { font-weight: 600; }
 .room-lobby-status dd { margin: 0; color: #9aa3c0; }
 .room-lobby-status > div.is-ready dd { color: #71c99c; }
+
+/* タップ領域44px以上（support-form-cardと同じ是正、OLG-305の観戦者招待ボタンにも適用） */
+.room-lobby-card .big-btn.slim { min-height: 44px; }
 
 /* OLG-400: デュエルスペース（NPC/PLAYER共通actor一覧） */
 .duel-space {
@@ -1014,6 +1030,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .quick-match-spinner { animation: none; }
+}
+
 /* ============ OLG-202 Web UI: 初回無償starter選択画面 ============ */
 
 .starter-lead { color: #ccd; font-size: 13px; line-height: 1.6; max-width: 640px; }
@@ -1255,6 +1273,17 @@
   color: #ffd7d2;
   background: rgba(61, 24, 25, .95);
   border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+/* OLG-112: 連携成功の表示。色は既存の「利用可能/成功」緑(#71c99c、room-lobby-status等と同じ)を再利用する。 */
+.identity-link-status-success {
+  color: #d7ffe9;
+  background: rgba(20, 46, 33, .95);
+  border-left: 3px solid #71c99c;
   border-radius: 6px;
   padding: 8px 10px;
   font-size: 12.5px;

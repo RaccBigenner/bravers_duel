@@ -89,7 +89,9 @@ function fakeTicketStore(
     call++;
     return result;
   });
-  return { store: { submitTicket }, submitTicket };
+  const listTickets = vi.fn(async () => []);
+  const updateTicketStatus = vi.fn(async () => ({ state: 'not_found' as const }));
+  return { store: { submitTicket, listTickets, updateTicketStatus }, submitTicket };
 }
 
 function testFlow(

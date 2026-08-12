@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { logEvent } from './telemetry';
 import { decodeSharedLog, type SharedLog } from './shareLog';
 import { excludeForPlayer, rollEnemy } from './randomEnemy';
+import { AccountLink } from './pages/AccountLink';
 import { Battle } from './pages/Battle';
 import { BattleLogPage } from './pages/BattleLog';
 import { DeckBuilder, type CustomDeck } from './pages/DeckBuilder';
@@ -16,9 +17,11 @@ import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
 import { Shop } from './pages/Shop';
+import { Spectate } from './pages/Spectate';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
+import { createBrowserIdentityLinkTransport } from './online/identityLinkTransport';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { StatusBanner } from './online/StatusBanner';
@@ -30,7 +33,7 @@ import { createBrowserDuelSpaceTransport } from './online/duelSpaceTransport';
 import { createBrowserQueueTransport } from './online/queueTransport';
 import { createBrowserStatusTransport } from './online/statusTransport';
 import { createBrowserSupportTicketTransport } from './online/supportTicketTransport';
-import { ROOM_CODE_PATTERN } from '@bravers/protocol';
+import { parseSpectatorToken, ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
   playerDeck: DeckList;
@@ -51,12 +54,14 @@ type View =
   | { name: 'onlineBattle' }
   | { name: 'duelSpace' }
   | { name: 'roomLobby'; initialCode: string | null }
+  | { name: 'spectate'; code: string; spectatorToken: string }
   | { name: 'quickMatch' }
   | { name: 'starterSelect' }
   | { name: 'myDecks' }
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
   | { name: 'shop' }
   | { name: 'support' }
+  | { name: 'accountLink' }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
@@ -79,6 +84,8 @@ export function App() {
   const serviceStatus = useServiceStatus(statusTransportRef.current);
   const supportTransportRef = useRef<ReturnType<typeof createBrowserSupportTicketTransport>>();
   if (!supportTransportRef.current) supportTransportRef.current = createBrowserSupportTicketTransport();
+  const accountLinkTransportRef = useRef<ReturnType<typeof createBrowserIdentityLinkTransport>>();
+  if (!accountLinkTransportRef.current) accountLinkTransportRef.current = createBrowserIdentityLinkTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -134,6 +141,29 @@ export function App() {
     }
   }, []);
 
+  // OLG-305 残り: 観戦招待URL（#spectate=CODE&token=...）で開かれたら観戦画面へ（room codeとは
+  // 別のtokenを検証してから遷移する。どちらか不正なら通常の招待URLと同様に無視してホームのまま）。
+  useEffect(() => {
+    if (!location.hash.startsWith('#spectate=')) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const code = params.get('spectate')?.toUpperCase() ?? null;
+    const spectatorToken = parseSpectatorToken(params.get('token'));
+    if (code && ROOM_CODE_PATTERN.test(code) && spectatorToken) {
+      history.replaceState(null, '', location.pathname + location.search);
+      setView({ name: 'spectate', code, spectatorToken });
+    }
+  }, []);
+
+  // OLG-112: identityLinkController.tsのcallbackはtoken等を載せずapp origin（＝この画面）へ
+  // `?identityLink=success|error&...`付きで302 redirectする。そのqueryが付いていたら
+  // 連携済み/失敗の表示ができるAccountLink画面へ自動で遷移する（query自体の解釈・表示は
+  // AccountLink.tsx側が担う。ここではqueryが付いているかどうかだけを見る）。
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has('identityLink')) {
+      setView({ name: 'accountLink' });
+    }
+  }, []);
+
   const content = (() => {
     switch (view.name) {
       case 'home':
@@ -148,6 +178,7 @@ export function App() {
             onMyDecks={() => setView({ name: 'myDecks' })}
             onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
+            onAccountLink={() => setView({ name: 'accountLink' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
@@ -246,6 +277,7 @@ export function App() {
               onDuelSpace={() => setView({ name: 'duelSpace' })}
               onQuickMatch={() => setView({ name: 'quickMatch' })}
               onSupport={() => setView({ name: 'support' })}
+            onAccountLink={() => setView({ name: 'accountLink' })}
               recovery={recoveryBanner}
               disabledFeatures={serviceStatus.disabledFeatures}
             />
@@ -292,6 +324,16 @@ export function App() {
             onExit={() => setView({ name: 'home' })}
           />
         );
+      case 'spectate':
+        return (
+          <Spectate
+            transport={roomTransportRef.current}
+            code={view.code}
+            spectatorToken={view.spectatorToken}
+            locale={onlineLocale}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
       case 'duelSpace':
         return (
           <DuelSpace
@@ -322,6 +364,13 @@ export function App() {
           <SupportForm
             transport={supportTransportRef.current}
             onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'accountLink':
+        return (
+          <AccountLink
+            transport={accountLinkTransportRef.current}
+            onBack={() => setView({ name: 'home' })}
           />
         );
     }

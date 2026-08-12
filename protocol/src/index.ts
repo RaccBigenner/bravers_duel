@@ -2176,6 +2176,40 @@ export function parseRoomSpectateResponse(value: unknown): RoomSpectateResponse 
 }
 
 /**
+ * OLG-305 残り: MatchDO側spectator配信。room段階の在籍確認(RoomSpectateResponse)とは別に、
+ * 対戦が始まった後の盤面スナップショットをpollingで取得する。
+ * projection: nullは対戦がまだ始まっていない(room.state !== 'starting'相当)ことを表す
+ * — hostReady/guestReadyと同様、観戦者には「始まっていない」以上の room 内部状態は渡さない。
+ */
+export interface RoomSpectatorProjectionResponse {
+  type: 'roomSpectatorProjection';
+  projection: MatchSpectatorProjection | null;
+}
+
+const ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS = ['type', 'projection'] as const;
+
+export function parseRoomSpectatorProjectionResponse(
+  value: unknown,
+): RoomSpectatorProjectionResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS,
+      ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS,
+    ) ||
+    value.type !== 'roomSpectatorProjection'
+  ) {
+    return null;
+  }
+  if (value.projection === null) {
+    return { type: 'roomSpectatorProjection', projection: null };
+  }
+  const projection = parseMatchSpectatorProjection(value.projection);
+  return projection ? { type: 'roomSpectatorProjection', projection } : null;
+}
+
+/**
  * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
  * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
  * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
@@ -2693,4 +2727,190 @@ export function parseSupportTicketResponse(value: unknown): SupportTicketRespons
     return null;
   }
   return { type: 'supportTicket', receiptId: value.receiptId, kind: value.kind as SupportTicketKind };
+}
+
+/**
+ * OLG-406 残り: 管理画面キュー分離（設計3.5「プレイヤー通報とは別キューにし、管理画面で状態と
+ * 対応履歴を管理する」）。一覧・状態遷移の入出力DTOをここに置き、DB問い合わせ自体は
+ * `server/src/support/supportTicketStore.ts`に残す(送信側と同じ役割分担)。認証は
+ * `serviceStatusAccessController.ts`と同じ固定bearer token方式(`SUPPORT_TICKET_ADMIN_TOKEN`)。
+ */
+export const SUPPORT_TICKET_STATUSES = ['open', 'in_progress', 'resolved', 'closed'] as const;
+export type SupportTicketStatus = (typeof SUPPORT_TICKET_STATUSES)[number];
+
+export const SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT = 50;
+export const SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX = 100;
+
+export interface SupportTicketAdminSummary {
+  ticketId: string;
+  receiptId: string;
+  category: SupportTicketCategory;
+  kind: SupportTicketKind;
+  status: SupportTicketStatus;
+  body: string;
+  submittedAtEpochMs: number;
+}
+
+export interface SupportTicketAdminListResponse {
+  type: 'supportTicketAdminList';
+  tickets: readonly SupportTicketAdminSummary[];
+}
+
+const SUPPORT_TICKET_ADMIN_SUMMARY_KEYS = [
+  'ticketId',
+  'receiptId',
+  'category',
+  'kind',
+  'status',
+  'body',
+  'submittedAtEpochMs',
+] as const;
+
+function parseSupportTicketAdminSummary(value: unknown): SupportTicketAdminSummary | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_TICKET_ADMIN_SUMMARY_KEYS, SUPPORT_TICKET_ADMIN_SUMMARY_KEYS) ||
+    typeof value.ticketId !== 'string' ||
+    value.ticketId.length < 1 ||
+    !isValidSupportReceiptIdFormat(value.receiptId) ||
+    typeof value.category !== 'string' ||
+    !(SUPPORT_TICKET_CATEGORIES as readonly string[]).includes(value.category) ||
+    typeof value.kind !== 'string' ||
+    !(SUPPORT_TICKET_KINDS as readonly string[]).includes(value.kind) ||
+    typeof value.status !== 'string' ||
+    !(SUPPORT_TICKET_STATUSES as readonly string[]).includes(value.status) ||
+    typeof value.body !== 'string' ||
+    value.body.length < SUPPORT_TICKET_BODY_MIN_LENGTH ||
+    value.body.length > SUPPORT_TICKET_BODY_MAX_LENGTH ||
+    !nonNegativeSafeInteger(value.submittedAtEpochMs)
+  ) {
+    return null;
+  }
+  return {
+    ticketId: value.ticketId,
+    receiptId: value.receiptId,
+    category: value.category as SupportTicketCategory,
+    kind: value.kind as SupportTicketKind,
+    status: value.status as SupportTicketStatus,
+    body: value.body,
+    submittedAtEpochMs: value.submittedAtEpochMs,
+  };
+}
+
+const SUPPORT_TICKET_ADMIN_LIST_RESPONSE_KEYS = ['type', 'tickets'] as const;
+
+export function parseSupportTicketAdminListResponse(
+  value: unknown,
+): SupportTicketAdminListResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      SUPPORT_TICKET_ADMIN_LIST_RESPONSE_KEYS,
+      SUPPORT_TICKET_ADMIN_LIST_RESPONSE_KEYS,
+    ) ||
+    value.type !== 'supportTicketAdminList' ||
+    !Array.isArray(value.tickets)
+  ) {
+    return null;
+  }
+  const tickets: SupportTicketAdminSummary[] = [];
+  for (const raw of value.tickets) {
+    const parsed = parseSupportTicketAdminSummary(raw);
+    if (!parsed) return null;
+    tickets.push(parsed);
+  }
+  return { type: 'supportTicketAdminList', tickets };
+}
+
+/**
+ * 一覧のfilter/pagination入力（POST本文で受け取る）。
+ * `authRequest.ts`の`requestTarget`はsame-origin fetch metadata検査の一部としてquery string自体を
+ * 拒否する（同一originでも`?`が付いたURLは弾く）ため、一覧もGET+query paramsではなく他の書き込み系
+ * と同じPOST JSON bodyに揃える。
+ */
+export interface SupportTicketAdminListInput {
+  status: SupportTicketStatus | null;
+  before: string | null;
+  limit: number | null;
+}
+
+const SUPPORT_TICKET_ADMIN_LIST_INPUT_KEYS = ['status', 'before', 'limit'] as const;
+
+export interface SupportTicketAdminListQuery {
+  status: SupportTicketStatus | null;
+  beforeEpochMs: number | null;
+  limit: number;
+}
+
+export function parseSupportTicketAdminListInput(value: unknown): SupportTicketAdminListQuery | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_TICKET_ADMIN_LIST_INPUT_KEYS, SUPPORT_TICKET_ADMIN_LIST_INPUT_KEYS)
+  ) {
+    return null;
+  }
+  let status: SupportTicketStatus | null = null;
+  if (value.status !== null) {
+    if (
+      typeof value.status !== 'string' ||
+      !(SUPPORT_TICKET_STATUSES as readonly string[]).includes(value.status)
+    ) {
+      return null;
+    }
+    status = value.status as SupportTicketStatus;
+  }
+  let beforeEpochMs: number | null = null;
+  if (value.before !== null) {
+    if (typeof value.before !== 'string') return null;
+    const parsed = Date.parse(value.before);
+    if (!Number.isFinite(parsed)) return null;
+    beforeEpochMs = parsed;
+  }
+  let limit = SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT;
+  if (value.limit !== null) {
+    if (!Number.isSafeInteger(value.limit) || (value.limit as number) < 1) return null;
+    limit = value.limit as number;
+  }
+  return { status, beforeEpochMs, limit: Math.min(limit, SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX) };
+}
+
+const TICKET_ID_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MAX_SUPPORT_TICKET_ADMIN_NOTE_LENGTH = 500;
+
+/** 状態遷移の入力（POST本文）。open/in_progress/resolved/closedの間は自由に遷移できる。
+ * `note`は対応履歴(support_audit)へ残す任意メモ。 */
+export interface SupportTicketAdminStatusUpdateInput {
+  ticketId: string;
+  status: SupportTicketStatus;
+  note: string | null;
+}
+
+const SUPPORT_TICKET_ADMIN_STATUS_UPDATE_KEYS = ['ticketId', 'status', 'note'] as const;
+
+export function parseSupportTicketAdminStatusUpdateInput(
+  value: unknown,
+): SupportTicketAdminStatusUpdateInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      SUPPORT_TICKET_ADMIN_STATUS_UPDATE_KEYS,
+      SUPPORT_TICKET_ADMIN_STATUS_UPDATE_KEYS,
+    ) ||
+    typeof value.ticketId !== 'string' ||
+    !TICKET_ID_UUID_PATTERN.test(value.ticketId) ||
+    typeof value.status !== 'string' ||
+    !(SUPPORT_TICKET_STATUSES as readonly string[]).includes(value.status) ||
+    (value.note !== null &&
+      (typeof value.note !== 'string' || value.note.length > MAX_SUPPORT_TICKET_ADMIN_NOTE_LENGTH))
+  ) {
+    return null;
+  }
+  return {
+    ticketId: value.ticketId,
+    status: value.status as SupportTicketStatus,
+    note: value.note as string | null,
+  };
 }

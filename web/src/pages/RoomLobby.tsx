@@ -18,7 +18,12 @@ const ERROR_MESSAGES: Record<RoomErrorCode, string> = {
   ROOM_FULL: 'このルームはすでに2人揃っています。',
   ROOM_SELF_JOIN: '自分が作ったルームには参加できません。相手にコードを伝えてください。',
   ROOM_NOT_MEMBER: 'このルームのメンバーではありません。',
+  ROOM_NOT_HOST: 'ホストだけが観戦者を招待できます。',
   ROOM_CODE_EXHAUSTED: '混雑しています。少し待ってからもう一度お試しください。',
+  ROOM_SPECTATE_TOKEN_INVALID: '観戦用の招待URLが無効です。',
+  ROOM_SPECTATE_IS_PARTICIPANT: '対戦者本人はこの試合を観戦できません。',
+  ROOM_SPECTATE_FULL: 'この試合の観戦者はすでに定員（20人）に達しています。',
+  ROOM_SPECTATE_NOT_MEMBER: '観戦の参加登録が必要です。',
   SESSION_REQUIRED: 'セッションの期限が切れました。ホームに戻ってやり直してください。',
   SESSION_INTEGRITY_FAILURE: '通信の検証に失敗しました。もう一度お試しください。',
   RATE_LIMITED: '短時間に操作しすぎました。少し待ってからもう一度お試しください。',
@@ -35,6 +40,13 @@ function messageFor(error: unknown): string {
 function inviteUrl(code: string): string {
   const url = new URL(location.href);
   url.hash = `room=${code}`;
+  return url.toString();
+}
+
+/** OLG-305: 招待URLとは別に、観戦用token付きのURL(#spectate=CODE&token=...)を組む。 */
+function spectateInviteUrl(code: string, spectatorToken: string): string {
+  const url = new URL(location.href);
+  url.hash = `spectate=${code}&token=${spectatorToken}`;
   return url.toString();
 }
 
@@ -66,6 +78,10 @@ export function RoomLobby({
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const readyNotified = useRef(false);
+  // OLG-305: hostだけが押せる「観戦者を招待」ボタンの状態。roomのstate(create/join/ready)とは独立。
+  const [spectatorInviteBusy, setSpectatorInviteBusy] = useState(false);
+  const [spectatorInviteError, setSpectatorInviteError] = useState<string | null>(null);
+  const [spectatorInviteCopied, setSpectatorInviteCopied] = useState(false);
 
   useEffect(() => {
     if (!state || state.room.state === 'starting') return;
@@ -142,12 +158,35 @@ export function RoomLobby({
     );
   };
 
+  /** OLG-305: 観戦用招待token(room codeとは別値)を発行し、その招待URLをクリップボードへコピーする。 */
+  const inviteSpectator = () => {
+    if (!state) return;
+    setSpectatorInviteError(null);
+    setSpectatorInviteCopied(false);
+    setSpectatorInviteBusy(true);
+    transport.issueSpectatorInvite(state.code).then(
+      (response) => {
+        setSpectatorInviteBusy(false);
+        void navigator.clipboard
+          ?.writeText(spectateInviteUrl(response.code, response.spectatorToken))
+          .then(() => setSpectatorInviteCopied(true));
+      },
+      (inviteError) => {
+        setSpectatorInviteBusy(false);
+        setSpectatorInviteError(messageFor(inviteError));
+      },
+    );
+  };
+
   const backToChoice = () => {
     setState(null);
     setGone(false);
     setError(null);
     setJoinCode('');
     readyNotified.current = false;
+    setSpectatorInviteBusy(false);
+    setSpectatorInviteError(null);
+    setSpectatorInviteCopied(false);
   };
 
   if (gone) {
@@ -224,6 +263,20 @@ export function RoomLobby({
             >
               招待URLをコピー
             </button>
+            {viewerSeat === 'host' && (
+              <button
+                className="big-btn secondary slim"
+                onClick={inviteSpectator}
+                disabled={spectatorInviteBusy}
+              >
+                {spectatorInviteBusy
+                  ? '発行中…'
+                  : spectatorInviteCopied
+                    ? '観戦URLをコピーしました'
+                    : '観戦者を招待（URLをコピー）'}
+              </button>
+            )}
+            {spectatorInviteError && <p className="room-lobby-error" role="alert">{spectatorInviteError}</p>}
             {error && <p className="room-lobby-error" role="alert">{error}</p>}
             <dl className="room-lobby-status">
               <div className={selfReady ? 'is-ready' : undefined}>

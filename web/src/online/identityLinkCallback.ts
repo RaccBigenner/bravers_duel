@@ -86,6 +86,16 @@ export type IdentityLinkCallbackErrorCode =
   /** query自体が壊れている・serverが把握していないcodeなど、想定外を一括して倒す先。 */
   | 'UNKNOWN';
 
+/**
+ * `identityLinkMessages.ts`が全パターンの文言を持っているかテストで走査するための一覧。
+ * `KNOWN_ERROR_CODES`と`IdentityLinkCallbackErrorCode`型の内容を実行時にも参照できるようexportする
+ * （型はコンパイル時にしか存在しないため、テストで「全部埋まっているか」を確認するには値が要る）。
+ */
+export const IDENTITY_LINK_CALLBACK_ERROR_CODES: readonly IdentityLinkCallbackErrorCode[] = [
+  ...(KNOWN_ERROR_CODES as ReadonlySet<IdentityLinkCallbackErrorCode>),
+  'UNKNOWN',
+];
+
 export type IdentityLinkCallbackStatus =
   /** callback由来のqueryが無い＝いつもの画面表示（linking操作をしていない）。 */
   | { readonly kind: 'none' }

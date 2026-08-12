@@ -4,6 +4,10 @@ name: Deploy to development (dev-play.racc.games)
 # 資源作成後、GitHub Environment "development" にCLOUDFLARE_API_TOKEN /
 # CLOUDFLARE_ACCOUNT_IDを設定してから使う。手順はdocs/OLG-103_DEVELOPMENT_ENVIRONMENT.md参照。
 # pushトリガーへの昇格（main反映のたび自動deploy）はOLG-104/128完了後に検討する。
+#
+# OLG-105: ここでビルドしたweb/distをGitHub Actions artifactとしてもアップロードする。
+# staging/productionへはこのartifactをpromote.ymlが再ビルドせずそのまま昇格させる
+# （development検証時と違うbuildをstaging/productionへ出す事故を防ぐ）。
 on:
   workflow_dispatch: {}
 
@@ -37,3 +41,10 @@ jobs:
         run: npm run smoke:development
         env:
           DEV_PLAY_ORIGIN: https://dev-play.racc.games
+      - name: web/distをOLG-105昇格用artifactとして保存
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-${{ github.sha }}
+          path: web/dist
+          retention-days: 30
+          if-no-files-found: error

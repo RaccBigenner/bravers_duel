@@ -70,6 +70,12 @@ import {
   isValidSupportReceiptIdFormat,
   parseSupportTicketResponse,
   validateSupportTicketSubmission,
+  SUPPORT_TICKET_STATUSES,
+  SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT,
+  SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX,
+  parseSupportTicketAdminListResponse,
+  parseSupportTicketAdminListInput,
+  parseSupportTicketAdminStatusUpdateInput,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1384,6 +1390,91 @@ describe('@bravers/protocol scaffold', () => {
       { ...response, kind: 'urgent' },
     ]) {
       expect(parseSupportTicketResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  const ADMIN_TICKET = {
+    ticketId: 'ticket-1',
+    receiptId: 'SUP-20260811-000001',
+    category: 'bug',
+    kind: 'response_required',
+    status: 'open',
+    body: 'ログインできません',
+    submittedAtEpochMs: 1_723_000_000_000,
+  } as const;
+
+  it('OLG-406残り parseSupportTicketAdminListResponse: 一覧DTOを検査する', () => {
+    const response = { type: 'supportTicketAdminList', tickets: [ADMIN_TICKET] } as const;
+    expect(parseSupportTicketAdminListResponse(response)).toEqual(response);
+    expect(parseSupportTicketAdminListResponse({ type: 'supportTicketAdminList', tickets: [] })).toEqual({
+      type: 'supportTicketAdminList',
+      tickets: [],
+    });
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'supportTicket' },
+      { ...response, tickets: 'not-an-array' },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, status: 'archived' }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, category: 'unknown' }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, submittedAtEpochMs: -1 }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, extra: true }] },
+    ]) {
+      expect(parseSupportTicketAdminListResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketAdminListInput: filter省略時はdefault limitを補い、上限を丸める', () => {
+    expect(parseSupportTicketAdminListInput({ status: null, before: null, limit: null })).toEqual({
+      status: null,
+      beforeEpochMs: null,
+      limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT,
+    });
+    expect(
+      parseSupportTicketAdminListInput({
+        status: 'open',
+        before: '2026-08-11T12:00:00Z',
+        limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX + 50,
+      }),
+    ).toEqual({
+      status: 'open',
+      beforeEpochMs: Date.parse('2026-08-11T12:00:00Z'),
+      limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX,
+    });
+    for (const invalid of [
+      { status: 'archived', before: null, limit: null },
+      { status: null, before: 'not-a-date', limit: null },
+      { status: null, before: null, limit: 0 },
+      { status: null, before: null, limit: 1.5 },
+      { status: null, before: null }, // limitキー欠落
+      { status: null, before: null, limit: null, extra: true },
+    ]) {
+      expect(parseSupportTicketAdminListInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketAdminStatusUpdateInput: ticketId/status/noteの形を検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    for (const status of SUPPORT_TICKET_STATUSES) {
+      expect(parseSupportTicketAdminStatusUpdateInput({ ticketId, status, note: null })).toEqual({
+        ticketId,
+        status,
+        note: null,
+      });
+    }
+    expect(parseSupportTicketAdminStatusUpdateInput({ ticketId, status: 'open', note: '対応中' })).toEqual({
+      ticketId,
+      status: 'open',
+      note: '対応中',
+    });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid', status: 'open', note: null },
+      { ticketId, status: 'archived', note: null },
+      { ticketId, status: 'open', note: 'x'.repeat(501) },
+      { ticketId, status: 'open', note: 42 },
+      { ticketId, status: 'open' }, // noteキー欠落
+      { ticketId, status: 'open', note: null, extra: true },
+    ]) {
+      expect(parseSupportTicketAdminStatusUpdateInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });
