@@ -20,6 +20,9 @@ import type {
 const ORIGIN = 'http://127.0.0.1:8787';
 const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
 const SESSION_ID = '44444444-5555-4666-8777-888888888888';
+/** OLG-402残り: /queue/joinのbody検査用。中身の合法性はMatchDO側の責務なので形だけ。 */
+const DUMMY_DECK = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
+const JOIN_BODY = JSON.stringify({ deck: DUMMY_DECK });
 
 const opaqueToken = (byte: number) =>
   generateOpaqueToken((bytes) => {
@@ -80,6 +83,12 @@ const MATCHED_RESULT: QueueJoinResult = {
   matchId: 'pvp-11111111-2222-4333-8444-555555555555',
   seed: 42,
   seat: 'second',
+  battleStart: {
+    player1: { accountId: 'aaaaaaaa-1111-4111-8111-111111111111', sessionId: 'bbbbbbbb-1111-4111-8111-111111111111', sessionVersion: 1 },
+    player2: { accountId: ACCOUNT_ID, sessionId: SESSION_ID, sessionVersion: 3 },
+    seed: 42,
+    decks: { player1: DUMMY_DECK, player2: DUMMY_DECK },
+  },
 };
 
 function testFlow(
@@ -93,7 +102,16 @@ function testFlow(
   const status = vi.fn(async (): Promise<QueueStatusResult> => statusResult);
   const port = { join, cancel, status } as unknown as QueueCoordinatorPort;
   const queueStub = vi.fn((_bindings: QueueAccessBindings) => port);
-  const dependencies = { createStore, queueStub } satisfies QueueAccessDependencies;
+  // OLG-402残り: joinがbattleStartを返した時だけこのコントローラが呼ぶ。既定は成功。
+  const startPvpBattle = vi.fn(
+    async (): Promise<
+      { state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }
+    > => ({ state: 'ready', created: true }),
+  );
+  const matchStub = vi.fn((_bindings: QueueAccessBindings, _matchId: string) => ({
+    startPvpBattle,
+  }));
+  const dependencies = { createStore, queueStub, matchStub } satisfies QueueAccessDependencies;
 
   return {
     handle: createQueueAccessRequestHandler(dependencies),
@@ -102,6 +120,8 @@ function testFlow(
     cancel,
     status,
     queueStub,
+    matchStub,
+    startPvpBattle,
   };
 }
 
@@ -173,16 +193,41 @@ describe('OLG-402 queue access controller', () => {
     );
     expect(wrongOrigin?.status).toBe(403);
 
-    const noSession = await flow.handle(req({ path: '/queue/join' }), localBindings());
+    const noSession = await flow.handle(
+      req({ path: '/queue/join', body: JOIN_BODY }),
+      localBindings(),
+    );
     expect(noSession?.status).toBe(401);
     expectPrivateNoStore(noSession);
+    expect(flow.join).not.toHaveBeenCalled();
+  });
+
+  it('POST /queue/joinはdeckを必須とし、無い/形が違えば400を返す', async () => {
+    const flow = testFlow();
+    const noBody = await flow.handle(
+      req({ path: '/queue/join', cookie: SESSION_COOKIE }),
+      localBindings(),
+    );
+    expect(noBody?.status).toBe(400);
+    expect(await noBody?.json()).toEqual({ error: 'AUTH_BODY_INVALID' });
+    expect(flow.join).not.toHaveBeenCalled();
+
+    const badShape = await flow.handle(
+      req({
+        path: '/queue/join',
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ deck: { characterIds: ['c1'] } }),
+      }),
+      localBindings(),
+    );
+    expect(badShape?.status).toBe(400);
     expect(flow.join).not.toHaveBeenCalled();
   });
 
   it('POST /queue/joinは待機中ならstate:waitingを返す', async () => {
     const flow = testFlow();
     const response = await flow.handle(
-      req({ path: '/queue/join', cookie: SESSION_COOKIE }),
+      req({ path: '/queue/join', cookie: SESSION_COOKIE, body: JOIN_BODY }),
       localBindings(),
     );
     expect(response?.status).toBe(200);
@@ -197,13 +242,16 @@ describe('OLG-402 queue access controller', () => {
       accountId: ACCOUNT_ID,
       sessionId: SESSION_ID,
       sessionVersion: 3,
+      deck: DUMMY_DECK,
     });
+    // 待機中(battleStartが無い)ならMatchDOは呼ばない。
+    expect(flow.matchStub).not.toHaveBeenCalled();
   });
 
-  it('POST /queue/joinは組まれていればmatchId/seatを返す', async () => {
+  it('POST /queue/joinは組まれていればmatchId/seatを返し、MatchDO.startPvpBattleをrated:trueで呼ぶ', async () => {
     const flow = testFlow(fakeStore(), MATCHED_RESULT);
     const response = await flow.handle(
-      req({ path: '/queue/join', cookie: SESSION_COOKIE }),
+      req({ path: '/queue/join', cookie: SESSION_COOKIE, body: JOIN_BODY }),
       localBindings(),
     );
     expect(response?.status).toBe(200);
@@ -213,6 +261,26 @@ describe('OLG-402 queue access controller', () => {
       matchId: MATCHED_RESULT.state === 'matched' ? MATCHED_RESULT.matchId : null,
       seat: 'second',
     });
+    if (MATCHED_RESULT.state !== 'matched') throw new Error('Expected matched');
+    expect(flow.matchStub).toHaveBeenCalledWith(expect.anything(), MATCHED_RESULT.matchId);
+    expect(flow.startPvpBattle).toHaveBeenCalledWith({
+      player1: MATCHED_RESULT.battleStart.player1,
+      player2: MATCHED_RESULT.battleStart.player2,
+      seed: MATCHED_RESULT.battleStart.seed,
+      decks: [MATCHED_RESULT.battleStart.decks.player1, MATCHED_RESULT.battleStart.decks.player2],
+      rated: true,
+    });
+  });
+
+  it('OLG-402残り: MatchDO.startPvpBattleが失敗したらqueue自体は組めていても503を返す(再送で回復)', async () => {
+    const flow = testFlow(fakeStore(), MATCHED_RESULT);
+    flow.startPvpBattle.mockResolvedValue({ state: 'unavailable' });
+    const response = await flow.handle(
+      req({ path: '/queue/join', cookie: SESSION_COOKIE, body: JOIN_BODY }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(503);
+    expect(await response?.json()).toEqual({ error: 'QUEUE_MATCH_START_UNAVAILABLE' });
   });
 
   it('POST /queue/cancelは成功時に204を返す', async () => {

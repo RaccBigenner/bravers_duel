@@ -1,10 +1,13 @@
 import { parseQueueResponse, parseQueueStatusResponse, type QueueResponse, type QueueStatusResponse } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from './matchTransport';
 
 /**
  * OLG-402/OLG-403由来のqueue API（クイック対戦の待ち行列、G4）向けクライアント。
  * `roomTransport.ts`/`duelSpaceTransport.ts`と同じ形（same-origin限定・bounded read・
  * fail closed）に揃える。
+ *
+ * OLG-402残り: `join`は自分のdeckを送る（`roomTransport.ts`の`markReady`と同じ形）。
  */
 const MAX_QUEUE_RESPONSE_BYTES = 4 * 1024;
 
@@ -100,7 +103,11 @@ async function classifyErrorResponse(response: Response): Promise<QueueTransport
   return new QueueTransportError('QUEUE_ACCESS_UNAVAILABLE', response.status);
 }
 
-async function post(dependencies: QueueTransportDependencies, path: string): Promise<Response> {
+async function post(
+  dependencies: QueueTransportDependencies,
+  path: string,
+  body: string = '{}',
+): Promise<Response> {
   try {
     return await dependencies.fetch(path, {
       method: 'POST',
@@ -108,7 +115,7 @@ async function post(dependencies: QueueTransportDependencies, path: string): Pro
       credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'error',
-      body: '{}',
+      body,
     });
   } catch {
     throw new QueueTransportError('NETWORK');
@@ -117,8 +124,11 @@ async function post(dependencies: QueueTransportDependencies, path: string): Pro
 
 /** QuickMatch画面が受け取る最小面。testはこれを実装したfakeを渡す。 */
 export interface QueueTransport {
-  /** 参加・heartbeat兼用。呼ぶたびに他の待機者との組み合わせを試みる。 */
-  join(): Promise<QueueResponse>;
+  /**
+   * 参加・heartbeat兼用。自分のdeckを渡す（`roomTransport.ts`のmarkReadyと同じ形）。
+   * 呼ぶたびに他の待機者との組み合わせを試みる。
+   */
+  join(deck: DeckList): Promise<QueueResponse>;
   /** 待機列から抜ける（既に組まれた後は対象外）。 */
   cancel(): Promise<void>;
   /** OLG-403: 参加前の「待機者なし/相手が待機中」。名前・レート・人数は含まない。 */
@@ -128,8 +138,8 @@ export interface QueueTransport {
 export class BrowserQueueTransport implements QueueTransport {
   constructor(private readonly dependencies: QueueTransportDependencies) {}
 
-  async join(): Promise<QueueResponse> {
-    const response = await post(this.dependencies, '/queue/join');
+  async join(deck: DeckList): Promise<QueueResponse> {
+    const response = await post(this.dependencies, '/queue/join', JSON.stringify({ deck }));
     if (response.status !== 200) throw await classifyErrorResponse(response);
     const parsed = parseQueueResponse(await readBoundedJson(response));
     if (!parsed) throw new QueueTransportError('QUEUE_ACCESS_UNAVAILABLE', response.status);

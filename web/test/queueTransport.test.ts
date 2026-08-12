@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { DeckList } from '@bravers/engine';
 import {
   BrowserQueueTransport,
   QueueTransportError,
 } from '../src/online/queueTransport';
 import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from '../src/online/matchTransport';
+
+const DECK: DeckList = { characterIds: ['c1'], cardIds: Array(40).fill('s1') };
 
 function queueBody(
   overrides: Partial<{ state: string; matchId: string | null; seat: string | null }> = {},
@@ -32,11 +35,15 @@ describe('OLG-402: queueTransport', () => {
         return jsonResponse(queueBody());
       },
     });
-    const result = await transport.join();
+    const result = await transport.join(DECK);
     expect(result.state).toBe('waiting');
     expect(calls).toHaveLength(1);
     expect(calls[0]?.input).toBe('/queue/join');
-    expect(calls[0]?.init).toMatchObject({ method: 'POST', body: '{}', credentials: 'same-origin' });
+    expect(calls[0]?.init).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ deck: DECK }),
+      credentials: 'same-origin',
+    });
     expect(new Headers(calls[0]?.init.headers).get(ONLINE_CLIENT_HEADER)).toBe(ONLINE_CLIENT_HEADER_VALUE);
   });
 
@@ -51,7 +58,7 @@ describe('OLG-402: queueTransport', () => {
           }),
         ),
     });
-    const result = await transport.join();
+    const result = await transport.join(DECK);
     expect(result).toEqual({
       type: 'queue',
       state: 'matched',
@@ -77,7 +84,7 @@ describe('OLG-402: queueTransport', () => {
     const transport = new BrowserQueueTransport({
       fetch: async () => jsonResponse({ error: 'SESSION_REQUIRED' }, 401),
     });
-    await expect(transport.join()).rejects.toMatchObject({
+    await expect(transport.join(DECK)).rejects.toMatchObject({
       code: 'SESSION_REQUIRED',
       status: 401,
     });
@@ -87,7 +94,7 @@ describe('OLG-402: queueTransport', () => {
     const transport = new BrowserQueueTransport({
       fetch: async () => new Response('{}', { status: 429, headers: { 'Retry-After': '2' } }),
     });
-    await expect(transport.join()).rejects.toMatchObject({
+    await expect(transport.join(DECK)).rejects.toMatchObject({
       code: 'RATE_LIMITED',
       status: 429,
       retryAfterMs: 2_000,
@@ -98,14 +105,14 @@ describe('OLG-402: queueTransport', () => {
     const unknownCode = new BrowserQueueTransport({
       fetch: async () => jsonResponse({ error: 'SOMETHING_NEW' }, 500),
     });
-    await expect(unknownCode.join()).rejects.toMatchObject({
+    await expect(unknownCode.join(DECK)).rejects.toMatchObject({
       code: 'QUEUE_ACCESS_UNAVAILABLE',
     });
 
     const malformed200 = new BrowserQueueTransport({
       fetch: async () => jsonResponse({ type: 'queue', state: 'matched', matchId: null, seat: null }),
     });
-    await expect(malformed200.join()).rejects.toMatchObject({
+    await expect(malformed200.join(DECK)).rejects.toMatchObject({
       code: 'QUEUE_ACCESS_UNAVAILABLE',
     });
   });
@@ -114,8 +121,8 @@ describe('OLG-402: queueTransport', () => {
     const transport = new BrowserQueueTransport({
       fetch: async () => { throw new TypeError('network down'); },
     });
-    await expect(transport.join()).rejects.toBeInstanceOf(QueueTransportError);
-    await expect(transport.join()).rejects.toMatchObject({ code: 'NETWORK' });
+    await expect(transport.join(DECK)).rejects.toBeInstanceOf(QueueTransportError);
+    await expect(transport.join(DECK)).rejects.toMatchObject({ code: 'NETWORK' });
   });
 
   it('statusはsame-origin POST /queue/statusを送りpresenceへ解釈する', async () => {
