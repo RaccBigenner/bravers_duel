@@ -2535,11 +2535,11 @@ export function isValidReportReceiptIdFormat(receiptId: unknown): receiptId is s
 /**
  * OLG-502: 通報の送信リクエスト。設計§3.4「メッセージ長押し/メニューから1操作で通報」
  * 「対象メッセージ、前後の文脈、CH、時刻、送信者、通報者を証跡として固定」のうち、
- * client側が送信時点で持てる分（対象メッセージ・CH・分類）だけをここでは定義する。
- * 前後の文脈は別増分でこの型に追加する。時刻・送信者・通報者はDB/認証側が確定するため
- * request側には含めない（`server/src/moderation/reportEvidenceSnapshot.ts`の
- * `BuildReportEvidenceSnapshotInput`参照。targetMessage/channel/categoryはそちらと
- * 同じ意味・同じ値を指すが、そちらは証跡を固定した後の形、こちらは送信前の生の入力）。
+ * client側が送信時点で持てる分（対象メッセージ・前後の文脈・CH・分類）をここで定義する。
+ * 時刻・送信者・通報者はDB/認証側が確定するため request側には含めない
+ * （`server/src/moderation/reportEvidenceSnapshot.ts`の`BuildReportEvidenceSnapshotInput`参照。
+ * targetMessage/contextBefore/contextAfter/channel/categoryはそちらと同じ意味・同じ値を指すが、
+ * そちらは証跡を固定した後の形、こちらは送信前の生の入力）。
  * `parseServiceStatusUpdateInput`と同じく、requestは`type`を持たない入力形にする
  * （responseと違い複数種別を1つの受信口で捌く必要が無いため）。
  */
@@ -2560,13 +2560,49 @@ function validReportSubmissionTargetMessage(value: unknown): value is ReportSubm
   );
 }
 
+/**
+ * OLG-502: 通報証跡の前後文脈に使う上限。片側の件数と本文の文字数。
+ * client送信時のリクエスト検査(このファイルの`validReportSubmissionContextMessages`)と
+ * server側の証跡固定(`server/src/moderation/reportEvidenceSnapshot.ts`)の両方で同じ値を
+ * 使う必要があるため、両者から参照できる共有パッケージのprotocolに定義を置く
+ * （値がずれるとclient/serverのどちらか一方だけ緩い検査になってしまう）。
+ * 本文の上限はdesign 3.4のCH投稿自体の上限（「1投稿120文字まで」）と同じにしてある。
+ */
+export const MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES = 10;
+export const MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH = 120;
+
+/** 前後文脈1件ずつが正しい形で、片側の件数・本文の文字数が上限を超えていないか判定する。 */
+function validReportSubmissionContextMessages(
+  value: unknown,
+): value is readonly ReportSubmissionTargetMessage[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES &&
+    value.every(
+      (message) =>
+        validReportSubmissionTargetMessage(message) &&
+        message.body.length <= MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
+    )
+  );
+}
+
 export interface ReportSubmissionInput {
   readonly channel: string;
   readonly category: CommunityReportCategory;
   readonly targetMessage: ReportSubmissionTargetMessage;
+  /** 対象メッセージより前の文脈。古い→新しい順（対象の直前で終わる）を想定。 */
+  readonly contextBefore: readonly ReportSubmissionTargetMessage[];
+  /** 対象メッセージより後の文脈。対象の直後から始まる順を想定。 */
+  readonly contextAfter: readonly ReportSubmissionTargetMessage[];
 }
 
-const REPORT_SUBMISSION_INPUT_KEYS = ['channel', 'category', 'targetMessage'] as const;
+const REPORT_SUBMISSION_INPUT_KEYS = [
+  'channel',
+  'category',
+  'targetMessage',
+  'contextBefore',
+  'contextAfter',
+] as const;
 
 /** 通報リクエストの見た目が正しいか判定する(業務検査は`validateReportSubmission`側の責務)。 */
 export function parseReportSubmissionInput(value: unknown): ReportSubmissionInput | null {
@@ -2576,7 +2612,9 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
     typeof value.channel !== 'string' ||
     value.channel.length === 0 ||
     parseCommunityReportCategory(value.category) === null ||
-    !validReportSubmissionTargetMessage(value.targetMessage)
+    !validReportSubmissionTargetMessage(value.targetMessage) ||
+    !validReportSubmissionContextMessages(value.contextBefore) ||
+    !validReportSubmissionContextMessages(value.contextAfter)
   ) {
     return null;
   }
@@ -2584,7 +2622,52 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
     channel: value.channel,
     category: value.category as CommunityReportCategory,
     targetMessage: { messageId: value.targetMessage.messageId, body: value.targetMessage.body },
+    contextBefore: value.contextBefore.map((message) => ({
+      messageId: message.messageId,
+      body: message.body,
+    })),
+    contextAfter: value.contextAfter.map((message) => ({
+      messageId: message.messageId,
+      body: message.body,
+    })),
   };
+}
+
+/**
+ * 対象メッセージ本文に固定できる最大文字数。design 3.4のCH投稿上限（「1投稿120文字まで」）と
+ * 揃えてある。`server/src/moderation/reportEvidenceSnapshot.ts`の
+ * `MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH`（同じ値）は「投稿側の検査をすり抜けた異常系」への
+ * 二重ガード（超過分を切り詰める）であるのに対し、こちらは送信時点で弾く一次ゲートにあたる。
+ */
+export const REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH = 120;
+
+export const REPORT_SUBMISSION_VALIDATION_REJECTION_REASONS = [
+  'TARGET_MESSAGE_BODY_EMPTY',
+  'TARGET_MESSAGE_BODY_TOO_LONG',
+] as const;
+export type ReportSubmissionValidationRejectionReason =
+  (typeof REPORT_SUBMISSION_VALIDATION_REJECTION_REASONS)[number];
+
+export type ReportSubmissionValidation =
+  | { ok: true }
+  | { ok: false; reason: ReportSubmissionValidationRejectionReason };
+
+/**
+ * 通報の送信内容が受理できる形か判定する（存在確認・永続化はしない）。
+ * `parseReportSubmissionInput`が型/構造（キーの過不足・各値の型）だけを見るのに対し、
+ * こちらは既に構造検査を通った値の意味を検査する: 対象メッセージ本文が空でないか、
+ * design 3.4のCH投稿上限を超えていないか。
+ * `validateSupportTicketSubmission`と違い本文をtrimしない
+ * （対象メッセージ本文は証跡としてそのまま固定する値のため、元の見た目を変えない）。
+ */
+export function validateReportSubmission(input: ReportSubmissionInput): ReportSubmissionValidation {
+  if (input.targetMessage.body.trim().length === 0) {
+    return { ok: false, reason: 'TARGET_MESSAGE_BODY_EMPTY' };
+  }
+  if (input.targetMessage.body.length > REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH) {
+    return { ok: false, reason: 'TARGET_MESSAGE_BODY_TOO_LONG' };
+  }
+  return { ok: true };
 }
 
 /**

@@ -57,6 +57,10 @@ import {
   isValidReportReceiptIdFormat,
   parseReportSubmissionInput,
   parseReportSubmissionResponse,
+  MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES,
+  MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
+  REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH,
+  validateReportSubmission,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
   resolveAllowedChatPostKinds,
@@ -1275,6 +1279,8 @@ describe('@bravers/protocol scaffold', () => {
         channel: 'general',
         category,
         targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+        contextBefore: [],
+        contextAfter: [],
       };
       expect(parseReportSubmissionInput(input), category).toEqual(input);
     }
@@ -1283,6 +1289,8 @@ describe('@bravers/protocol scaffold', () => {
       channel: 'general',
       category: 'spam',
       targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+      contextBefore: [],
+      contextAfter: [],
     } as const;
     // bodyは空文字も許容する（削除済みメッセージ等の証跡を落とさないため）。
     expect(parseReportSubmissionInput({
@@ -1343,6 +1351,171 @@ describe('@bravers/protocol scaffold', () => {
     }
   });
 
+  it('OLG-502 parseReportSubmissionInput: 対象文・前後文脈を件数・文字数の上限つきで受理する', () => {
+    const contextMessage = (id: string, bodyLength = 3) => ({
+      messageId: id,
+      body: 'あ'.repeat(bodyLength),
+    });
+    const validInput = {
+      channel: 'general',
+      category: 'spam' as const,
+      targetMessage: { messageId: 'target-1', body: '対象の本文' },
+      contextBefore: [contextMessage('before-1'), contextMessage('before-2')],
+      contextAfter: [contextMessage('after-1')],
+    };
+    expect(parseReportSubmissionInput(validInput)).toEqual(validInput);
+
+    // 前後文脈は空配列でもよい(直前/直後にログが無いケース)
+    expect(
+      parseReportSubmissionInput({ ...validInput, contextBefore: [], contextAfter: [] }),
+    ).toEqual({ ...validInput, contextBefore: [], contextAfter: [] });
+
+    // 件数の上限: 片側ちょうどMAX_REPORT_EVIDENCE_CONTEXT_MESSAGES件までは受理し、1件超えたら拒否する
+    const atMax = Array.from({ length: MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES }, (_, i) =>
+      contextMessage(`before-${i}`),
+    );
+    const overMax = [...atMax, contextMessage('before-over')];
+    expect(parseReportSubmissionInput({ ...validInput, contextBefore: atMax })).toEqual({
+      ...validInput,
+      contextBefore: atMax,
+    });
+    expect(parseReportSubmissionInput({ ...validInput, contextBefore: overMax })).toBeNull();
+    expect(
+      parseReportSubmissionInput({
+        ...validInput,
+        contextAfter: Array.from({ length: MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES + 1 }, (_, i) =>
+          contextMessage(`after-${i}`),
+        ),
+      }),
+    ).toBeNull();
+
+    // 文字数の上限: 1件あたりMAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH文字までは受理し、1文字超えたら拒否する
+    const bodyAtMax = contextMessage('before-1', MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH);
+    expect(
+      parseReportSubmissionInput({ ...validInput, contextBefore: [bodyAtMax] }),
+    ).toEqual({ ...validInput, contextBefore: [bodyAtMax] });
+    expect(
+      parseReportSubmissionInput({
+        ...validInput,
+        contextAfter: [contextMessage('after-1', MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH + 1)],
+      }),
+    ).toBeNull();
+
+    for (const invalid of [
+      { ...validInput, contextBefore: undefined },
+      { ...validInput, contextAfter: undefined },
+      { ...validInput, contextBefore: 'not-an-array' },
+      { ...validInput, contextBefore: [{ messageId: '', body: 'x' }] },
+      { ...validInput, contextBefore: [{ messageId: 'ok', body: 42 }] },
+      { ...validInput, contextBefore: [{ messageId: 'ok' }] },
+      { channel: 'general', category: 'spam', targetMessage: validInput.targetMessage }, // キー欠落
+      null,
+      undefined,
+      'not-an-object',
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-502 parseReportSubmissionInput: 正しい形を受理し、キー欠落・型違反・余分なキーを拒否する', () => {
+    const valid = {
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
+      contextBefore: [],
+      contextAfter: [],
+    };
+    expect(parseReportSubmissionInput(valid)).toEqual(valid);
+
+    for (const invalid of [
+      null,
+      undefined,
+      42,
+      'string',
+      [],
+      { ...valid, channel: '' },
+      { ...valid, channel: 42 },
+      { ...valid, category: 'harassment' },
+      { ...valid, targetMessage: { messageId: '', body: '本文' } },
+      { ...valid, targetMessage: { messageId: 'msg-1' } },
+      { ...valid, targetMessage: { messageId: 'msg-1', body: 42 } },
+      { ...valid, extra: 'not-allowed' },
+      { channel: valid.channel, category: valid.category },
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-502 validateReportSubmission: 通常の対象メッセージを受理する', () => {
+    const input = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'abusiveLanguage',
+      targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!input) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(input)).toEqual({ ok: true });
+  });
+
+  it('OLG-502 validateReportSubmission: 空/空白のみの対象メッセージ本文はTARGET_MESSAGE_BODY_EMPTY', () => {
+    for (const body of ['', '   ', '\n\t']) {
+      const input = parseReportSubmissionInput({
+        channel: 'ja-duel-space-1',
+        category: 'spam',
+        targetMessage: { messageId: 'msg-1', body },
+        contextBefore: [],
+        contextAfter: [],
+      });
+      if (!input) throw new Error('Expected parsed input');
+      expect(validateReportSubmission(input), JSON.stringify(body)).toEqual({
+        ok: false,
+        reason: 'TARGET_MESSAGE_BODY_EMPTY',
+      });
+    }
+  });
+
+  it('OLG-502 validateReportSubmission: 対象メッセージ本文の上限ちょうどは受理、超過はTARGET_MESSAGE_BODY_TOO_LONGでtrimはしない', () => {
+    const exact = 'あ'.repeat(REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH);
+    const exactInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: exact },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!exactInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(exactInput)).toEqual({ ok: true });
+
+    const over = 'あ'.repeat(REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH + 1);
+    const overInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: over },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!overInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(overInput)).toEqual({
+      ok: false,
+      reason: 'TARGET_MESSAGE_BODY_TOO_LONG',
+    });
+
+    // 前後空白を含む本文でも証跡として原文をそのまま扱う(trimしない)
+    const padded = `  ${exact}  `;
+    const paddedInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: padded },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!paddedInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(paddedInput)).toEqual({
+      ok: false,
+      reason: 'TARGET_MESSAGE_BODY_TOO_LONG',
+    });
+  });
   it('OLG-406 validateSupportTicketSubmission: 全種別・全kindを受理しtrim後のbodyを返す', () => {
     for (const category of SUPPORT_TICKET_CATEGORIES) {
       for (const kind of SUPPORT_TICKET_KINDS) {
