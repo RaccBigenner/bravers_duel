@@ -60,6 +60,8 @@ import {
   MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES,
   MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
   REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH,
+  REPORT_SUBMISSION_IDEMPOTENCY_KEY_PATTERN,
+  isValidReportSubmissionIdempotencyKey,
   validateReportSubmission,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
@@ -1281,6 +1283,7 @@ describe('@bravers/protocol scaffold', () => {
         targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
         contextBefore: [],
         contextAfter: [],
+        idempotencyKey: 'report-key-1',
       };
       expect(parseReportSubmissionInput(input), category).toEqual(input);
     }
@@ -1291,6 +1294,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     } as const;
     // bodyは空文字も許容する（削除済みメッセージ等の証跡を落とさないため）。
     expect(parseReportSubmissionInput({
@@ -1319,6 +1323,40 @@ describe('@bravers/protocol scaffold', () => {
     ]) {
       expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
+  });
+
+  it('OLG-502 isValidReportSubmissionIdempotencyKey/parseReportSubmissionInput: 再送用の一意キーの形式を検査する', () => {
+    for (const key of ['a', 'report-key_1', 'A'.repeat(128), '0123456789']) {
+      expect(isValidReportSubmissionIdempotencyKey(key), key).toBe(true);
+      expect(REPORT_SUBMISSION_IDEMPOTENCY_KEY_PATTERN.test(key), key).toBe(true);
+    }
+    for (const bad of ['', 'A'.repeat(129), 'has space', 'has/slash', 'あ', null, undefined, 42, {}]) {
+      expect(isValidReportSubmissionIdempotencyKey(bad), String(bad)).toBe(false);
+    }
+
+    const base = {
+      channel: 'general',
+      category: 'spam',
+      targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+      contextBefore: [],
+      contextAfter: [],
+    } as const;
+    for (const invalid of [
+      { ...base },
+      { ...base, idempotencyKey: '' },
+      { ...base, idempotencyKey: 'A'.repeat(129) },
+      { ...base, idempotencyKey: 'has space' },
+      { ...base, idempotencyKey: 42 },
+      { ...base, idempotencyKey: null },
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+    // 同一idempotencyKeyでの再送を通せるよう、境界の128文字ちょうども受理する
+    const atMaxKey = 'a'.repeat(128);
+    expect(parseReportSubmissionInput({ ...base, idempotencyKey: atMaxKey })).toEqual({
+      ...base,
+      idempotencyKey: atMaxKey,
+    });
   });
 
   it('OLG-502 parseReportSubmissionResponse: 通報の受付レスポンスを読み取る', () => {
@@ -1362,6 +1400,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'target-1', body: '対象の本文' },
       contextBefore: [contextMessage('before-1'), contextMessage('before-2')],
       contextAfter: [contextMessage('after-1')],
+      idempotencyKey: 'report-key-1',
     };
     expect(parseReportSubmissionInput(validInput)).toEqual(validInput);
 
@@ -1409,6 +1448,13 @@ describe('@bravers/protocol scaffold', () => {
       { ...validInput, contextBefore: [{ messageId: 'ok', body: 42 }] },
       { ...validInput, contextBefore: [{ messageId: 'ok' }] },
       { channel: 'general', category: 'spam', targetMessage: validInput.targetMessage }, // キー欠落
+      {
+        channel: validInput.channel,
+        category: validInput.category,
+        targetMessage: validInput.targetMessage,
+        contextBefore: validInput.contextBefore,
+        contextAfter: validInput.contextAfter,
+      }, // idempotencyKey欠落
       null,
       undefined,
       'not-an-object',
@@ -1424,6 +1470,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     };
     expect(parseReportSubmissionInput(valid)).toEqual(valid);
 
@@ -1441,6 +1488,10 @@ describe('@bravers/protocol scaffold', () => {
       { ...valid, targetMessage: { messageId: 'msg-1', body: 42 } },
       { ...valid, extra: 'not-allowed' },
       { channel: valid.channel, category: valid.category },
+      { channel: valid.channel, category: valid.category, targetMessage: valid.targetMessage, contextBefore: valid.contextBefore, contextAfter: valid.contextAfter }, // idempotencyKey欠落
+      { ...valid, idempotencyKey: '' },
+      { ...valid, idempotencyKey: 'has space' },
+      { ...valid, idempotencyKey: 42 },
     ]) {
       expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
@@ -1453,6 +1504,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     });
     if (!input) throw new Error('Expected parsed input');
     expect(validateReportSubmission(input)).toEqual({ ok: true });
@@ -1466,6 +1518,7 @@ describe('@bravers/protocol scaffold', () => {
         targetMessage: { messageId: 'msg-1', body },
         contextBefore: [],
         contextAfter: [],
+        idempotencyKey: 'report-key-1',
       });
       if (!input) throw new Error('Expected parsed input');
       expect(validateReportSubmission(input), JSON.stringify(body)).toEqual({
@@ -1483,6 +1536,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg-1', body: exact },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     });
     if (!exactInput) throw new Error('Expected parsed input');
     expect(validateReportSubmission(exactInput)).toEqual({ ok: true });
@@ -1494,6 +1548,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg-1', body: over },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     });
     if (!overInput) throw new Error('Expected parsed input');
     expect(validateReportSubmission(overInput)).toEqual({
@@ -1509,6 +1564,7 @@ describe('@bravers/protocol scaffold', () => {
       targetMessage: { messageId: 'msg-1', body: padded },
       contextBefore: [],
       contextAfter: [],
+      idempotencyKey: 'report-key-1',
     });
     if (!paddedInput) throw new Error('Expected parsed input');
     expect(validateReportSubmission(paddedInput)).toEqual({
