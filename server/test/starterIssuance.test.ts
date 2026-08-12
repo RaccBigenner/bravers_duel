@@ -61,6 +61,9 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async recordAdminAuditLog() {
       throw new Error('not used by starterIssuance');
     },
+    async listNpcStockInstances() {
+      throw new Error('not used by starterIssuance');
+    },
     ...overrides,
   };
 }

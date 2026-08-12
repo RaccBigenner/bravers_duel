@@ -1253,6 +1253,38 @@ create or replaceで対応）と、汎用の運営監査ログ`admin_audit_log`�
 書き込む前の運用判断(誰が・いつ・いくつ)が必要なため、コード側の土台(このファイル一式)を
 先に固めてここで止めた。
 
+進捗(2026-08-12続き): 上記残作業のうち「配線」部分を完了した(実際のhard cap数値の決定は
+引き続きracc決定事項として残る)。
+
+- 読み取り専用RPC`list_npc_stock_instances(printingId)`
+  (`server/migrations/20260812130000_npc_stock_instance_listing.sql`)を追加し、
+  `runDailyStockAdjustment`が受け取るだけだった`sellable`/`archive`実個体一覧をDBから引けるように
+  した。個体が今のstateへ入った時刻は専用列を足さず、直近の`ownership_event.created_at`から取る。
+  `OwnershipBpLedgerStore.listNpcStockInstances`として型付け(`server/src/ledger/ownershipBpLedgerStore.ts`)、
+  pgTAP検証は`server/test/db/npc_stock_instance_listing.test.sql`、静的検査は`test:online-schema`に配線。
+- `server/src/ledger/npcStockCron.ts`の`runDailyStockAdjustmentForAllPrintings`が、
+  公開済み全printingId(`ALL_CARDS`、`engineBattleAdapter.ts`経由)を1件ずつ
+  `listNpcStockInstances`→`runDailyStockAdjustment`へ通す(printingId間は独立、単一transactionにしない)。
+- `server/src/ledger/npcStockScheduled.ts`の`runDailyStockAdjustmentScheduled`が
+  `scheduledTime`(UTC epoch ms)をJST日付(UTC+9固定・夏時間なしの単純加算)へ変換し、
+  ledger storeを組み立てて上記を呼ぶ。`server/src/index.ts`の`scheduled()`から呼ばれ、
+  `server/wrangler.jsonc`に`triggers.crons: ["0 19 * * *"]`(04:00 JST)を追加した
+  (`env.development`もtriggersを継承する、wrangler既定の`EnvironmentInheritable`)。
+  失敗時は握りつぶさずそのまま投げる(batchIdベースで冪等なため、cron再試行や手動再実行で安全)。
+- `POST /admin/npc-stock/seed`(`server/src/http/npcStockAdminController.ts`)を追加し、
+  `runSystemSeedBatch`を運営が明示的に呼べるようにした。認証は`serviceStatusAccessController.ts`の
+  `POST /status/admin`と同じ設計(固定bearer secret `NPC_SYSTEM_SEED_ADMIN_TOKEN`、未設定なら常に503の
+  fail closed、新しい管理画面/認証基盤は作らない)を踏襲。`batchId/printingId/quantity/reason/
+  approvedBy/alreadyIssuedInWindow/hardCapPerWindow`をbodyで受け取り、hard capの実数値は
+  引き続き呼び出し側(racc)が都度指定する。
+- npm test全緑(server667/engine291/web145/admin47)、`npm run test:server-boundary`・
+  `test:online-schema`とも緑。
+
+残るのは運用判断そのもの(実際のhard cap数値・SYSTEM_SEEDをいつ誰が承認して呼ぶか)と、
+本番投入時の`wrangler secret put NPC_SYSTEM_SEED_ADMIN_TOKEN`のみ。これでOLG-209、
+ひいてはG2 Collection Closed Betaのプレイヤー向け主要導線(無償スターター・BP・パック・
+NPCシングル市場・デッキ保存)は実装として一通り揃った(残るOLG-201のmatch lock配線はG3スコープ)。
+
 ### OLG-210 atomic quote/order
 
 - 購入quoteは`printingId`、単価、数量、観測時在庫数、期限、価格versionを返すが、

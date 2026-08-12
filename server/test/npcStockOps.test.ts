@@ -40,6 +40,9 @@ function fakeStore(overrides: Partial<OwnershipBpLedgerStore> = {}): OwnershipBp
     async recordAdminAuditLog() {
       throw new Error('recordAdminAuditLog not stubbed');
     },
+    async listNpcStockInstances() {
+      throw new Error('not used by npcStockOps');
+    },
     ...overrides,
   };
 }
