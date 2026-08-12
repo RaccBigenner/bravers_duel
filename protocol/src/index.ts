@@ -2533,6 +2533,61 @@ export function isValidReportReceiptIdFormat(receiptId: unknown): receiptId is s
 }
 
 /**
+ * OLG-502: 通報の送信リクエスト。設計§3.4「メッセージ長押し/メニューから1操作で通報」
+ * 「対象メッセージ、前後の文脈、CH、時刻、送信者、通報者を証跡として固定」のうち、
+ * client側が送信時点で持てる分（対象メッセージ・CH・分類）だけをここでは定義する。
+ * 前後の文脈は別増分でこの型に追加する。時刻・送信者・通報者はDB/認証側が確定するため
+ * request側には含めない（`server/src/moderation/reportEvidenceSnapshot.ts`の
+ * `BuildReportEvidenceSnapshotInput`参照。targetMessage/channel/categoryはそちらと
+ * 同じ意味・同じ値を指すが、そちらは証跡を固定した後の形、こちらは送信前の生の入力）。
+ * `parseServiceStatusUpdateInput`と同じく、requestは`type`を持たない入力形にする
+ * （responseと違い複数種別を1つの受信口で捌く必要が無いため）。
+ */
+export interface ReportSubmissionTargetMessage {
+  readonly messageId: string;
+  readonly body: string;
+}
+
+const REPORT_SUBMISSION_TARGET_MESSAGE_KEYS = ['messageId', 'body'] as const;
+
+function validReportSubmissionTargetMessage(value: unknown): value is ReportSubmissionTargetMessage {
+  return (
+    plainObject(value) &&
+    exactKeys(value, REPORT_SUBMISSION_TARGET_MESSAGE_KEYS, REPORT_SUBMISSION_TARGET_MESSAGE_KEYS) &&
+    typeof value.messageId === 'string' &&
+    value.messageId.length > 0 &&
+    typeof value.body === 'string'
+  );
+}
+
+export interface ReportSubmissionInput {
+  readonly channel: string;
+  readonly category: CommunityReportCategory;
+  readonly targetMessage: ReportSubmissionTargetMessage;
+}
+
+const REPORT_SUBMISSION_INPUT_KEYS = ['channel', 'category', 'targetMessage'] as const;
+
+/** 通報リクエストの見た目が正しいか判定する(業務検査は`validateReportSubmission`側の責務)。 */
+export function parseReportSubmissionInput(value: unknown): ReportSubmissionInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, REPORT_SUBMISSION_INPUT_KEYS, REPORT_SUBMISSION_INPUT_KEYS) ||
+    typeof value.channel !== 'string' ||
+    value.channel.length === 0 ||
+    parseCommunityReportCategory(value.category) === null ||
+    !validReportSubmissionTargetMessage(value.targetMessage)
+  ) {
+    return null;
+  }
+  return {
+    channel: value.channel,
+    category: value.category as CommunityReportCategory,
+    targetMessage: { messageId: value.targetMessage.messageId, body: value.targetMessage.body },
+  };
+}
+
+/**
  * CH投稿可能年齢の年齢帯。設計§3.4「年齢不明または低年齢プレイヤーを自由入力可能にする条件は、
  * 公開前に別途決定する」に対し、決まるまでの安全側初期値を`unconfirmed`/`underAgeRestricted`として
  * hard-codeする（G5_IMPLEMENTATION_PLAN §1論点1）。confirmedAdultOrTeen側の確認手段自体は未決定。
