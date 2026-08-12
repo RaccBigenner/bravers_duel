@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import type { DeckList } from '../battle/engineBattleAdapter';
 
 /**
  * OLG-402/OLG-403: クイック対戦の待ち行列（G4）。
@@ -7,8 +8,12 @@ import { DurableObject } from 'cloudflare:workers';
  * docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 375行「待機者なし/相手が待機中」。
  * `RoomCoordinatorDO`（OLG-300）と違いroom codeで相手を選べないため、待っている人を
  * FIFOで1人ずつ引き当てる。相手が見つかった時点でroom同様にmatchId/seedを一度だけ
- * 予約し、実際の対戦開始（MatchDO.startPvpBattle）への橋渡しは別増分の責務とする
- * （OLG-300のRoomLobbyもmatchId取得までで止めており、同じ切り分けに揃える）。
+ * 予約する。
+ *
+ * OLG-402残り: `join`はclientから自分のdeckも受け取り、組まれた回だけでなく以後の
+ * 冪等な呼び出しでも`battleStart`材料（両principal/seed/decks）を返す。呼び出し側の
+ * HTTPコントローラがこれをそのまま`MatchDO.startPvpBattle`へ渡す（`roomAccessController.ts`の
+ * `handleReady`と同じ橋渡しの形。startPvpBattle自体が冪等なので、二重に呼ばれても安全）。
  * 参加前に見せる「待機者なし/相手が待機中」の2段階表示は`status()`が担う（OLG-403）。
  *
  * **意図的に縮小した範囲（土台のみ）:**
@@ -59,10 +64,31 @@ export interface QueueActionInput {
   sessionVersion: number;
 }
 
+/**
+ * OLG-402残り: `join`だけの拡張入力。呼び出し元(client)は自分のdeckだけを渡す
+ * （`roomCoordinatorDurableObject.ts`の`RoomReadyActionInput`と同じ形）。
+ */
+export interface QueueJoinActionInput extends QueueActionInput {
+  deck: DeckList;
+}
+
+/**
+ * `roomCoordinatorDurableObject.ts`の`RoomBattleStartMaterial`と同じ形。
+ * `MatchDO.startPvpBattle`へそのまま渡すためのserver内部専用材料で、clientへは返さない
+ * （`joinResultBody`はmatchId/seatだけを含める）。
+ */
+export interface QueueBattleStartMaterial {
+  player1: { accountId: string; sessionId: string; sessionVersion: number };
+  player2: { accountId: string; sessionId: string; sessionVersion: number };
+  seed: number;
+  decks: { player1: DeckList; player2: DeckList };
+}
+
 interface StoredWaiting {
   accountId: string;
   sessionId: string;
   sessionVersion: number;
+  deck: DeckList;
   queuedAtEpochMs: number;
 }
 
@@ -72,6 +98,7 @@ interface StoredMatch {
   seat: QueueSeatId;
   opponentAccountId: string;
   createdAtEpochMs: number;
+  battleStart: QueueBattleStartMaterial;
 }
 
 /** OLG-405: accountIdが直前に組まれた相手（1人だけ、上書き記憶）。 */
@@ -90,7 +117,13 @@ interface StoredQueue {
 
 export type QueueJoinResult =
   | { state: 'waiting'; waitingSinceEpochMs: number }
-  | { state: 'matched'; matchId: string; seed: number; seat: QueueSeatId };
+  | {
+      state: 'matched';
+      matchId: string;
+      seed: number;
+      seat: QueueSeatId;
+      battleStart: QueueBattleStartMaterial;
+    };
 
 export type QueueCancelResult = { state: 'cancelled' } | { state: 'not_waiting' };
 
@@ -127,6 +160,31 @@ function validateActionInput(input: QueueActionInput): void {
     !positiveInteger(input.sessionVersion)
   ) {
     throw new TypeError('QUEUE_ACTION_INPUT_INVALID');
+  }
+}
+
+/** 軽い構造検査だけをここで行う。合法性判定はEngineBattleAdapter.createPvp(MatchDO側)へ委ねる。 */
+function isDeckListCandidate(value: unknown): value is DeckList {
+  return (
+    plainExactObject(value, ['characterIds', 'cardIds']) &&
+    Array.isArray(value.characterIds) &&
+    value.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(value.cardIds) &&
+    value.cardIds.every((id) => typeof id === 'string')
+  );
+}
+
+function validateJoinActionInput(input: QueueJoinActionInput): void {
+  if (
+    !plainExactObject(input, ['accountId', 'sessionId', 'sessionVersion', 'deck']) ||
+    typeof input.accountId !== 'string' ||
+    !UUID_PATTERN.test(input.accountId) ||
+    typeof input.sessionId !== 'string' ||
+    !UUID_PATTERN.test(input.sessionId) ||
+    !positiveInteger(input.sessionVersion) ||
+    !isDeckListCandidate(input.deck)
+  ) {
+    throw new TypeError('QUEUE_JOIN_ACTION_INPUT_INVALID');
   }
 }
 
@@ -168,9 +226,13 @@ export class QueueDO extends DurableObject<Env> {
   /**
    * 参加・heartbeat兼用。相手が見つかっていれば確定済みのmatchId/seat（冪等）、
    * 見つかっていなければ待機中を返す。呼ぶたびに他の待機者との組み合わせを試みる。
+   *
+   * OLG-402残り: 組まれた場合は`battleStart`（両principal/seed/decks）も返す。
+   * `MatchDO.startPvpBattle`が冪等なため、この`join`が何度呼ばれても
+   * （相手側の再送/自分の再送どちらでも）安全に同じ材料を返せる。
    */
-  async join(input: QueueActionInput): Promise<QueueJoinResult> {
-    validateActionInput(input);
+  async join(input: QueueJoinActionInput): Promise<QueueJoinResult> {
+    validateJoinActionInput(input);
     return this.ctx.storage.transaction(async (transaction) => {
       const now = Date.now();
       const existing = (await transaction.get<StoredQueue>(QUEUE_STATE_KEY)) ?? emptyQueue();
@@ -185,6 +247,7 @@ export class QueueDO extends DurableObject<Env> {
           matchId: alreadyMatched.matchId,
           seed: alreadyMatched.seed,
           seat: alreadyMatched.seat,
+          battleStart: alreadyMatched.battleStart,
         } as const;
       }
 
@@ -211,6 +274,23 @@ export class QueueDO extends DurableObject<Env> {
         const remainingWaiting = pruned.waiting.filter((_, index) => index !== partnerIndex && index !== selfWaitingIndex);
         const matchId = `pvp-${crypto.randomUUID()}`;
         const seed = randomUint32();
+        // partner(先に並んでいた側)がplayer1/'first'、self(今回のjoinで組んだ側)がplayer2/'second'。
+        // `matchDurableObject.ts`のstartPvpBattleExclusiveがplayer1='player-1'/player2='player-2'に
+        // 対応させる規約に揃える。
+        const battleStart: QueueBattleStartMaterial = {
+          player1: {
+            accountId: partner.accountId,
+            sessionId: partner.sessionId,
+            sessionVersion: partner.sessionVersion,
+          },
+          player2: {
+            accountId: input.accountId,
+            sessionId: input.sessionId,
+            sessionVersion: input.sessionVersion,
+          },
+          seed,
+          decks: { player1: partner.deck, player2: input.deck },
+        };
         const next: StoredQueue = {
           waiting: remainingWaiting,
           matches: {
@@ -221,6 +301,7 @@ export class QueueDO extends DurableObject<Env> {
               seat: 'second',
               opponentAccountId: partner.accountId,
               createdAtEpochMs: now,
+              battleStart,
             },
             [partner.accountId]: {
               matchId,
@@ -228,6 +309,7 @@ export class QueueDO extends DurableObject<Env> {
               seat: 'first',
               opponentAccountId: input.accountId,
               createdAtEpochMs: now,
+              battleStart,
             },
           },
           recentOpponents: {
@@ -237,7 +319,7 @@ export class QueueDO extends DurableObject<Env> {
           },
         };
         await transaction.put(QUEUE_STATE_KEY, next);
-        return { state: 'matched', matchId, seed, seat: 'second' } as const;
+        return { state: 'matched', matchId, seed, seat: 'second', battleStart } as const;
       }
 
       // 相手がいない、または直前の相手しか居らず猶予中のため、自分を待機列へ
@@ -246,6 +328,7 @@ export class QueueDO extends DurableObject<Env> {
         accountId: input.accountId,
         sessionId: input.sessionId,
         sessionVersion: input.sessionVersion,
+        deck: input.deck,
         queuedAtEpochMs: waitingSinceEpochMs,
       };
       const nextWaiting =
@@ -311,7 +394,7 @@ export interface QueueNamespace {
 }
 
 export interface QueueCoordinatorPort {
-  join(input: QueueActionInput): Promise<QueueJoinResult>;
+  join(input: QueueJoinActionInput): Promise<QueueJoinResult>;
   cancel(input: QueueActionInput): Promise<QueueCancelResult>;
   status(input: QueueActionInput): Promise<QueueStatusResult>;
 }

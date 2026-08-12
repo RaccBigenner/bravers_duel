@@ -1,4 +1,5 @@
 import { parseMatchId, type QueueResponse, type QueueStatusResponse } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { QuickMatch } from '../src/pages/QuickMatch';
@@ -6,6 +7,8 @@ import { QueueTransportError, type QueueTransport } from '../src/online/queueTra
 
 const MATCH_ID = parseMatchId('pvp-11111111-1111-4111-8111-111111111111');
 if (!MATCH_ID) throw new Error('invalid fixture matchId');
+
+const DECK: DeckList = { characterIds: ['c1'], cardIds: Array(40).fill('s1') };
 
 const WAITING: QueueResponse = { type: 'queue', state: 'waiting', matchId: null, seat: null };
 const MATCHED: QueueResponse = { type: 'queue', state: 'matched', matchId: MATCH_ID, seat: 'first' };
@@ -17,7 +20,12 @@ class FakeQueueTransport implements QueueTransport {
   cancelImpl: () => Promise<void> = async () => undefined;
   statusImpl: () => Promise<QueueStatusResponse> = async () => STATUS_NONE;
   calls: { join: number; cancel: number; status: number } = { join: 0, cancel: 0, status: 0 };
-  join(): Promise<QueueResponse> { this.calls.join += 1; return this.joinImpl(); }
+  joinDecks: DeckList[] = [];
+  join(deck: DeckList): Promise<QueueResponse> {
+    this.calls.join += 1;
+    this.joinDecks.push(deck);
+    return this.joinImpl();
+  }
   cancel(): Promise<void> { this.calls.cancel += 1; return this.cancelImpl(); }
   status(): Promise<QueueStatusResponse> { this.calls.status += 1; return this.statusImpl(); }
 }
@@ -51,7 +59,7 @@ describe('OLG-402: QuickMatch', () => {
     const transport = new FakeQueueTransport();
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();
@@ -73,6 +81,7 @@ describe('OLG-402: QuickMatch', () => {
       renderer = create(
         <QuickMatch
           transport={transport}
+          deck={DECK}
           pollIntervalMs={1_000}
           onMatched={onMatched}
           onExit={() => undefined}
@@ -97,7 +106,7 @@ describe('OLG-402: QuickMatch', () => {
     const onExit = vi.fn();
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={onExit} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={onExit} />,
       );
     });
     await flush();
@@ -111,7 +120,7 @@ describe('OLG-402: QuickMatch', () => {
     const transport = new FakeQueueTransport();
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();
@@ -126,7 +135,7 @@ describe('OLG-402: QuickMatch', () => {
     transport.statusImpl = async () => STATUS_AVAILABLE;
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();
@@ -139,7 +148,7 @@ describe('OLG-402: QuickMatch', () => {
     transport.statusImpl = async () => STATUS_NONE;
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();
@@ -151,7 +160,7 @@ describe('OLG-402: QuickMatch', () => {
     transport.statusImpl = async () => { throw new QueueTransportError('NETWORK'); };
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();
@@ -165,7 +174,7 @@ describe('OLG-402: QuickMatch', () => {
     transport.joinImpl = async () => { throw new QueueTransportError('NETWORK'); };
     act(() => {
       renderer = create(
-        <QuickMatch transport={transport} onMatched={() => undefined} onExit={() => undefined} />,
+        <QuickMatch transport={transport} deck={DECK} onMatched={() => undefined} onExit={() => undefined} />,
       );
     });
     await flush();

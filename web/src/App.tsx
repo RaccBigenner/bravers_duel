@@ -63,8 +63,9 @@ export function App() {
   const [view, setView] = useState<View>({ name: 'home' });
   const [customDeck, setCustomDeck] = useState<CustomDeck | null>(null);
   const recovery = useMatchRecovery();
-  // OLG-301: 招待ルームのdeck選択画面はまだ無いため、暫定でcustomDeckがあればそれを、
-  // 無ければ既存の標準デッキ先頭を使う（DeckSelect.tsxと同じ束）。専用の選択UIは後日追加する。
+  // OLG-301/OLG-402残り: 招待ルーム・クイック対戦とも専用のdeck選択画面がまだ無いため、
+  // 暫定でcustomDeckがあればそれを、無ければ既存の標準デッキ先頭を使う（DeckSelect.tsxと
+  // 同じ束）。専用の選択UIは後日追加する。
   const defaultRoomDeckRef = useRef<DeckList>();
   if (!defaultRoomDeckRef.current) defaultRoomDeckRef.current = sampleArchetypeDecks()[0]!.deck;
   const roomDeck = customDeck?.deck ?? defaultRoomDeckRef.current;
@@ -309,10 +310,16 @@ export function App() {
         return (
           <QuickMatch
             transport={queueTransportRef.current}
+            deck={roomDeck}
             onMatched={(matchId, seat) => {
-              // OLG-301（MatchDOのPvP core化）は完了済みだが、対戦本体への実際の遷移
-              // （seat token発行〜WS接続）はRoomLobbyと同じく別増分の責務。記録のみ。
+              // OLG-402残り: RoomLobbyのonRoomReadyと同じ形で対戦本体へつなぐ。
+              // QueueDO側の規約でseat 'first'→player-1、'second'→player-2
+              // （`queueDurableObject.ts`のbattleStart構築コメント参照）。
               logEvent('queue_matched', { matchId, seat });
+              const viewerSeat = seat === 'first' ? 'player-1' : 'player-2';
+              void recovery.controller.connectRoomMatch(matchId, viewerSeat).then(() => {
+                setView({ name: 'onlineBattle' });
+              });
             }}
             onExit={() => setView({ name: 'home' })}
           />

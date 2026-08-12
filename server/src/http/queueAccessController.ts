@@ -24,9 +24,11 @@ import {
   type QueueActionInput,
   type QueueBindings,
   type QueueCoordinatorPort,
+  type QueueJoinActionInput,
   type QueueJoinResult,
   type QueueStatusResult,
 } from '../queue/queueDurableObject';
+import type { DeckList } from '../battle/engineBattleAdapter';
 import {
   AuthRequestError,
   hasOnlyObjectKeys,
@@ -39,23 +41,56 @@ import {
  * `duelSpaceAccessController.ts`と同じ形（dependency injection・exact validators・
  * fail-closed）に揃える。全pathともPOST限定（join/cancelは副作用を持つためCSRF対策検証を
  * 通す必要があり、statusは読み取り専用だが同じ検証経路に揃えるためPOSTに統一する）。
+ *
+ * OLG-402残り: `join`はclientから自seat分のdeckも受け取る。QueueDO.joinが`battleStart`材料
+ * (相手が見つかった回だけでなく以後の冪等な再送でも)を返した時は、それをそのまま
+ * `MatchDO.startPvpBattle`へ渡す（`roomAccessController.ts`の`handleReady`と同じ橋渡しの形。
+ * クイック対戦は必ずrated: true。RoomのmarkReadyと違いqueueは相手探索と対戦開始が同じ`join`
+ * 呼び出しで起きるため、待ち→matched遷移も既にmatchedな再送(heartbeat)もこの1entrypointで扱う）。
  */
 
 const JOIN_PATH = '/queue/join';
 const CANCEL_PATH = '/queue/cancel';
 const STATUS_PATH = '/queue/status';
 
-export interface QueueAccessBindings extends SessionRuntimeBindings, QueueBindings {}
+/**
+ * OLG-402残り: `roomAccessController.ts`のMatchStub/MatchNamespaceと同じ最小dependency
+ * injectionの形に揃える（このコントローラはMatchDOの他メソッドを一切使わないため、
+ * この1メソッドだけ持つ）。
+ */
+interface MatchStub {
+  startPvpBattle(input: {
+    player1: { accountId: string; sessionId: string; sessionVersion: number };
+    player2: { accountId: string; sessionId: string; sessionVersion: number };
+    seed: number;
+    decks: [DeckList, DeckList];
+    rated: boolean;
+  }): Promise<{ state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }>;
+}
+
+interface MatchNamespace {
+  idFromName(name: string): DurableObjectId;
+  get(id: DurableObjectId): MatchStub;
+}
+
+export interface QueueAccessBindings extends SessionRuntimeBindings, QueueBindings {
+  MATCH_DO?: MatchNamespace;
+}
 
 export interface QueueAccessDependencies {
   createStore(credential: SessionStoreCredential, signal: AbortSignal): SessionStore;
   queueStub(bindings: QueueAccessBindings): QueueCoordinatorPort;
+  matchStub(bindings: QueueAccessBindings, matchId: string): MatchStub;
 }
 
 const DEFAULT_DEPENDENCIES = Object.freeze({
   createStore: (credential, signal) =>
     new SupabaseSessionStore(credential, { signal, timeoutMs: 7_000 }),
   queueStub: (bindings) => queueCoordinatorStub(bindings),
+  matchStub: (bindings, matchId) => {
+    if (!bindings.MATCH_DO) throw new Error('MATCH_NAMESPACE_UNAVAILABLE');
+    return bindings.MATCH_DO.get(bindings.MATCH_DO.idFromName(matchId));
+  },
 } satisfies QueueAccessDependencies);
 
 function responseHeaders(init?: HeadersInit): Headers {
@@ -88,6 +123,24 @@ function unavailable(): Response {
   return queueJson({ error: 'QUEUE_ACCESS_UNAVAILABLE' }, 503);
 }
 
+/** OLG-402残り: queue自体は組み終わっているがMatchDO呼び出しが失敗した場合。再送で自然回復する。 */
+function matchStartUnavailable(): Response {
+  return queueJson({ error: 'QUEUE_MATCH_START_UNAVAILABLE' }, 503);
+}
+
+/** HTTP境界での軽い構造検査だけ。合法性判定はEngineBattleAdapter.createPvp(MatchDO側)へ委ねる。 */
+function isDeckListBody(value: unknown): value is DeckList {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const candidate = value as Record<string, unknown>;
+  return (
+    Object.keys(candidate).length === 2 &&
+    Array.isArray(candidate.characterIds) &&
+    candidate.characterIds.every((id) => typeof id === 'string') &&
+    Array.isArray(candidate.cardIds) &&
+    candidate.cardIds.every((id) => typeof id === 'string')
+  );
+}
+
 async function resolvePrincipal(
   request: Request,
   config: SessionRuntimeConfig,
@@ -113,6 +166,10 @@ function actionInput(principal: SessionPrincipal): QueueActionInput {
     sessionId: principal.sessionId,
     sessionVersion: principal.sessionVersion,
   };
+}
+
+function joinActionInput(principal: SessionPrincipal, deck: DeckList): QueueJoinActionInput {
+  return { ...actionInput(principal), deck };
 }
 
 function joinResultBody(result: QueueJoinResult): Record<string, unknown> {
@@ -153,8 +210,14 @@ export function createQueueAccessRequestHandler(
       const policy = createSessionRequestPolicy(bindings);
       validateUnsafeAuthRequest(request, policy.appOrigin);
       const body = await readAuthJsonObject(request);
-      if (!hasOnlyObjectKeys(body, [])) {
+      const allowedBodyKeys = matched.kind === 'join' ? (['deck'] as const) : ([] as const);
+      if (!hasOnlyObjectKeys(body, allowedBodyKeys)) {
         throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+      }
+      let deck: DeckList | null = null;
+      if (matched.kind === 'join') {
+        if (!isDeckListBody(body.deck)) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        deck = body.deck;
       }
 
       const config = createSessionRuntimeConfig(bindings);
@@ -175,7 +238,20 @@ export function createQueueAccessRequestHandler(
         return parsed ? queueJson(parsed, 200) : unavailable();
       }
 
-      const result = await stub.join(actionInput(principal));
+      const result = await stub.join(joinActionInput(principal, deck!));
+      // OLG-402残り: 相手が見つかっている(matched)回は、応答を組む前に必ず
+      // `MatchDO.startPvpBattle`を呼ぶ（新規に組まれた回・既に組まれた相手の再送/heartbeat
+      // どちらでも冪等に呼べるため、片方の失敗はもう片方の再送が自然に回復させる）。
+      if (result.state === 'matched') {
+        const started = await dependencies.matchStub(bindings, result.matchId).startPvpBattle({
+          player1: result.battleStart.player1,
+          player2: result.battleStart.player2,
+          seed: result.battleStart.seed,
+          decks: [result.battleStart.decks.player1, result.battleStart.decks.player2],
+          rated: true,
+        });
+        if (started.state !== 'ready') return matchStartUnavailable();
+      }
       const parsed = parseQueueResponse(joinResultBody(result));
       return parsed ? queueJson(parsed, 200) : unavailable();
     } catch (error) {
