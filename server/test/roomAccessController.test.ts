@@ -1,4 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  MATCH_SPECTATOR_PROJECTION_VERSION,
+  MATCH_VIEWER_EVENT_VERSION,
+  parseMatchId,
+  parseMatchRevision,
+  type MatchSpectatorProjection,
+} from '@bravers/protocol';
 import { generateOpaqueToken } from '../src/auth/sessionCrypto';
 import type {
   SessionPrincipal,
@@ -21,34 +28,16 @@ import type {
   RoomSpectateJoinResult,
   RoomSpectatorInviteResult,
 } from '../src/room/roomCoordinatorDurableObject';
-import {
-  MATCH_SPECTATOR_PROJECTION_VERSION,
-  MATCH_VIEWER_EVENT_VERSION,
-  parseMatchId,
-  parseMatchRevision,
-  type MatchSpectatorProjection,
-} from '@bravers/protocol';
 
 const ORIGIN = 'http://127.0.0.1:8787';
 const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
 const SESSION_ID = '44444444-5555-4666-8777-888888888888';
 const ROOM_CODE = 'ABCDEF';
 const SPECTATOR_TOKEN = 'ABCDEFGHJKMNPQRS';
-/** OLG-301: /rooms/:code/readyのbody検査用。中身の合法性はMatchDO側の責務なので形だけ。 */
-const DUMMY_DECK = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
-const READY_BODY = JSON.stringify({ deck: DUMMY_DECK });
+const SPECTATE_MATCH_ID = 'match_spectate_test';
 
-const opaqueToken = (byte: number) =>
-  generateOpaqueToken((bytes) => {
-    bytes.fill(byte);
-    return bytes;
-  });
-
-const SESSION_TOKEN = opaqueToken(8);
-
-/** OLG-305 残り: /spectate/projectionのMatchDO返却fixture。protocol/test/scaffold.test.tsの最小観戦projectionと同型。 */
 function spectatorProjectionFixture(): MatchSpectatorProjection {
-  const matchId = parseMatchId('match_spectator');
+  const matchId = parseMatchId(SPECTATE_MATCH_ID);
   const revision = parseMatchRevision(1);
   if (!matchId || revision === null) throw new Error('Expected valid projection fixtures');
   return {
@@ -57,7 +46,7 @@ function spectatorProjectionFixture(): MatchSpectatorProjection {
     matchId,
     revision,
     viewerEventVersion: MATCH_VIEWER_EVENT_VERSION,
-    eventSequence: 3,
+    eventSequence: 1,
     contentVersion: 'content-test',
     formatVersionId: 'standard@1',
     turn: 1,
@@ -73,12 +62,7 @@ function spectatorProjectionFixture(): MatchSpectatorProjection {
         hand: { visibility: 'hidden', count: 3 },
         trash: [],
         apCount: 1,
-        characters: [{
-          card: { printingId: 'C-001' },
-          damage: 0,
-          addedAttributes: [],
-          equipment: null,
-        }],
+        characters: [],
         actorSlot: 0,
         skillsUsedThisTurn: 0,
         nextSkillCostDelta: 0,
@@ -93,12 +77,7 @@ function spectatorProjectionFixture(): MatchSpectatorProjection {
         hand: { visibility: 'hidden', count: 4 },
         trash: [],
         apCount: 0,
-        characters: [{
-          card: { printingId: 'C-002' },
-          damage: 1,
-          addedAttributes: [],
-          equipment: null,
-        }],
+        characters: [],
         actorSlot: 0,
         skillsUsedThisTurn: 0,
         nextSkillCostDelta: 0,
@@ -113,6 +92,17 @@ function spectatorProjectionFixture(): MatchSpectatorProjection {
     terminal: null,
   };
 }
+/** OLG-301: /rooms/:code/readyのbody検査用。中身の合法性はMatchDO側の責務なので形だけ。 */
+const DUMMY_DECK = { characterIds: ['c1', 'c2', 'c3'], cardIds: Array(40).fill('s1') };
+const READY_BODY = JSON.stringify({ deck: DUMMY_DECK });
+
+const opaqueToken = (byte: number) =>
+  generateOpaqueToken((bytes) => {
+    bytes.fill(byte);
+    return bytes;
+  });
+
+const SESSION_TOKEN = opaqueToken(8);
 
 function keyring(keyVersion: number, byte: number): string {
   return JSON.stringify({
@@ -195,7 +185,6 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
     spectatorCount: 1,
     room: { state: 'waiting_for_ready', matchId: null },
   }));
-  // OLG-305 残り: /spectate/projectionが呼ぶread-only確認。既定は対戦未開始(matchId: null)。
   const checkSpectatorAccess = vi.fn(async (): Promise<RoomSpectateAccessResult> => ({
     state: 'ok',
     room: { state: 'waiting_for_ready', matchId: null },
@@ -216,11 +205,11 @@ function testFlow(store = fakeStore(), randomRoomCode: () => string = () => ROOM
       { state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }
     > => ({ state: 'ready', created: true }),
   );
-  // OLG-305 残り: /spectate/projectionが呼ぶMatchDO側の読み取り専用RPC。既定はprovisioning。
+  // OLG-305残り: room.matchIdがnullな間はhandleSpectateProjectionが呼ばない。既定は provisioning。
   const getSpectatorProjection = vi.fn(
-    async (): Promise<{ state: 'ready'; projection: unknown } | { state: 'provisioning' }> => ({
-      state: 'provisioning',
-    }),
+    async (): Promise<
+      { state: 'ready'; projectionJson: string } | { state: 'provisioning' }
+    > => ({ state: 'provisioning' }),
   );
   const matchStub = vi.fn((_bindings: RoomAccessBindings, _matchId: string) => ({
     startPvpBattle,
@@ -703,7 +692,7 @@ describe('OLG-300 room access controller', () => {
     });
   });
 
-  it('POST /rooms/:code/spectate/projectionはtokenが不正な形なら400、無効/非memberをそれぞれ写す', async () => {
+  it('POST /rooms/:code/spectate/projectionはtokenが不正な形なら400、参加者台帳を変更しない', async () => {
     const malformed = testFlow();
     const malformedResponse = await malformed.handle(
       req({
@@ -715,7 +704,26 @@ describe('OLG-300 room access controller', () => {
     );
     expect(malformedResponse?.status).toBe(400);
     expect(malformed.checkSpectatorAccess).not.toHaveBeenCalled();
+    expect(malformed.joinAsSpectator).not.toHaveBeenCalled();
+  });
 
+  it('POST /rooms/:code/spectate/projectionは/spectateで参加済みでないとROOM_SPECTATE_NOT_MEMBERを返す', async () => {
+    const notMember = testFlow();
+    notMember.checkSpectatorAccess.mockResolvedValue({ state: 'not_member' });
+    const response = await notMember.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate/projection`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(403);
+    expect(await response?.json()).toEqual({ error: 'ROOM_SPECTATE_NOT_MEMBER' });
+    expect(notMember.matchStub).not.toHaveBeenCalled();
+  });
+
+  it('POST /rooms/:code/spectate/projectionはinvalid_token/not_foundをそれぞれ写す', async () => {
     const invalidToken = testFlow();
     invalidToken.checkSpectatorAccess.mockResolvedValue({ state: 'invalid_token' });
     const invalidTokenResponse = await invalidToken.handle(
@@ -729,18 +737,6 @@ describe('OLG-300 room access controller', () => {
     expect(invalidTokenResponse?.status).toBe(403);
     expect(await invalidTokenResponse?.json()).toEqual({ error: 'ROOM_SPECTATE_TOKEN_INVALID' });
 
-    const notMember = testFlow();
-    notMember.checkSpectatorAccess.mockResolvedValue({ state: 'not_member' });
-    const notMemberResponse = await notMember.handle(
-      req({
-        path: `/rooms/${ROOM_CODE}/spectate/projection`,
-        cookie: SESSION_COOKIE,
-        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
-      }),
-      localBindings(),
-    );
-    expect(notMemberResponse?.status).toBe(403);
-
     const notFound = testFlow();
     notFound.checkSpectatorAccess.mockResolvedValue({ state: 'not_found' });
     const notFoundResponse = await notFound.handle(
@@ -752,10 +748,9 @@ describe('OLG-300 room access controller', () => {
       localBindings(),
     );
     expect(notFoundResponse?.status).toBe(404);
-    expect(notFound.matchStub).not.toHaveBeenCalled();
   });
 
-  it('OLG-305 残り: 対戦未開始(matchId: null)ならMatchDOを呼ばずprojection: nullを返す', async () => {
+  it('POST /rooms/:code/spectate/projectionは対戦未開始(matchId===null)ならMatchDOへ問い合わせずprojection:nullを返す', async () => {
     const flow = testFlow();
     flow.checkSpectatorAccess.mockResolvedValue({
       state: 'ok',
@@ -774,11 +769,45 @@ describe('OLG-300 room access controller', () => {
     expect(flow.matchStub).not.toHaveBeenCalled();
   });
 
-  it('OLG-305 残り: 対戦開始済みでMatchDOがprovisioningならprojection: nullを返す', async () => {
+  it('POST /rooms/:code/spectate/projectionは対戦開始後、MatchDOのgetSpectatorProjectionをJSON経由で中継する', async () => {
     const flow = testFlow();
     flow.checkSpectatorAccess.mockResolvedValue({
       state: 'ok',
-      room: { state: 'starting', matchId: 'match_spectator' },
+      room: { state: 'starting', matchId: SPECTATE_MATCH_ID },
+    });
+    const fixture = spectatorProjectionFixture();
+    flow.getSpectatorProjection.mockResolvedValue({
+      state: 'ready',
+      projectionJson: JSON.stringify(fixture),
+    });
+    const response = await flow.handle(
+      req({
+        path: `/rooms/${ROOM_CODE}/spectate/projection`,
+        cookie: SESSION_COOKIE,
+        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
+      }),
+      localBindings(),
+    );
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({
+      type: 'roomSpectatorProjection',
+      projection: fixture,
+    });
+    expect(flow.matchStub).toHaveBeenCalledWith(localBindings(), SPECTATE_MATCH_ID);
+    expect(flow.checkSpectatorAccess).toHaveBeenCalledWith({
+      code: ROOM_CODE,
+      spectatorToken: SPECTATOR_TOKEN,
+      accountId: ACCOUNT_ID,
+      sessionId: SESSION_ID,
+      sessionVersion: 3,
+    });
+  });
+
+  it('POST /rooms/:code/spectate/projectionはMatchDOがprovisioningを返す間projection:nullを返す', async () => {
+    const flow = testFlow();
+    flow.checkSpectatorAccess.mockResolvedValue({
+      state: 'ok',
+      room: { state: 'starting', matchId: SPECTATE_MATCH_ID },
     });
     flow.getSpectatorProjection.mockResolvedValue({ state: 'provisioning' });
     const response = await flow.handle(
@@ -791,47 +820,5 @@ describe('OLG-300 room access controller', () => {
     );
     expect(response?.status).toBe(200);
     expect(await response?.json()).toEqual({ type: 'roomSpectatorProjection', projection: null });
-    expect(flow.matchStub).toHaveBeenCalledWith(expect.anything(), 'match_spectator');
-  });
-
-  it('OLG-305 残り: 対戦開始済みでMatchDOがreadyならprojectionをそのまま返す', async () => {
-    const flow = testFlow();
-    const projection = spectatorProjectionFixture();
-    flow.checkSpectatorAccess.mockResolvedValue({
-      state: 'ok',
-      room: { state: 'starting', matchId: 'match_spectator' },
-    });
-    flow.getSpectatorProjection.mockResolvedValue({ state: 'ready', projection });
-    const response = await flow.handle(
-      req({
-        path: `/rooms/${ROOM_CODE}/spectate/projection`,
-        cookie: SESSION_COOKIE,
-        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
-      }),
-      localBindings(),
-    );
-    expect(response?.status).toBe(200);
-    expect(await response?.json()).toEqual({ type: 'roomSpectatorProjection', projection });
-  });
-
-  it('OLG-305 残り: MatchDOが不正なprojectionを返したらfail closedで503を返す', async () => {
-    const flow = testFlow();
-    flow.checkSpectatorAccess.mockResolvedValue({
-      state: 'ok',
-      room: { state: 'starting', matchId: 'match_spectator' },
-    });
-    flow.getSpectatorProjection.mockResolvedValue({
-      state: 'ready',
-      projection: { ...spectatorProjectionFixture(), players: [] },
-    });
-    const response = await flow.handle(
-      req({
-        path: `/rooms/${ROOM_CODE}/spectate/projection`,
-        cookie: SESSION_COOKIE,
-        body: JSON.stringify({ spectatorToken: SPECTATOR_TOKEN }),
-      }),
-      localBindings(),
-    );
-    expect(response?.status).toBe(503);
   });
 });

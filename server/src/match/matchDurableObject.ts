@@ -18,7 +18,6 @@ import {
   type MatchPlayerProjection,
   type MatchRevision,
   type MatchServerFrame,
-  type MatchSpectatorProjection,
   type MatchTerminalProjection,
   type MatchViewerEventBatch,
   type MatchViewerSeat,
@@ -1828,9 +1827,13 @@ export class MatchDO extends DurableObject<Env> {
    * NPC戦(match_kind!=='pvp')は観戦対象外としてfail closedする(招待観戦はPvP専用)。
    * player projectionのredactionを流用せず、createSpectatorBattleProjection(OLG-305の
    * allowlist)だけを経由するのはplayerProjectionForと同じtrust boundary方針。
+   *
+   * projectionはJSON文字列で返す(`players`がtupleを持つため、Workers RPCの型推論が
+   * tupleをarrayへ広げてしまいwrangler types --checkが失敗する既知の制約を回避する)。
+   * 呼び出し側(roomAccessController.ts)はparseMatchSpectatorProjectionで再検査してから使う。
    */
   async getSpectatorProjection(): Promise<
-    { state: 'ready'; projection: MatchSpectatorProjection } | { state: 'provisioning' }
+    { state: 'ready'; projectionJson: string } | { state: 'provisioning' }
   > {
     return this.withOperationLock(async () => {
       const existing = this.battleLifecycleRow();
@@ -1852,17 +1855,15 @@ export class MatchDO extends DurableObject<Env> {
       ) {
         throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
       }
-      return {
-        state: 'ready',
-        projection: createSpectatorBattleProjection(this.battleProjectionCheckpoint, {
-          matchId,
-          revision: this.requireBattleRevision(),
-          eventSequence: this.battleSteps.length,
-          contentVersion: lifecycle.versions.contentVersion,
-          formatVersionId: lifecycle.versions.formatVersionId,
-          terminal: this.terminalProjectionFor(lifecycle),
-        }),
-      } as const;
+      const projection = createSpectatorBattleProjection(this.battleProjectionCheckpoint, {
+        matchId,
+        revision: this.requireBattleRevision(),
+        eventSequence: this.battleSteps.length,
+        contentVersion: lifecycle.versions.contentVersion,
+        formatVersionId: lifecycle.versions.formatVersionId,
+        terminal: this.terminalProjectionFor(lifecycle),
+      });
+      return { state: 'ready', projectionJson: JSON.stringify(projection) } as const;
     });
   }
 
