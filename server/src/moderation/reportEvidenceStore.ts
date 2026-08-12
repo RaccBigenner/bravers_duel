@@ -29,7 +29,12 @@
  *     （`generateUniqueReportReceiptId`の再試行ループと同じ形）。
  */
 
-import type { BuildReportEvidenceSnapshotInput, ReportEvidenceSnapshot } from './reportEvidenceSnapshot';
+import {
+  buildReportEvidenceSnapshot,
+  reportEvidenceSnapshotsEqual,
+  type BuildReportEvidenceSnapshotInput,
+  type ReportEvidenceSnapshot,
+} from './reportEvidenceSnapshot';
 
 /** 証跡を1件保存するための入力。証跡の内容(`BuildReportEvidenceSnapshotInput`)に、保存キーとなる受付番号を加えたもの。 */
 export interface SaveReportEvidenceInput extends BuildReportEvidenceSnapshotInput {
@@ -63,4 +68,33 @@ export class ReportEvidenceStoreError extends Error {
 /** 証跡保存の入口。インメモリ実装・Supabase実装のどちらもこの形を満たす。 */
 export interface ReportEvidenceStore {
   saveEvidence(input: SaveReportEvidenceInput): Promise<SaveReportEvidenceResult>;
+}
+
+/**
+ * `ReportEvidenceStore`のインメモリ実装。
+ * chat_reportテーブル自体はG5ゲート([[g5-community-release-blocked]])未達のため、
+ * Supabase版に差し替わるまでの間、単一Worker/DurableObjectのメモリ上に証跡を保持する
+ * （プロセス再起動で消える点はSupabase版へ差し替えるまでの既知の制約）。
+ *
+ * 受付番号(`receiptId`)をMapのキーにし、`SaveReportEvidenceInput`が固定された証跡と
+ * 一致するかを`reportEvidenceSnapshotsEqual`で比較して`saved`/`replay`/`receipt_conflict`を
+ * 判定する（型のコメントに記した3状態の分岐をそのまま実装したもの）。
+ */
+export class InMemoryReportEvidenceStore implements ReportEvidenceStore {
+  readonly #snapshotsByReceiptId = new Map<string, ReportEvidenceSnapshot>();
+
+  async saveEvidence(input: SaveReportEvidenceInput): Promise<SaveReportEvidenceResult> {
+    const snapshot = buildReportEvidenceSnapshot(input);
+    const existing = this.#snapshotsByReceiptId.get(input.receiptId);
+    if (existing === undefined) {
+      this.#snapshotsByReceiptId.set(input.receiptId, snapshot);
+      return { state: 'saved', receiptId: input.receiptId, snapshot };
+    }
+    if (reportEvidenceSnapshotsEqual(existing, snapshot)) {
+      // 同じ受付番号・同じ内容の再送: 二重に書き込まず、既に保存済みの証跡をそのまま返す。
+      return { state: 'replay', receiptId: input.receiptId, snapshot: existing };
+    }
+    // 同じ受付番号に内容が異なる証跡が既にある: 既存の証跡は上書きせず保存を拒否する。
+    return { state: 'receipt_conflict' };
+  }
 }
