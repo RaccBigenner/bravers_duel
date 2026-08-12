@@ -649,8 +649,8 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 
 #### OLG-112 LINE/Google linking
 
-状態: **controllerまで実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store・
-HTTP controller）・web UIと実OAuth client登録が未着手**（2026-08-12）
+状態: **controller・web UIまで実装済み（OIDC/PKCE純粋層・DB migration/RPC・provider network層/RPC store・
+HTTP controller・連携ボタン/結果表示）・実OAuth client登録が未着手**（2026-08-12）
 
 設計8.3/8.4のとおり、内部IDは`account_id`のまま変えず、外部IDは`(issuer, subject)`だけで
 一意にする。LINE/Googleのメールが一致しても自動でアカウント統合しない。Supabase純正の
@@ -743,17 +743,39 @@ signupだけに使い続け、client-side SDKの`linkIdentity()`は使わない�
     token交換/id_token検証/finalize失敗の各errorコード伝播・成功時のredirect/finalize引数）が
     `server`ワークスペーステストでgreen。root `npm test`・`tsc --noEmit`も緑
   - 設計判断は孤立ブランチ(ship/jmsoqs1km128)に残っていたのを本流へcherry-pick統合した上で追記
+- **完了（2026-08-12）**: web UI（`web/src/online/identityLinkTransport.ts`・
+  `identityLinkCallback.ts`・`identityLinkMessages.ts`・`IdentityLinkPanel.tsx`、Home画面へ配線）
+  - `identityLinkTransport.ts`: `queueTransport.ts`と同じ形（same-origin限定・bounded read・
+    fail closed）で`POST /auth/link/{provider}/start`を叩き`{redirectUrl}`を返す。
+    `redirectUrl`はhttps絶対URLであることを検証してから使う（controllerは信頼できるが、
+    壊れた値で`javascript:`等へ遷移しないための最終防御）
+  - `identityLinkCallback.ts`（8/11実装済み）: callbackの`identityLink=success|error`queryを
+    画面用状態へ変換する純粋層。App.tsxが起動時に一度だけ読み、`history.replaceState`で
+    URLから消す（reload/「戻る」で結果表示が復活しない）
+  - `identityLinkMessages.ts`: 連携ボタン文言（LINE主/Google副）と、start/callbackどちらの
+    error codeも1箇所で文言化する`identityLinkErrorMessage`（exhaustive switch、
+    未処理のcodeが増えたらビルドが落ちる）。「未設定」（`PROVIDER_LINK_UNAVAILABLE`等）と
+    実際の失敗（`PROVIDER_DENIED`等）を別文言にし、全27 codeがja-JP/en両方で空でないことを
+    テストで固定する
+  - `IdentityLinkPanel.tsx`: LINE主/Google副ボタン（`.big-btn.slim`、44px以上のtap領域）。
+    押下でtransportを呼び、成功したら`window.location.href`でauthorize URLへ遷移、失敗したら
+    codeに応じた文言をエラー表示にする。callback結果（成功/失敗）も同じ場所に表示する。
+    色は既存パレット（成功=`#71c99c`、失敗=`.support-form-error`と同じ赤系）を再利用する
+  - Home画面の「アカウントについて」注記の直下に設置。vitest 34件（transport 9・messages 4・
+    component 8・callback既存13）とroot `npm test`・`tsc --noEmit`・build全部green。
+    PC(1280px)/mobile(375px)スクリーンショットを確認済み
+    （`screenshots/olg-112-identity-link-*.png`、`scripts/screenshot-identity-link.mjs`）
 - **未着手**:
   - Google/LINEの実OAuth client（client_id/secret）は実資源作成なので、Docker/Colima判断と同じく
     社長のアカウント・課金判断が要る。質問箱2026-08-11登録・同日「今すぐ登録する」で承諾済みだが、
     値は社長がCloudflare Workers secretへ直接入力する運用（こちらへは渡さない）のため、secret名の
     案内手順をまだ用意していない。設定が無い環境ではcontrollerが`PROVIDER_LINK_UNAVAILABLE`で
-    fail closedするだけで既存routeに影響しない。ここが揃うまでlive smoke・pgTAP実stack受入
+    fail closedするだけで既存routeに影響せず、web UIも同じcodeを「現在この連携方法は利用できません」
+    と表示するだけでfail closedに倒れる。ここが揃うまでlive smoke・pgTAP実stack受入
     （OLG-102/111/113と同じDocker/Colima待ち）はできない
-  - web UI: 連携ボタン（LINE主/Google副、設計8.1）、controllerの`identityLink`query flagを
-    読んで表示する連携済み画面。既存の認証UI自体が無いため、この段階では新規実装になる
 - 受入（設計表の条件）: ゲストがGoogle（またはLINE）連携→進行・デッキ・進行中試合がそのまま。
-  連携済み外部IDの重複linkは拒否。上記の**未着手**が全部揃うまでOLG-112をdoneにしない
+  連携済み外部IDの重複linkは拒否。上記の**未着手**（実OAuth client登録・live smoke）が
+  揃うまでOLG-112をdoneにしない
 
 #### OLG-113 secure session/seat token
 
