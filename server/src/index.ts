@@ -12,6 +12,7 @@ import { handleShopRequest } from './http/shopController';
 import { handleSupportAccessRequest } from './http/supportAccessController';
 import { handleNpcStockAdminRequest } from './http/npcStockAdminController';
 import { runDailyStockAdjustmentScheduled } from './ledger/npcStockScheduled';
+import { handleSupportAdminAccessRequest } from './http/supportAdminAccessController';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
@@ -93,6 +94,9 @@ export default {
 
     const supportResponse = await handleSupportAccessRequest(request, env);
     if (supportResponse) return supportResponse;
+
+    const supportAdminResponse = await handleSupportAdminAccessRequest(request, env);
+    if (supportAdminResponse) return supportAdminResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

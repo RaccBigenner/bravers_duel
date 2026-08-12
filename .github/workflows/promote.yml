@@ -1,0 +1,85 @@
+name: Promote development artifact to staging/production
+
+# OLG-105: developmentで検証済みのweb/dist artifact（deploy-development.ymlが
+# actions/upload-artifactで保存したもの）を「再ビルドせず」そのままstaging→production
+# へ昇格させる。development検証時と違うbuildが出て行く事故を防ぐのが目的。
+#
+# Cloudflare/Supabase側の資源がまだ無いためworkflow_dispatchのみ。資源作成後、GitHub
+# Environment "staging"/"production" にCLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_IDを
+# 設定し、"production" environmentには必須reviewerを設定してから使う。
+# 手順はdocs/OLG-105_PRODUCTION_PROMOTION.md参照。
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: '昇格させるcommit SHA（deploy-development.ymlで検証済みのもの）'
+        required: true
+      run_id:
+        description: 'そのcommitをdeployしたdeploy-development.ymlのrun ID（artifact web-dist-<sha>の取得元）'
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  promote-staging:
+    runs-on: ubuntu-latest
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: developmentで検証済みのweb/distを取得（再ビルドしない）
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-${{ inputs.sha }}
+          path: web/dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Deploy Worker（API/WebSocket + 静的アセット）
+        working-directory: server
+        run: npx wrangler deploy --env staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: staging smoke（health + SPA配信を確認）
+        run: npm run smoke:staging
+        env:
+          STG_PLAY_ORIGIN: https://stg-play.racc.games
+
+  promote-production:
+    needs: promote-staging
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: stagingで確認済みと同一のweb/distを取得（再ビルドしない）
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-${{ inputs.sha }}
+          path: web/dist
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Deploy Worker（API/WebSocket + 静的アセット）
+        working-directory: server
+        run: npx wrangler deploy --env production
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: production smoke（health + SPA配信を確認）
+        run: npm run smoke:production
+        env:
+          PLAY_ORIGIN: https://play.racc.games
