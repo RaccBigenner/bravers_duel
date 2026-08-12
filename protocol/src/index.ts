@@ -2634,6 +2634,43 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
 }
 
 /**
+ * 対象メッセージ本文に固定できる最大文字数。design 3.4のCH投稿上限（「1投稿120文字まで」）と
+ * 揃えてある。`server/src/moderation/reportEvidenceSnapshot.ts`の
+ * `MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH`（同じ値）は「投稿側の検査をすり抜けた異常系」への
+ * 二重ガード（超過分を切り詰める）であるのに対し、こちらは送信時点で弾く一次ゲートにあたる。
+ */
+export const REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH = 120;
+
+export const REPORT_SUBMISSION_VALIDATION_REJECTION_REASONS = [
+  'TARGET_MESSAGE_BODY_EMPTY',
+  'TARGET_MESSAGE_BODY_TOO_LONG',
+] as const;
+export type ReportSubmissionValidationRejectionReason =
+  (typeof REPORT_SUBMISSION_VALIDATION_REJECTION_REASONS)[number];
+
+export type ReportSubmissionValidation =
+  | { ok: true }
+  | { ok: false; reason: ReportSubmissionValidationRejectionReason };
+
+/**
+ * 通報の送信内容が受理できる形か判定する（存在確認・永続化はしない）。
+ * `parseReportSubmissionInput`が型/構造（キーの過不足・各値の型）だけを見るのに対し、
+ * こちらは既に構造検査を通った値の意味を検査する: 対象メッセージ本文が空でないか、
+ * design 3.4のCH投稿上限を超えていないか。
+ * `validateSupportTicketSubmission`と違い本文をtrimしない
+ * （対象メッセージ本文は証跡としてそのまま固定する値のため、元の見た目を変えない）。
+ */
+export function validateReportSubmission(input: ReportSubmissionInput): ReportSubmissionValidation {
+  if (input.targetMessage.body.trim().length === 0) {
+    return { ok: false, reason: 'TARGET_MESSAGE_BODY_EMPTY' };
+  }
+  if (input.targetMessage.body.length > REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH) {
+    return { ok: false, reason: 'TARGET_MESSAGE_BODY_TOO_LONG' };
+  }
+  return { ok: true };
+}
+
+/**
  * OLG-502: 通報の送信レスポンス。設計3.4「report受付番号...を本人が確認できる」
  * (2908行、block節にある記述だが通報自体にも同じく適用する)。
  * `SupportTicketResponse`/`parseSupportTicketResponse`(OLG-406)と同じ形にする

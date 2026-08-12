@@ -59,7 +59,8 @@ import {
   parseReportSubmissionResponse,
   MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES,
   MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
-  parseReportSubmissionInput,
+  REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH,
+  validateReportSubmission,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
   resolveAllowedChatPostKinds,
@@ -1412,6 +1413,105 @@ describe('@bravers/protocol scaffold', () => {
     }
   });
 
+  it('OLG-502 parseReportSubmissionInput: 正しい形を受理し、キー欠落・型違反・余分なキーを拒否する', () => {
+    const valid = {
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
+      contextBefore: [],
+      contextAfter: [],
+    };
+    expect(parseReportSubmissionInput(valid)).toEqual(valid);
+
+    for (const invalid of [
+      null,
+      undefined,
+      42,
+      'string',
+      [],
+      { ...valid, channel: '' },
+      { ...valid, channel: 42 },
+      { ...valid, category: 'harassment' },
+      { ...valid, targetMessage: { messageId: '', body: '本文' } },
+      { ...valid, targetMessage: { messageId: 'msg-1' } },
+      { ...valid, targetMessage: { messageId: 'msg-1', body: 42 } },
+      { ...valid, extra: 'not-allowed' },
+      { channel: valid.channel, category: valid.category },
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-502 validateReportSubmission: 通常の対象メッセージを受理する', () => {
+    const input = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'abusiveLanguage',
+      targetMessage: { messageId: 'msg-1', body: '通報対象の本文' },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!input) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(input)).toEqual({ ok: true });
+  });
+
+  it('OLG-502 validateReportSubmission: 空/空白のみの対象メッセージ本文はTARGET_MESSAGE_BODY_EMPTY', () => {
+    for (const body of ['', '   ', '\n\t']) {
+      const input = parseReportSubmissionInput({
+        channel: 'ja-duel-space-1',
+        category: 'spam',
+        targetMessage: { messageId: 'msg-1', body },
+        contextBefore: [],
+        contextAfter: [],
+      });
+      if (!input) throw new Error('Expected parsed input');
+      expect(validateReportSubmission(input), JSON.stringify(body)).toEqual({
+        ok: false,
+        reason: 'TARGET_MESSAGE_BODY_EMPTY',
+      });
+    }
+  });
+
+  it('OLG-502 validateReportSubmission: 対象メッセージ本文の上限ちょうどは受理、超過はTARGET_MESSAGE_BODY_TOO_LONGでtrimはしない', () => {
+    const exact = 'あ'.repeat(REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH);
+    const exactInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: exact },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!exactInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(exactInput)).toEqual({ ok: true });
+
+    const over = 'あ'.repeat(REPORT_SUBMISSION_TARGET_MESSAGE_BODY_MAX_LENGTH + 1);
+    const overInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: over },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!overInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(overInput)).toEqual({
+      ok: false,
+      reason: 'TARGET_MESSAGE_BODY_TOO_LONG',
+    });
+
+    // 前後空白を含む本文でも証跡として原文をそのまま扱う(trimしない)
+    const padded = `  ${exact}  `;
+    const paddedInput = parseReportSubmissionInput({
+      channel: 'ja-duel-space-1',
+      category: 'spam',
+      targetMessage: { messageId: 'msg-1', body: padded },
+      contextBefore: [],
+      contextAfter: [],
+    });
+    if (!paddedInput) throw new Error('Expected parsed input');
+    expect(validateReportSubmission(paddedInput)).toEqual({
+      ok: false,
+      reason: 'TARGET_MESSAGE_BODY_TOO_LONG',
+    });
+  });
   it('OLG-406 validateSupportTicketSubmission: 全種別・全kindを受理しtrim後のbodyを返す', () => {
     for (const category of SUPPORT_TICKET_CATEGORIES) {
       for (const kind of SUPPORT_TICKET_KINDS) {
