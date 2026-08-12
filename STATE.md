@@ -305,6 +305,15 @@
   このセッションのworktree自体が削除された（`bravers-duel-worktree-disk-pressure`と同じ症状）。
   commit済みの成果はbranch refで無事だったため`git worktree add`で復旧した。次にDocker実stackへ
   触るセッションは、着手前に`docker ps`で他セッションの使用状況とディスク空き容量を必ず確認すること
+- **OLG-112のweb UI（連携ボタン・連携結果表示）を2026-08-12に実装**。前回の統合時点では
+  「web UI未着手」だったが、実際には`tasks.json`が誤ってdone扱いにしていただけでコードは
+  存在しなかった（bookkeeping誤りとして修正）。`identityLinkTransport.ts`
+  （`POST /auth/link/{provider}/start`のclient、`queueTransport.ts`と同形）・
+  `identityLinkMessages.ts`（LINE/Googleボタン文言＋start/callback全error codeの文言化、
+  exhaustive switch）・`IdentityLinkPanel.tsx`（Home画面へ配線）を新規実装。vitest 34件追加、
+  root `npm test`（server 644・engine 291・web 166・admin 47）・`tsc --noEmit`・build全部green。
+  PC/mobileスクリーンショット確認済み（詳細は`docs/ONLINE_IMPLEMENTATION_BACKLOG.md` OLG-112節）。
+  残るのはGoogle/LINEの実OAuth client登録（社長決裁待ち、質問箱2026-08-11登録・未回答）のみ
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）
