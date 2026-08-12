@@ -610,7 +610,11 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - OLG-103 development/staging/production bindings（実在のCloudflare/Supabase project作成を含む。
   社長のアカウント・課金判断が要る）
 - OLG-104 migration CIとenvironment marker
-- OLG-105 production昇格workflow
+- OLG-105 production昇格workflow（**コード側完了・実資源待ち**、2026-08-12）:
+  `server/wrangler.jsonc`にenv.staging/productionを追加し、`deploy-development.yml`が
+  保存したweb/dist artifactを`promote.yml`が再ビルドせずstaging→productionへ昇格する。
+  残るCloudflare Custom Domain・Supabase project・GitHub Environment必須reviewer保護は
+  docs/OLG-105_PRODUCTION_PROMOTION.md参照
 
 ### Epic OLG-110 アカウント
 
