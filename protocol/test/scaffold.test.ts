@@ -86,6 +86,8 @@ import {
   parseSupportMessageListResponse,
   parseSupportMessageListInput,
   parseSupportMessageReplyInput,
+  parseSupportTicketThreadRequest,
+  parseSupportTicketPlayerReplyInput,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1799,6 +1801,42 @@ describe('@bravers/protocol scaffold', () => {
       { ticketId }, // bodyキー欠落
     ]) {
       expect(parseSupportMessageReplyInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketThreadRequest: 受付番号の形を検査する', () => {
+    const receiptId = 'SUP-20260811-000001';
+    expect(parseSupportTicketThreadRequest({ receiptId })).toEqual({ receiptId });
+    for (const invalid of [
+      { receiptId: 'SUP-2026081-000001' },
+      { receiptId: 'sup-20260811-000001' },
+      { receiptId, extra: true },
+      { receiptId: 42 },
+      {},
+    ]) {
+      expect(parseSupportTicketThreadRequest(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketPlayerReplyInput: 受付番号/bodyの形と長さを検査する', () => {
+    const receiptId = 'SUP-20260811-000001';
+    expect(parseSupportTicketPlayerReplyInput({ receiptId, body: '状況を教えてください' })).toEqual({
+      receiptId,
+      body: '状況を教えてください',
+    });
+    expect(parseSupportTicketPlayerReplyInput({ receiptId, body: 'x'.repeat(2_000) })).toEqual({
+      receiptId,
+      body: 'x'.repeat(2_000),
+    });
+    for (const invalid of [
+      { receiptId: 'not-a-receipt', body: '状況を教えてください' },
+      { receiptId, body: '' },
+      { receiptId, body: 'x'.repeat(2_001) },
+      { receiptId, body: 42 },
+      { receiptId, body: '状況を教えてください', extra: true },
+      { receiptId }, // bodyキー欠落
+    ]) {
+      expect(parseSupportTicketPlayerReplyInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });

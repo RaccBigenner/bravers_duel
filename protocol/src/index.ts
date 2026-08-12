@@ -3198,3 +3198,54 @@ export function parseSupportMessageReplyInput(value: unknown): SupportMessageRep
   }
   return { ticketId: value.ticketId, body: value.body };
 }
+
+/**
+ * OLG-406 残り: player側の返信スレッド閲覧・追記(`server/src/http/supportAccessController.ts`)。
+ * 管理画面(`SupportMessageListInput`/`SupportMessageReplyInput`)はticketIdで辿るが、
+ * playerは受付番号(receiptId、送信後の画面にしか表示されない設計)しか持たないため
+ * receiptIdを鍵にする。receiptIdが呼び出し元accountの所有物かどうかの確認はserver側
+ * (`supportTicketStore`)の責務で、ここでは形式だけを検査する。
+ */
+export interface SupportTicketThreadRequest {
+  receiptId: string;
+}
+
+const SUPPORT_TICKET_THREAD_REQUEST_KEYS = ['receiptId'] as const;
+
+export function parseSupportTicketThreadRequest(value: unknown): SupportTicketThreadRequest | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_TICKET_THREAD_REQUEST_KEYS, SUPPORT_TICKET_THREAD_REQUEST_KEYS) ||
+    !isValidSupportReceiptIdFormat(value.receiptId)
+  ) {
+    return null;
+  }
+  return { receiptId: value.receiptId };
+}
+
+export interface SupportTicketPlayerReplyInput {
+  receiptId: string;
+  body: string;
+}
+
+const SUPPORT_TICKET_PLAYER_REPLY_INPUT_KEYS = ['receiptId', 'body'] as const;
+
+export function parseSupportTicketPlayerReplyInput(
+  value: unknown,
+): SupportTicketPlayerReplyInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      SUPPORT_TICKET_PLAYER_REPLY_INPUT_KEYS,
+      SUPPORT_TICKET_PLAYER_REPLY_INPUT_KEYS,
+    ) ||
+    !isValidSupportReceiptIdFormat(value.receiptId) ||
+    typeof value.body !== 'string' ||
+    value.body.length < SUPPORT_MESSAGE_BODY_MIN_LENGTH ||
+    value.body.length > SUPPORT_MESSAGE_BODY_MAX_LENGTH
+  ) {
+    return null;
+  }
+  return { receiptId: value.receiptId, body: value.body };
+}

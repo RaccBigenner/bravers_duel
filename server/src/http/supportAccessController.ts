@@ -1,7 +1,10 @@
 import {
   SUPPORT_TICKET_OPTIONAL_DIAGNOSTIC_FIELDS,
+  parseSupportTicketPlayerReplyInput,
   parseSupportTicketResponse,
+  parseSupportTicketThreadRequest,
   validateSupportTicketSubmission,
+  type SupportMessageListResponse,
   type SupportTicketOptionalDiagnosticField,
 } from '@bravers/protocol';
 import {
@@ -31,6 +34,11 @@ import {
   type SupportTicketStore,
 } from '../support/supportTicketStore';
 import {
+  SupabaseSupportMessageStore,
+  SupportMessageStoreError,
+  type SupportMessageStore,
+} from '../support/supportMessageStore';
+import {
   AuthRequestError,
   hasOnlyObjectKeys,
   readAuthJsonObject,
@@ -41,11 +49,18 @@ import {
  * OLG-406: 問い合わせ・意見の送信〜受付番号表示（G4）。
  * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 249行 3.5「問い合わせ・意見」。
  * `queueAccessController.ts`と同じ形（dependency injection・exact validators・fail-closed）
- * に揃える。返信スレッド・管理画面キューの配線は別増分（`docs/ONLINE_IMPLEMENTATION_BACKLOG.md`
- * のOLG-406残り）。
+ * に揃える。管理画面キューの配線は別コントローラ（`supportAdminAccessController.ts`）。
+ *
+ * OLG-406 残り: player側の返信スレッド閲覧・追記（`/support/ticket/thread`・`/support/ticket/reply`）。
+ * playerは受付番号(receiptId)しか持たない(管理画面のようにticketIdを直接扱えない)ため、
+ * まずsessionからaccountIdを確定させ、`supportTicketStore.findTicketIdByReceipt`で
+ * 「そのaccountが所有するticketか」まで検査してからメッセージ層へ渡す。ログイン確認
+ * （sessionクッキー）は`resolvePrincipal`を経由する既存の送信フローと同じ関数を再利用する。
  */
 
 const SUBMIT_PATH = '/support/ticket';
+const THREAD_PATH = '/support/ticket/thread';
+const REPLY_PATH = '/support/ticket/reply';
 const MAX_RECEIPT_ID_ATTEMPTS = 5;
 
 /** matchId/eventSequenceは対戦中の自動添付、残りは設計3.5の同意対象の任意項目。 */
@@ -60,6 +75,7 @@ export interface SupportAccessBindings extends SessionRuntimeBindings {}
 export interface SupportAccessDependencies {
   createStore(credential: SessionStoreCredential, signal: AbortSignal): SessionStore;
   createTicketStore(credential: SessionStoreCredential, signal: AbortSignal): SupportTicketStore;
+  createMessageStore(credential: SessionStoreCredential, signal: AbortSignal): SupportMessageStore;
   randomDigit(): number;
   now(): Date;
 }
@@ -80,6 +96,8 @@ const DEFAULT_DEPENDENCIES = Object.freeze({
     new SupabaseSessionStore(credential, { signal, timeoutMs: 7_000 }),
   createTicketStore: (credential, signal) =>
     new SupabaseSupportTicketStore(credential, { signal, timeoutMs: 7_000 }),
+  createMessageStore: (credential, signal) =>
+    new SupabaseSupportMessageStore(credential, { signal, timeoutMs: 7_000 }),
   randomDigit: secureRandomDigit,
   now: () => new Date(),
 } satisfies SupportAccessDependencies);
@@ -112,6 +130,17 @@ function integrityFailure(): Response {
 
 function unavailable(): Response {
   return supportJson({ error: 'SUPPORT_ACCESS_UNAVAILABLE' }, 503);
+}
+
+function ticketNotFound(): Response {
+  return supportJson({ error: 'SUPPORT_TICKET_NOT_FOUND' }, 404);
+}
+
+function route(pathname: string): 'submit' | 'thread' | 'reply' | null {
+  if (pathname === SUBMIT_PATH) return 'submit';
+  if (pathname === THREAD_PATH) return 'thread';
+  if (pathname === REPLY_PATH) return 'reply';
+  return null;
 }
 
 async function resolvePrincipal(
@@ -207,7 +236,8 @@ export function createSupportAccessRequestHandler(
     } catch {
       return null;
     }
-    if (url.pathname !== SUBMIT_PATH) return null;
+    const matched = route(url.pathname);
+    if (!matched) return null;
     if (request.method !== 'POST') {
       return supportJson({ error: 'METHOD_NOT_ALLOWED' }, 405, { Allow: 'POST' });
     }
@@ -215,50 +245,101 @@ export function createSupportAccessRequestHandler(
     try {
       const policy = createSessionRequestPolicy(bindings);
       validateUnsafeAuthRequest(request, policy.appOrigin);
-      const rawBody = await readAuthJsonObject(request);
-      if (!hasOnlyObjectKeys(rawBody, ['category', 'kind', 'body', 'diagnostics'])) {
-        throw new AuthRequestError('AUTH_BODY_INVALID', 400);
-      }
 
-      const validation = validateSupportTicketSubmission(rawBody);
-      const diagnostics = sanitizedDiagnostics(rawBody.diagnostics);
-      if (!validation.ok || diagnostics === null) {
-        return supportJson(
-          { error: !validation.ok ? validation.reason : 'DIAGNOSTICS_INVALID' },
-          400,
+      if (matched === 'submit') {
+        const rawBody = await readAuthJsonObject(request);
+        if (!hasOnlyObjectKeys(rawBody, ['category', 'kind', 'body', 'diagnostics'])) {
+          throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        }
+
+        const validation = validateSupportTicketSubmission(rawBody);
+        const diagnostics = sanitizedDiagnostics(rawBody.diagnostics);
+        if (!validation.ok || diagnostics === null) {
+          return supportJson(
+            { error: !validation.ok ? validation.reason : 'DIAGNOSTICS_INVALID' },
+            400,
+          );
+        }
+
+        const config = createSessionRuntimeConfig(bindings);
+        const profile = resolveCookieProfile(config.appEnvironment, request.url);
+        const resolution = await resolvePrincipal(request, config, profile, dependencies);
+        if ('response' in resolution) return resolution.response;
+        const principal = resolution.principal;
+
+        const ticketStore = dependencies.createTicketStore(config.storeCredential, request.signal);
+        const submitted = await submitWithReceiptRetry(
+          ticketStore,
+          principal.accountId,
+          rawBody.category as string,
+          rawBody.kind as string,
+          validation.body,
+          diagnostics,
+          dependencies,
         );
+        if (!submitted) return unavailable();
+
+        const parsed = parseSupportTicketResponse({
+          type: 'supportTicket',
+          receiptId: submitted.receiptId,
+          kind: rawBody.kind,
+        });
+        return parsed ? supportJson(parsed, 200) : unavailable();
       }
 
+      // 'thread' / 'reply': まずログイン確認（sessionクッキー）を済ませてからreceiptIdの
+      // 所有者を検査する（未ログイン・他人の受付番号のどちらでも中身を読ませない）。
       const config = createSessionRuntimeConfig(bindings);
       const profile = resolveCookieProfile(config.appEnvironment, request.url);
       const resolution = await resolvePrincipal(request, config, profile, dependencies);
       if ('response' in resolution) return resolution.response;
       const principal = resolution.principal;
 
+      const rawBody = await readAuthJsonObject(request);
       const ticketStore = dependencies.createTicketStore(config.storeCredential, request.signal);
-      const submitted = await submitWithReceiptRetry(
-        ticketStore,
-        principal.accountId,
-        rawBody.category as string,
-        rawBody.kind as string,
-        validation.body,
-        diagnostics,
-        dependencies,
-      );
-      if (!submitted) return unavailable();
+      const messageStore = dependencies.createMessageStore(config.storeCredential, request.signal);
 
-      const parsed = parseSupportTicketResponse({
-        type: 'supportTicket',
-        receiptId: submitted.receiptId,
-        kind: rawBody.kind,
-      });
-      return parsed ? supportJson(parsed, 200) : unavailable();
+      if (matched === 'thread') {
+        const input = parseSupportTicketThreadRequest(rawBody);
+        if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        const lookup = await ticketStore.findTicketIdByReceipt(principal.accountId, input.receiptId);
+        if (lookup.state === 'not_found') return ticketNotFound();
+        const result = await messageStore.listMessages(lookup.ticketId);
+        if (result.state === 'not_found') return ticketNotFound();
+        const response: SupportMessageListResponse = {
+          type: 'supportMessageList',
+          messages: result.messages.map((message) => ({
+            messageId: message.messageId,
+            sender: message.sender,
+            body: message.body,
+            createdAtEpochMs: Date.parse(message.createdAt),
+          })),
+        };
+        return supportJson(response, 200);
+      }
+
+      const input = parseSupportTicketPlayerReplyInput(rawBody);
+      if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+      const lookup = await ticketStore.findTicketIdByReceipt(principal.accountId, input.receiptId);
+      if (lookup.state === 'not_found') return ticketNotFound();
+      const posted = await messageStore.postMessage(lookup.ticketId, 'player', input.body);
+      if (posted.state === 'not_found') return ticketNotFound();
+      return supportJson(
+        {
+          messageId: posted.message.messageId,
+          sender: posted.message.sender,
+          body: posted.message.body,
+          createdAtEpochMs: Date.parse(posted.message.createdAt),
+        },
+        200,
+      );
     } catch (error) {
       if (error instanceof AuthRequestError) {
         return supportJson({ error: error.code }, error.status);
       }
       if (error instanceof SessionRuntimeConfigError) return unavailable();
       if (error instanceof SupportTicketStoreError) return unavailable();
+      if (error instanceof SupportMessageStoreError) return unavailable();
       return unavailable();
     }
   };

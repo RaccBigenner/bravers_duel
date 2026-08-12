@@ -112,8 +112,15 @@ HTTP入口は`server/src/http/supportAdminAccessController.ts`
 （POST /support/admin/tickets/messages, POST /support/admin/tickets/reply、同じ固定bearer token）、
 Web UIは`SupportAdminQueue.tsx`の展開したチケット詳細内。senderは常に'admin'固定
 （clientから選ばせない）。
-残るのはプレイヤー側の返信閲覧/追記導線（`SupportForm.tsx`側、受付番号でスレッドを見る手段が
-まだ無い）・バトル中メニューからの導線（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
+プレイヤー側の返信閲覧/追記導線も実装済み: 受付番号(receiptId)を鍵に所有者確認する
+`get_support_ticket_by_receipt` RPC（`server/migrations/20260812150000_support_ticket_player_thread.sql`、
+`support_ticket.account_id`との一致とqueue='support'の両方を検査し、他人のticketは`not_found`として
+実在を漏らさない）、HTTP入口は`server/src/http/supportAccessController.ts`のログイン確認つき
+（sessionクッキー）新設2経路 `POST /support/ticket/thread`（一覧、`list_support_messages`を再利用）・
+`POST /support/ticket/reply`（追記、`submit_support_message`をsender='player'固定で呼ぶ）。
+画面は`SupportForm.tsx`の受付番号表示直後に出る「やり取りを見る」ボタン（response_required時のみ、
+`SupportThread`コンポーネント）。残るのはバトル中メニューからの問い合わせ導線（他OLG-4xxはG2/G3完了後に
+着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 

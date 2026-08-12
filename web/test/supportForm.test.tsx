@@ -6,7 +6,7 @@ import {
   type SupportTicketSubmission,
   type SupportTicketTransport,
 } from '../src/online/supportTicketTransport';
-import type { SupportTicketResponse } from '@bravers/protocol';
+import type { SupportMessage, SupportTicketResponse } from '@bravers/protocol';
 
 class FakeSupportTicketTransport implements SupportTicketTransport {
   submitImpl: (input: SupportTicketSubmission) => Promise<SupportTicketResponse> = async () => ({
@@ -14,10 +14,27 @@ class FakeSupportTicketTransport implements SupportTicketTransport {
     receiptId: 'SUP-20260811-000001',
     kind: 'response_required',
   });
+  getThreadImpl: (receiptId: string) => Promise<readonly SupportMessage[]> = async () => [];
+  replyImpl: (receiptId: string, body: string) => Promise<SupportMessage> = async (_receiptId, body) => ({
+    messageId: '2',
+    sender: 'player',
+    body,
+    createdAtEpochMs: 1_723_000_001_000,
+  });
   calls: SupportTicketSubmission[] = [];
+  threadCalls: string[] = [];
+  replyCalls: Array<{ receiptId: string; body: string }> = [];
   submit(input: SupportTicketSubmission): Promise<SupportTicketResponse> {
     this.calls.push(input);
     return this.submitImpl(input);
+  }
+  getThread(receiptId: string): Promise<readonly SupportMessage[]> {
+    this.threadCalls.push(receiptId);
+    return this.getThreadImpl(receiptId);
+  }
+  reply(receiptId: string, body: string): Promise<SupportMessage> {
+    this.replyCalls.push({ receiptId, body });
+    return this.replyImpl(receiptId, body);
   }
 }
 
@@ -139,5 +156,74 @@ describe('OLG-406: SupportForm', () => {
 
     expect(findByText(renderer!, '通信エラーが発生しました。もう一度お試しください。')).toHaveLength(1);
     expect(() => button(renderer!, '送信する')).not.toThrow();
+  });
+
+  async function reachReceipt(current: ReactTestRenderer, kind: 'response_required' | 'feedback_only') {
+    selectCategory(current, 'bug');
+    chooseKind(current, kind);
+    typeBody(current, '対戦中にカードが引けません');
+    act(() => { button(current, '送信する').props.onClick(); });
+    await flush();
+  }
+
+  it('返信要否が「返信は不要」の場合は「やり取りを見る」ボタンを出さない', async () => {
+    const transport = new FakeSupportTicketTransport();
+    transport.submitImpl = async () => ({ type: 'supportTicket', receiptId: 'SUP-20260811-000001', kind: 'feedback_only' });
+    act(() => {
+      renderer = create(<SupportForm transport={transport} onExit={() => undefined} />);
+    });
+    await reachReceipt(renderer!, 'feedback_only');
+
+    expect(() => button(renderer!, 'やり取りを見る')).toThrow();
+  });
+
+  it('「やり取りを見る」を押すとgetThreadを呼びスレッドを表示する', async () => {
+    const transport = new FakeSupportTicketTransport();
+    transport.getThreadImpl = async () => [
+      { messageId: '1', sender: 'admin', body: 'ご連絡ありがとうございます。確認しています。', createdAtEpochMs: 1_723_000_000_000 },
+    ];
+    act(() => {
+      renderer = create(<SupportForm transport={transport} onExit={() => undefined} />);
+    });
+    await reachReceipt(renderer!, 'response_required');
+
+    act(() => { button(renderer!, 'やり取りを見る').props.onClick(); });
+    await flush();
+
+    expect(transport.threadCalls).toEqual(['SUP-20260811-000001']);
+    expect(findByText(renderer!, 'ご連絡ありがとうございます。確認しています。')).toHaveLength(1);
+  });
+
+  it('追記を送るとreplyへ受付番号とtrim後の本文を渡し、一覧へ追加する', async () => {
+    const transport = new FakeSupportTicketTransport();
+    transport.getThreadImpl = async () => [];
+    act(() => {
+      renderer = create(<SupportForm transport={transport} onExit={() => undefined} />);
+    });
+    await reachReceipt(renderer!, 'response_required');
+    act(() => { button(renderer!, 'やり取りを見る').props.onClick(); });
+    await flush();
+
+    const textarea = renderer!.root.findByType('textarea');
+    act(() => { textarea.props.onChange({ target: { value: '  続報です  ' } }); });
+    act(() => { button(renderer!, '追記を送る').props.onClick(); });
+    await flush();
+
+    expect(transport.replyCalls).toEqual([{ receiptId: 'SUP-20260811-000001', body: '続報です' }]);
+    expect(findByText(renderer!, '続報です')).toHaveLength(1);
+  });
+
+  it('スレッド取得に失敗したらエラーメッセージを表示し、画面を空白にしない', async () => {
+    const transport = new FakeSupportTicketTransport();
+    transport.getThreadImpl = async () => { throw new SupportTicketTransportError('SUPPORT_TICKET_NOT_FOUND'); };
+    act(() => {
+      renderer = create(<SupportForm transport={transport} onExit={() => undefined} />);
+    });
+    await reachReceipt(renderer!, 'response_required');
+
+    act(() => { button(renderer!, 'やり取りを見る').props.onClick(); });
+    await flush();
+
+    expect(findByText(renderer!, '受付番号が見つかりませんでした。番号をご確認ください。')).toHaveLength(1);
   });
 });

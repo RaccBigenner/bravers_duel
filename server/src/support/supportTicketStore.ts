@@ -71,6 +71,15 @@ export type SupportTicketAdminStatusUpdateResult =
   | { state: 'updated'; ticketId: string; status: string }
   | { state: 'not_found' };
 
+/**
+ * OLG-406 残り: player側の返信スレッド閲覧・追記。playerは受付番号(receiptId)しか持たないため
+ * accountId+receiptIdからticketIdを引く。他人のticketは`not_found`として返し(所有者不一致を
+ * 別のエラーコードで区別しない)、receiptIdの実在を総当たりで探索されても情報を漏らさない。
+ */
+export type SupportTicketLookupResult =
+  | { state: 'found'; ticketId: string }
+  | { state: 'not_found' };
+
 export interface SupportTicketStore {
   submitTicket(input: SupportTicketSubmission): Promise<SupportTicketSubmitResult>;
   listTickets(filter: SupportTicketAdminListFilter): Promise<SupportTicketAdminSummary[]>;
@@ -79,6 +88,7 @@ export interface SupportTicketStore {
     status: string,
     note: string | null,
   ): Promise<SupportTicketAdminStatusUpdateResult>;
+  findTicketIdByReceipt(accountId: string, receiptId: string): Promise<SupportTicketLookupResult>;
 }
 
 interface SupportTicketStoreDependencies {
@@ -363,5 +373,22 @@ export class SupabaseSupportTicketStore implements SupportTicketStore {
       ticketId: responseUuid(value.ticket_id),
       status: responseEnum(value.status, STATUSES),
     };
+  }
+
+  async findTicketIdByReceipt(
+    accountId: string,
+    receiptId: string,
+  ): Promise<SupportTicketLookupResult> {
+    const value = object(
+      await this.#rpc('get_support_ticket_by_receipt', {
+        p_account_id: inputUuid(accountId),
+        p_receipt_id: inputReceiptId(receiptId),
+      }),
+    );
+    if (value.state === 'not_found') return { state: 'not_found' };
+    if (value.state !== 'found') {
+      throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
+    }
+    return { state: 'found', ticketId: responseUuid(value.ticket_id) };
   }
 }

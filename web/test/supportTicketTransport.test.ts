@@ -83,4 +83,44 @@ describe('OLG-406: supportTicketTransport', () => {
     await expect(transport.submit(submission())).rejects.toBeInstanceOf(SupportTicketTransportError);
     await expect(transport.submit(submission())).rejects.toMatchObject({ code: 'NETWORK' });
   });
+
+  it('getThreadはsame-origin POST /support/ticket/threadへreceiptIdを送りメッセージ配列を返す', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const message = { messageId: '1', sender: 'admin' as const, body: '確認しています', createdAtEpochMs: 1_723_000_000_000 };
+    const transport = new BrowserSupportTicketTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ type: 'supportMessageList', messages: [message] });
+      },
+    });
+    const result = await transport.getThread('SUP-20260811-000001');
+    expect(result).toEqual([message]);
+    expect(calls[0]?.input).toBe('/support/ticket/thread');
+    expect(calls[0]?.init).toMatchObject({ method: 'POST', credentials: 'same-origin' });
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ receiptId: 'SUP-20260811-000001' }));
+  });
+
+  it('getThreadは404をSUPPORT_TICKET_NOT_FOUNDへ写す', async () => {
+    const transport = new BrowserSupportTicketTransport({
+      fetch: async () => jsonResponse({ error: 'SUPPORT_TICKET_NOT_FOUND' }, 404),
+    });
+    await expect(transport.getThread('SUP-20260811-000001')).rejects.toMatchObject({
+      code: 'SUPPORT_TICKET_NOT_FOUND',
+      status: 404,
+    });
+  });
+
+  it('replyはsame-origin POST /support/ticket/replyへreceiptId/bodyを送り投稿されたmessageを返す', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserSupportTicketTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ messageId: '2', sender: 'player', body: '返信します', createdAtEpochMs: 1_723_000_001_000 });
+      },
+    });
+    const result = await transport.reply('SUP-20260811-000001', '返信します');
+    expect(result).toEqual({ messageId: '2', sender: 'player', body: '返信します', createdAtEpochMs: 1_723_000_001_000 });
+    expect(calls[0]?.input).toBe('/support/ticket/reply');
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ receiptId: 'SUP-20260811-000001', body: '返信します' }));
+  });
 });

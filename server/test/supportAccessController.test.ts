@@ -12,9 +12,15 @@ import {
   type SupportAccessDependencies,
 } from '../src/http/supportAccessController';
 import type {
+  SupportTicketLookupResult,
   SupportTicketStore,
   SupportTicketSubmitResult,
 } from '../src/support/supportTicketStore';
+import type {
+  SupportMessageListResult,
+  SupportMessagePostResult,
+  SupportMessageStore,
+} from '../src/support/supportMessageStore';
 
 const ORIGIN = 'http://127.0.0.1:8787';
 const ACCOUNT_ID = '33333333-4444-4555-8666-777777777777';
@@ -82,7 +88,12 @@ const CREATED_RESULT: SupportTicketSubmitResult = {
 
 function fakeTicketStore(
   results: readonly SupportTicketSubmitResult[] = [CREATED_RESULT],
-): { store: SupportTicketStore; submitTicket: ReturnType<typeof vi.fn> } {
+  lookupResult: SupportTicketLookupResult = { state: 'not_found' },
+): {
+  store: SupportTicketStore;
+  submitTicket: ReturnType<typeof vi.fn>;
+  findTicketIdByReceipt: ReturnType<typeof vi.fn>;
+} {
   let call = 0;
   const submitTicket = vi.fn(async () => {
     const result = results[Math.min(call, results.length - 1)];
@@ -91,7 +102,31 @@ function fakeTicketStore(
   });
   const listTickets = vi.fn(async () => []);
   const updateTicketStatus = vi.fn(async () => ({ state: 'not_found' as const }));
-  return { store: { submitTicket, listTickets, updateTicketStatus }, submitTicket };
+  const findTicketIdByReceipt = vi.fn(async () => lookupResult);
+  return {
+    store: { submitTicket, listTickets, updateTicketStatus, findTicketIdByReceipt },
+    submitTicket,
+    findTicketIdByReceipt,
+  };
+}
+
+const THREAD_MESSAGE = {
+  messageId: '1',
+  sender: 'admin' as const,
+  body: 'ご連絡ありがとうございます。確認しています。',
+  createdAt: '2026-08-12T00:00:00.000Z',
+};
+
+function fakeMessageStore(
+  listResult: SupportMessageListResult = { state: 'ok', messages: [THREAD_MESSAGE] },
+  postResult: SupportMessagePostResult = {
+    state: 'created',
+    message: { messageId: '2', sender: 'player', body: '返信します', createdAt: '2026-08-12T00:01:00.000Z' },
+  },
+): { store: SupportMessageStore; listMessages: ReturnType<typeof vi.fn>; postMessage: ReturnType<typeof vi.fn> } {
+  const listMessages = vi.fn(async () => listResult);
+  const postMessage = vi.fn(async () => postResult);
+  return { store: { listMessages, postMessage }, listMessages, postMessage };
 }
 
 function testFlow(
@@ -99,15 +134,20 @@ function testFlow(
   ticketResults: readonly SupportTicketSubmitResult[] = [CREATED_RESULT],
   randomDigits: readonly number[] = [1, 2, 3, 4, 5, 6],
   now: Date = new Date(Date.UTC(2026, 7, 11)),
+  lookupResult: SupportTicketLookupResult = { state: 'not_found' },
+  messageStoreOverrides: { listResult?: SupportMessageListResult; postResult?: SupportMessagePostResult } = {},
 ) {
   const createStore = vi.fn((_credential: SessionStoreCredential, _signal: AbortSignal) => sessionStore);
-  const ticket = fakeTicketStore(ticketResults);
+  const ticket = fakeTicketStore(ticketResults, lookupResult);
   const createTicketStore = vi.fn((_credential: SessionStoreCredential, _signal: AbortSignal) => ticket.store);
+  const message = fakeMessageStore(messageStoreOverrides.listResult, messageStoreOverrides.postResult);
+  const createMessageStore = vi.fn((_credential: SessionStoreCredential, _signal: AbortSignal) => message.store);
   let digitIndex = 0;
   const randomDigit = vi.fn(() => randomDigits[digitIndex++ % randomDigits.length]);
   const dependencies = {
     createStore,
     createTicketStore,
+    createMessageStore,
     randomDigit,
     now: () => now,
   } satisfies SupportAccessDependencies;
@@ -117,6 +157,9 @@ function testFlow(
     createStore,
     createTicketStore,
     submitTicket: ticket.submitTicket,
+    findTicketIdByReceipt: ticket.findTicketIdByReceipt,
+    listMessages: message.listMessages,
+    postMessage: message.postMessage,
   };
 }
 
@@ -312,5 +355,112 @@ describe('OLG-406 support access controller', () => {
     );
     expect(response?.status).toBe(503);
     expect(flow.submitTicket).toHaveBeenCalledTimes(1);
+  });
+});
+
+const THREAD_TICKET_ID = '55555555-6666-4777-8888-999999999999';
+const RECEIPT_ID = 'SUP-20260811-000000';
+const THREAD_PATH = '/support/ticket/thread';
+const REPLY_PATH = '/support/ticket/reply';
+
+function threadReq(overrides: Partial<RequestOptions> = {}): Request {
+  return req({
+    path: THREAD_PATH,
+    cookie: SESSION_COOKIE,
+    body: JSON.stringify({ receiptId: RECEIPT_ID }),
+    ...overrides,
+  });
+}
+
+function replyReq(overrides: Partial<RequestOptions> = {}): Request {
+  return req({
+    path: REPLY_PATH,
+    cookie: SESSION_COOKIE,
+    body: JSON.stringify({ receiptId: RECEIPT_ID, body: '返信します' }),
+    ...overrides,
+  });
+}
+
+describe('OLG-406 残り: player側の返信スレッド閲覧・追記（ログイン確認つき）', () => {
+  it('GETは405 Allow:POSTを返す（threadもreplyも）', async () => {
+    const flow = testFlow();
+    expect((await flow.handle(threadReq({ method: 'GET' }), localBindings()))?.status).toBe(405);
+    expect((await flow.handle(replyReq({ method: 'GET' }), localBindings()))?.status).toBe(405);
+  });
+
+  it('未ログイン（sessionクッキー無し）は401を返し、ticket/messageストアには触れない', async () => {
+    const flow = testFlow();
+    const threadResponse = await flow.handle(threadReq({ cookie: undefined }), localBindings());
+    expect(threadResponse?.status).toBe(401);
+    expect(flow.findTicketIdByReceipt).not.toHaveBeenCalled();
+
+    const replyResponse = await flow.handle(replyReq({ cookie: undefined }), localBindings());
+    expect(replyResponse?.status).toBe(401);
+    expect(flow.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('bodyの形式が不正なら400を返す（受付番号の形式違反・余分なキー）', async () => {
+    const flow = testFlow();
+    const badReceipt = await flow.handle(
+      threadReq({ body: JSON.stringify({ receiptId: 'not-a-receipt' }) }),
+      localBindings(),
+    );
+    expect(badReceipt?.status).toBe(400);
+
+    const extraKey = await flow.handle(
+      replyReq({ body: JSON.stringify({ receiptId: RECEIPT_ID, body: '返信します', extra: true }) }),
+      localBindings(),
+    );
+    expect(extraKey?.status).toBe(400);
+  });
+
+  it('他人の受付番号・存在しない受付番号は404を返し、本文を漏らさない', async () => {
+    const flow = testFlow(fakeStore(), [CREATED_RESULT], undefined, undefined, { state: 'not_found' });
+    const threadResponse = await flow.handle(threadReq(), localBindings());
+    expect(threadResponse?.status).toBe(404);
+    expect(await threadResponse?.json()).toEqual({ error: 'SUPPORT_TICKET_NOT_FOUND' });
+    expect(flow.listMessages).not.toHaveBeenCalled();
+
+    const replyResponse = await flow.handle(replyReq(), localBindings());
+    expect(replyResponse?.status).toBe(404);
+    expect(flow.postMessage).not.toHaveBeenCalled();
+  });
+
+  it('所有者確認が通ればスレッドを200で返す', async () => {
+    const flow = testFlow(fakeStore(), [CREATED_RESULT], undefined, undefined, {
+      state: 'found',
+      ticketId: THREAD_TICKET_ID,
+    });
+    const response = await flow.handle(threadReq(), localBindings());
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({
+      type: 'supportMessageList',
+      messages: [
+        {
+          messageId: '1',
+          sender: 'admin',
+          body: 'ご連絡ありがとうございます。確認しています。',
+          createdAtEpochMs: Date.parse('2026-08-12T00:00:00.000Z'),
+        },
+      ],
+    });
+    expect(flow.findTicketIdByReceipt).toHaveBeenCalledWith(ACCOUNT_ID, RECEIPT_ID);
+    expect(flow.listMessages).toHaveBeenCalledWith(THREAD_TICKET_ID);
+  });
+
+  it('所有者確認が通れば返信をsender=playerで保存し、200で返す', async () => {
+    const flow = testFlow(fakeStore(), [CREATED_RESULT], undefined, undefined, {
+      state: 'found',
+      ticketId: THREAD_TICKET_ID,
+    });
+    const response = await flow.handle(replyReq(), localBindings());
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({
+      messageId: '2',
+      sender: 'player',
+      body: '返信します',
+      createdAtEpochMs: Date.parse('2026-08-12T00:01:00.000Z'),
+    });
+    expect(flow.postMessage).toHaveBeenCalledWith(THREAD_TICKET_ID, 'player', '返信します');
   });
 });

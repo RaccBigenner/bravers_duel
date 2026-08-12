@@ -130,4 +130,46 @@ describe('OLG-406残り SupabaseSupportTicketStore(管理画面キュー)', () =
     ).rejects.toBeInstanceOf(SupportTicketStoreError);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  const ACCOUNT_ID = '11111111-2222-4333-8444-555555555555';
+  const RECEIPT_ID = 'SUP-20260811-000000';
+
+  it('findTicketIdByReceiptはaccountId/receiptIdをRPCへ渡し、見つかればticketIdを返す', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'found', ticket_id: TICKET_ID }));
+    const store = new SupabaseSupportTicketStore(credential, { fetch: fetchMock });
+
+    await expect(store.findTicketIdByReceipt(ACCOUNT_ID, RECEIPT_ID)).resolves.toEqual({
+      state: 'found',
+      ticketId: TICKET_ID,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:54321/rest/v1/rpc/get_support_ticket_by_receipt');
+    expect(JSON.parse(init.body as string)).toEqual({
+      p_account_id: ACCOUNT_ID,
+      p_receipt_id: RECEIPT_ID,
+    });
+  });
+
+  it('findTicketIdByReceiptは見つからない(他人のticket含む)場合not_foundを返す', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'not_found' }));
+    const store = new SupabaseSupportTicketStore(credential, { fetch: fetchMock });
+
+    await expect(store.findTicketIdByReceipt(ACCOUNT_ID, RECEIPT_ID)).resolves.toEqual({
+      state: 'not_found',
+    });
+  });
+
+  it('findTicketIdByReceiptは不正な形式のaccountId/receiptIdをRPC送信前にfail closedで拒否する', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'not_found' }));
+    const store = new SupabaseSupportTicketStore(credential, { fetch: fetchMock });
+
+    await expect(store.findTicketIdByReceipt('not-a-uuid', RECEIPT_ID)).rejects.toBeInstanceOf(
+      SupportTicketStoreError,
+    );
+    await expect(store.findTicketIdByReceipt(ACCOUNT_ID, 'not-a-receipt')).rejects.toBeInstanceOf(
+      SupportTicketStoreError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });
