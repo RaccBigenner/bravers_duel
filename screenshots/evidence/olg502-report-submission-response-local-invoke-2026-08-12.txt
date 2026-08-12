@@ -1,0 +1,55 @@
+=== OLG-502: ローカルで実際に叩き受付番号が返ることを確認した記録 2026-08-12 ===
+目的: submitReportWithReceiptRetry + buildReportSubmissionResponse を
+  モックではない乱数(Math.random)で実際に呼び出し、返ってくるreceiptIdが
+  本物のフォーマットで返ること、再送(replay)でも同じ受付番号に収束することを確認する。
+
+--- 実行: npx vitest run _manualReportSubmissionInvoke --reporter=verbose (server workspace) ---
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyousr338/server
+
+Using secrets defined in process.env
+stdout | test/_manualReportSubmissionInvoke.test.ts > OLG-502 手動実行: 通報→保存→受付番号返却を実際に叩く > 新規通報でcreated + 受付番号入りレスポンスが返る
+--- OLG-502 実行結果(新規) ---
+outcome.state = created
+response = {"type":"reportSubmission","receiptId":"RPT-20260812-499380","category":"abusiveLanguage"}
+
+stdout | test/_manualReportSubmissionInvoke.test.ts > OLG-502 手動実行: 通報→保存→受付番号返却を実際に叩く > 新規通報でcreated + 受付番号入りレスポンスが返る
+--- OLG-502 実行結果(再送/replay) ---
+resendOutcome.state = replay
+resendResponse = {"type":"reportSubmission","receiptId":"RPT-20260812-499380","category":"abusiveLanguage"}
+--- store.recordCount = 1 (証跡は1件のまま増えない) ---
+
+ ✓ test/_manualReportSubmissionInvoke.test.ts > OLG-502 手動実行: 通報→保存→受付番号返却を実際に叩く > 新規通報でcreated + 受付番号入りレスポンスが返る 3ms
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  19:47:57
+   Duration  416ms (transform 59ms, setup 0ms, import 99ms, tests 4ms, environment 0ms)
+
+
+--- 上記の一時テストファイル(server/test/_manualReportSubmissionInvoke.test.ts)は記録取得後に削除済み ---
+
+--- 恒久テスト: npm --workspace server run test -- reportSubmissionLogic ---
+
+> @bravers/server@0.1.0 test
+> npm run typecheck && vitest run reportSubmissionLogic
+
+
+> @bravers/server@0.1.0 typecheck
+> wrangler types --check && tsc --noEmit
+
+
+ ⛅️ wrangler 4.118.0 (update available 4.121.0)
+───────────────────────────────────────────────
+✨ Types at worker-configuration.d.ts are up to date.
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyousr338/server
+
+Using secrets defined in process.env
+
+ Test Files  1 passed (1)
+      Tests  14 passed (14)
+   Start at  19:48:13
+   Duration  781ms (transform 79ms, setup 0ms, import 125ms, tests 6ms, environment 0ms)
+

@@ -3,6 +3,7 @@ import { isValidReportReceiptIdFormat } from '@bravers/protocol';
 import { buildReportEvidenceSnapshot } from '../src/moderation/reportEvidenceSnapshot';
 import {
   InMemoryReportSubmissionStore,
+  buildReportSubmissionResponse,
   submitReportWithReceiptRetry,
   type ReportRecord,
   type ReportStoreInsertResult,
@@ -273,5 +274,72 @@ describe('OLG-502 submitReportWithReceiptRetry: 受付番号の枯渇', () => {
       submittedAt,
     );
     expect(result.state).toBe('receipt_exhausted');
+  });
+});
+
+describe('OLG-502 buildReportSubmissionResponse: 保存が終わった直後に受付番号を返す', () => {
+  it("'created'は保存した受付番号・分類をそのままレスポンスとして返す", async () => {
+    const store = new InMemoryReportSubmissionStore();
+    const result = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1') },
+      () => 0,
+      submittedAt,
+    );
+    const response = buildReportSubmissionResponse(result);
+    expect(result.state).toBe('created');
+    if (result.state !== 'created') throw new Error('expected created');
+    expect(response).toEqual({
+      type: 'reportSubmission',
+      receiptId: result.record.receiptId,
+      category: 'abusiveLanguage',
+    });
+  });
+
+  it("'replay'(同一内容の再送)も同じ受付番号をレスポンスとして返す(証跡は増やさず本人には即座に応答する)", async () => {
+    const store = new InMemoryReportSubmissionStore();
+    const input = { idempotencyKey: 'key-1', evidence: evidence('reporter-1') };
+    const first = await submitReportWithReceiptRetry(store, input, () => 1, submittedAt);
+    const resend = await submitReportWithReceiptRetry(store, input, () => 2, submittedAt);
+
+    expect(resend.state).toBe('replay');
+    const firstResponse = buildReportSubmissionResponse(first);
+    const resendResponse = buildReportSubmissionResponse(resend);
+    expect(resendResponse).toEqual(firstResponse);
+  });
+
+  it("'key_conflict'は受付番号を持たないためnullを返す(呼び出し側がエラー応答を組み立てる)", async () => {
+    const store = new InMemoryReportSubmissionStore();
+    await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1') },
+      () => 1,
+      submittedAt,
+    );
+    const tampered = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1', 'different-target-message') },
+      () => 2,
+      submittedAt,
+    );
+    expect(buildReportSubmissionResponse(tampered)).toBeNull();
+  });
+
+  it("'receipt_exhausted'も受付番号を持たないためnullを返す", async () => {
+    const store: ReportSubmissionStore = {
+      async findByIdempotencyKey() {
+        return null;
+      },
+      async insert() {
+        return 'receipt_conflict';
+      },
+    };
+    const result = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1') },
+      () => 0,
+      submittedAt,
+    );
+    expect(buildReportSubmissionResponse(result)).toBeNull();
   });
 });
