@@ -119,8 +119,12 @@ Web UIは`SupportAdminQueue.tsx`の展開したチケット詳細内。senderは
 （sessionクッキー）新設2経路 `POST /support/ticket/thread`（一覧、`list_support_messages`を再利用）・
 `POST /support/ticket/reply`（追記、`submit_support_message`をsender='player'固定で呼ぶ）。
 画面は`SupportForm.tsx`の受付番号表示直後に出る「やり取りを見る」ボタン（response_required時のみ、
-`SupportThread`コンポーネント）。残るのはバトル中メニューからの問い合わせ導線（他OLG-4xxはG2/G3完了後に
-着手する方針のまま）。
+`SupportThread`コンポーネント）。
+バトル中メニューからの導線も実装済み: `web/src/pages/OnlineBattle.tsx`のtopbarに
+「お問い合わせ」ボタン（`.ob-support`）を追加し、`App.tsx`が対戦中の
+`matchId`/`eventSequence`を`SupportForm`の`matchContext`へ渡す（送信後は
+`onlineBattle`へ戻る。対戦は継続したまま開ける）。
+これでOLG-406（問い合わせ・意見）は運用者側・プレイヤー側・バトル中メニュー導線すべて完結。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 

@@ -115,6 +115,7 @@ export function RecoveryPreview({ mode }: { mode: 'offer' | 'playing' }) {
         recentEvents={previewEvents}
         onAction={() => undefined}
         onExit={() => undefined}
+        onSupport={() => undefined}
       />
     );
   }

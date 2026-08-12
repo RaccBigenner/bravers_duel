@@ -62,7 +62,12 @@ type View =
   | { name: 'myDecks' }
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
   | { name: 'shop' }
-  | { name: 'support' }
+  | {
+      name: 'support';
+      /** OLG-406: バトル中メニューから開かれた時だけ設定し、閉じたら対戦へ戻す。省略時はホームへ戻る。 */
+      returnTo?: 'onlineBattle';
+      matchContext?: { matchId: string; eventSequence: number } | null;
+    }
   | { name: 'supportAdminQueue' }
   | { name: 'accountLink' }
   | { name: 'sharedLog'; log: SharedLog };
@@ -313,6 +318,13 @@ export function App() {
             recentEvents={online.recentEvents}
             onAction={(action) => { recovery.controller.sendAction(action); }}
             onExit={() => setView({ name: 'home' })}
+            onSupport={() =>
+              setView({
+                name: 'support',
+                returnTo: 'onlineBattle',
+                matchContext: { matchId: online.projection.matchId, eventSequence: online.projection.eventSequence },
+              })
+            }
           />
         );
       }
@@ -383,7 +395,8 @@ export function App() {
         return (
           <SupportForm
             transport={supportTransportRef.current}
-            onExit={() => setView({ name: 'home' })}
+            matchContext={view.matchContext ?? null}
+            onExit={() => setView(view.returnTo === 'onlineBattle' ? { name: 'onlineBattle' } : { name: 'home' })}
           />
         );
       case 'supportAdminQueue':

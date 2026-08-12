@@ -33,6 +33,8 @@ export interface OnlineBattleProps {
   locale?: OnlineLocale;
   onAction: (action: MatchAction) => void;
   onExit: () => void;
+  /** OLG-406: バトル中メニューからの問い合わせ導線。省略時はボタンを出さない（CPU戦などでは未使用）。 */
+  onSupport?: () => void;
 }
 
 function knownCard(printingId: string): Card | null {
@@ -214,6 +216,7 @@ export function OnlineBattle({
   locale = 'ja-JP',
   onAction,
   onExit,
+  onSupport,
 }: OnlineBattleProps) {
   const m = onlineBattleMessages(locale);
   const resolvedConnectionLabel = connectionLabel ?? m.connectionOnline;
@@ -238,9 +241,16 @@ export function OnlineBattle({
           <strong>ONLINE BATTLE</strong>
           <span>TURN {projection.turn} · {phaseLabel(locale, projection.phase)}</span>
         </div>
-        <div className="ob-connection" role="status" aria-live="polite">
-          <span className="ob-connection-dot" aria-hidden="true" />
-          {resolvedConnectionLabel}
+        <div className="ob-topbar-end">
+          <div className="ob-connection" role="status" aria-live="polite">
+            <span className="ob-connection-dot" aria-hidden="true" />
+            {resolvedConnectionLabel}
+          </div>
+          {onSupport && (
+            <button className="ob-support" type="button" onClick={onSupport} aria-label={m.supportLabel}>
+              {m.support}
+            </button>
+          )}
         </div>
       </header>
 
