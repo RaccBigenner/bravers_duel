@@ -1370,6 +1370,17 @@ P2 exit:
 固定価格＋raw集計で開始し、承認済みpolicyのshadowまでをP2とする。実価格への適用はG8まで禁止する。
 G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に改めて計測する。
 
+2026-08-12、上のP2 exitフローそのものを1本のテストで完走確認した
+(`server/test/collectionLoop.test.ts`)。OLG-200〜211の各ledger関数は個別のfakeStoreで
+unit testされていたが、1人のプレイヤーの一連の操作として繋がるかは未検査だったため、
+1本の状態共有fake store(card_instance/bp_wallet/saved_deckを1つのMapで持つ)で
+starterIssuance/openBooster/deckManagement/npcBuyback(sell/buy)を実物のまま順に呼び、
+リロード相当の再読み込み後も残高・所持・保存デッキが一致することまで確認した
+(冪等性・同時実行安全性・上限判定は個別テスト側の担当のまま重複させていない)。
+これでG2 Collection Closed Betaのプレイヤー向け主要導線は、実装だけでなく
+「一連の操作として繋がる」ことまでコードで裏付けられた状態になった
+(npm test全緑: server668/engine296/web145/admin47/protocol27)。
+
 ## 7. Milestone P3: ルームPvP
 
 - OLG-300 招待URL/6文字code
