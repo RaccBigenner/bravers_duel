@@ -1,4 +1,5 @@
 import {
+  parseMatchSpectatorProjection,
   parseRoomResponse,
   parseRoomSpectateResponse,
   parseRoomSpectatorInviteResponse,
@@ -93,9 +94,16 @@ interface MatchStub {
     decks: [DeckList, DeckList];
     rated: boolean;
   }): Promise<{ state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }>;
-  /** OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを渡さない読み取り専用RPC。 */
+  /**
+   * OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを渡さない読み取り専用RPC。
+   * `projection`はDurable Object RPC境界を越えるため`unknown`で受け、呼び出し側で
+   * `parseMatchSpectatorProjection`によりfail closedで再検証する
+   * （Cloudflare RPCの型変換はtuple(`[A, A]`)をarrayへ緩めるため、実装側の
+   * `MatchSpectatorProjection`型注釈をそのまま信頼すると`wrangler types`の生成型と
+   * 構造的に食い違う。他のDO越境値と同じくparse関数を通す境界検証で揃える）。
+   */
   getSpectatorProjection(): Promise<
-    { state: 'ready'; projection: MatchSpectatorProjection } | { state: 'provisioning' }
+    { state: 'ready'; projection: unknown } | { state: 'provisioning' }
   >;
 }
 
@@ -461,8 +469,15 @@ async function handleSpectateProjection(
   const matchResult = await dependencies
     .matchStub(bindings, result.room.matchId)
     .getSpectatorProjection();
-  const projection = matchResult.state === 'ready' ? matchResult.projection : null;
-  const body = spectatorProjectionBody(projection);
+  const rawProjection = matchResult.state === 'ready' ? matchResult.projection : null;
+  if (rawProjection !== null) {
+    const projection = parseMatchSpectatorProjection(rawProjection);
+    if (!projection) return unavailable();
+    const body = spectatorProjectionBody(projection);
+    const parsed = parseRoomSpectatorProjectionResponse(body);
+    return parsed ? roomJson(parsed, 200) : unavailable();
+  }
+  const body = spectatorProjectionBody(null);
   const parsed = parseRoomSpectatorProjectionResponse(body);
   return parsed ? roomJson(parsed, 200) : unavailable();
 }
