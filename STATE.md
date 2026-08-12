@@ -305,6 +305,18 @@
   このセッションのworktree自体が削除された（`bravers-duel-worktree-disk-pressure`と同じ症状）。
   commit済みの成果はbranch refで無事だったため`git worktree add`で復旧した。次にDocker実stackへ
   触るセッションは、着手前に`docker ps`で他セッションの使用状況とディスク空き容量を必ず確認すること
+- **OLG-112のweb UI（連携ボタン・連携済み表示・画面遷移）を2026-08-12に孤立ブランチ
+  `ship/jmspfpku1578`からfast-forward統合**。`web/src/pages/AccountLink.tsx`・Home画面からの
+  導線・`identityLinkTransport.ts`/`identityLinkMessages.ts`を取り込み、OLG-112はコード側が
+  ほぼ完了（残るはGoogle/LINEの実OAuth client登録→wrangler secret→live smokeのみ、社長が
+  2026-08-11 14:40に「今すぐ登録する」と回答済みだが完了報告は未受領）
+- **OLG-105（production昇格workflow）をコード側のみ2026-08-12に実装**。`server/wrangler.jsonc`へ
+  `env.staging`（stg-play.racc.games）・`env.production`（play.racc.games）を追加し、
+  `deploy-development.yml`が保存するweb/dist artifactを`promote.yml`が再ビルドせず
+  staging→productionへ昇格する。`scripts/smoke-staging.mjs`/`smoke-production.mjs`と単体テスト、
+  3 env分の`wrangler deploy --dry-run`を確認済み。実資源（Cloudflare Custom Domain 2件・
+  Supabase project 2件・GitHub Environment必須reviewer保護）は社長待ち、手順は
+  `docs/OLG-105_PRODUCTION_PROMOTION.md`
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）

@@ -19,6 +19,7 @@ export function Home({
   onMyDecks,
   onShop,
   onSupport,
+  onAccountLink,
   recovery,
   disabledFeatures = [],
 }: {
@@ -31,6 +32,8 @@ export function Home({
   onMyDecks?: () => void;
   onShop?: () => void;
   onSupport: () => void;
+  /** OLG-112: LINE/Google連携画面への入口。まだtransportの用意ができていない呼び出し元では省略できる。 */
+  onAccountLink?: () => void;
   recovery?: ReactNode;
   /** OLG-407: 障害/混雑/メンテナンス時に運用者が個別に止めたオンライン機能。 */
   disabledFeatures?: readonly ServiceStatusFeature[];
@@ -116,6 +119,21 @@ export function Home({
           <strong>アカウントについて</strong>
           <span>365日間利用がなく、購入・所持カードなどの保護対象がないゲストアカウントは、データ整理の対象になることがあります。</span>
           <span>スターターを受け取る前にLINEまたはGoogleを連携すると、アカウントを保護できます。</span>
+          {onAccountLink && (
+            <button
+              className="chip"
+              onClick={onAccountLink}
+              style={{
+                justifySelf: 'start',
+                minHeight: 44,
+                padding: '3px 16px',
+                display: 'flex',
+                alignItems: 'center',
+              }}
+            >
+              LINE/Googleと連携する
+            </button>
+          )}
         </p>
       </div>
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
