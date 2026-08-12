@@ -24,20 +24,46 @@ select ok(
 );
 
 -- fixtures: 2アカウント、それぞれのwalletはtriggerで自動発行される
-insert into auth.users (id, is_anonymous) values
-  ('e0000000-0000-4000-8000-000000000001'::uuid, true),
-  ('e0000000-0000-4000-8000-000000000002'::uuid, true);
+-- OLG-111のguest bootstrap trigger(on_auth_user_created_link_guest_bootstrap)は
+-- is_anonymous=trueのauth.users insertにCLAIMED状態のguest_bootstrap_attempt照合を要求する。
+-- このfixtureはそのtriggerの検証対象ではないため、account_idから決定論的に導出した
+-- attempt_id/claim_idでCLAIMED行を用意し、raw_user_meta_dataへ載せて満たす。
+insert into public.guest_bootstrap_attempt (
+  attempt_id, bootstrap_digest, digest_key_version, session_derivation_key_version,
+  attempt_state, claim_id, claim_lease_until, expires_at
+)
+select
+  ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  sha256(('bootstrap:' || account_id::text)::bytea),
+  1, 1, 'CLAIMED',
+  ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid,
+  now() + interval '10 minutes', now() + interval '10 minutes'
+from (values ('e0000000-0000-4000-8000-000000000001'::uuid), ('e0000000-0000-4000-8000-000000000002'::uuid)) as fixture_accounts(account_id);
+insert into auth.users (id, is_anonymous, raw_user_meta_data)
+select account_id, true, jsonb_build_object(
+  'guest_bootstrap_attempt_id',
+    ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  'guest_bootstrap_claim_id',
+    ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid
+)
+from (values ('e0000000-0000-4000-8000-000000000001'::uuid), ('e0000000-0000-4000-8000-000000000002'::uuid)) as fixture_accounts(account_id);
 
 select public.issue_card_instance(
   'f0000000-0000-4000-8000-000000000001'::uuid, '1-A030-C', 'ACCOUNT',
   'e0000000-0000-4000-8000-000000000001'::uuid, 'AVAILABLE', 'STANDARD',
   'BOOSTER_PURCHASE', 'seed-1', 'SYSTEM', 'BOOSTER_PURCHASE_GRANT', 'BOOSTER_ORDER', 'seed-1'
 );
+-- issue_card_instanceは直接MATCH_LOCKEDへ発行できない(OLG-201のtransferCardInstance
+-- AVAILABLE→MATCH_LOCKED配線が未実装のため)。ここではAVAILABLEで発行してから
+-- fixtureとしてMATCH_LOCKEDへ直接updateし、sell_card_instance_to_npcが
+-- MATCH_LOCKEDを在庫として選ばないことの検証に使う。
 select public.issue_card_instance(
   'f0000000-0000-4000-8000-000000000002'::uuid, '1-A030-C', 'ACCOUNT',
-  'e0000000-0000-4000-8000-000000000001'::uuid, 'MATCH_LOCKED', 'STANDARD',
+  'e0000000-0000-4000-8000-000000000001'::uuid, 'AVAILABLE', 'STANDARD',
   'BOOSTER_PURCHASE', 'seed-2', 'SYSTEM', 'BOOSTER_PURCHASE_GRANT', 'BOOSTER_ORDER', 'seed-2'
 );
+update public.card_instance set state = 'MATCH_LOCKED'
+where instance_id = 'f0000000-0000-4000-8000-000000000002'::uuid;
 select public.issue_card_instance(
   'f0000000-0000-4000-8000-000000000003'::uuid, '1-A097-UC', 'ACCOUNT',
   'e0000000-0000-4000-8000-000000000001'::uuid, 'AVAILABLE', 'STANDARD',
