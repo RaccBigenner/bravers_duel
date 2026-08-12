@@ -91,7 +91,7 @@ player-visible exit conditions:
 状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため先行実装済み。
 種別/kind判定・診断情報の同意ゲートは`protocol/src/index.ts`（client/server共有）、
 受付番号生成は`server/src/support/supportTicketLogic.ts`、DB書き込みは
-`server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
+`server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
 残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
