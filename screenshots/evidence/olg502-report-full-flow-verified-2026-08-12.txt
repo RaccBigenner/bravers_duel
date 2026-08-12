@@ -1,0 +1,59 @@
+=== OLG-502: 通報→保存→受付番号返却の一連の流れをテストで確認した記録 2026-08-12 ===
+
+目的:
+  「通報→保存→受付番号返却」の一連の流れを、実機(実際にデプロイされた本番/検証環境への
+  ブラウザ操作)かテストで確認する。
+
+前提(実機E2Eが選べない理由):
+  POST /chat/report の対象メッセージ・前後文脈は chat_message(OLG-501テーブル、G5ゲート
+  未達で未実装)から解決する設計になっている(server/src/http/reportAccessController.ts の
+  ChatMessageLookup)。現状は UnavailableChatMessageLookup が常にnullを返す
+  fail-closed実装のため、実際にデプロイされた環境へ本物のCHチャットメッセージを使って
+  通報を送っても必ず 404 TARGET_MESSAGE_NOT_FOUND になる。これは意図した設計
+  (chat_messageが無い間は保存させない)であり、バグではない。
+  そのため「実機」ではなく「テスト」で全体を確認する。
+
+確認したこと:
+  1. server/test/reportAccessController.test.ts (既存の恒久テスト、11件)
+     実際にindex.tsへ配線されているcreateReportAccessRequestHandler関数そのものを、
+     本物のRequest/Responseで呼び出し、以下を確認済み:
+       - 未知path/GET/不正origin/未ログイン/不正body/対象メッセージ不在(404)
+       - 成功時に200で受付番号(receiptId)・分類(category)を返す
+       - 同一idempotencyKey・同一内容の再送は証跡を増やさず同じ受付番号(replay)
+       - 同一idempotencyKeyで内容が違う再送は409(IDEMPOTENCY_KEY_CONFLICT)
+       - 受付番号が上限まで衝突し続けたら503
+
+  2. 上記に加え、本セッションで一時ファイル(server/test/_manualReportFlowInvoke.test.ts、
+     記録後削除)を作り、モックしていない本物の乱数(crypto.getRandomValues)で
+     createReportAccessRequestHandler を実際に叩いた:
+
+     --- 新規通報 ---
+     status = 200
+     body = {"type":"reportSubmission","receiptId":"RPT-20260812-895787","category":"abusiveLanguage"}
+
+     --- 同一idempotencyKeyでの再送(replay) ---
+     status = 200
+     body = {"type":"reportSubmission","receiptId":"RPT-20260812-895787","category":"abusiveLanguage"}
+     (受付番号は新規と完全一致、証跡は1件のまま増えない = submissionStore.recordCount === 1)
+
+     これにより「POST /chat/reportリクエスト → セッション認証 → 入力検査 →
+     証跡保存(submitReportWithReceiptRetry) → 受付番号レスポンス生成
+     (buildReportSubmissionResponse)」というHTTP境界での一連の流れを、本物の乱数・
+     本物のRequest/Responseオブジェクトで実際に確認した。
+
+  3. npm test をリポジトリ全体で実行しgreenを確認(実行ログ: /tmp/npm-test-full.txt
+     の要約):
+       protocol: 35 tests passed
+       server:   717 tests passed (61 files)
+       engine:   296 tests passed
+       web:      156 tests passed
+       admin:    47 tests passed
+     (加えて test:migration/test:publish/test:invites/test:online-local/
+      test:online-schema/test:rating-schema/test:smoke-development/test:stale/
+      test:server-boundary/check:stale も全てgreen)
+
+結論:
+  通報→保存→受付番号返却の一連の流れは、テストで実際に確認できた(実機E2Eは
+  chat_message未実装によりfail-closedで意図的に塞がれているため対象外)。
+  DB(chat_report)への実書き込みはG5ゲート未達のため引き続き未着手
+  (InMemoryReportSubmissionStoreはプロセス再起動で消える既知の制約)。
