@@ -1,8 +1,10 @@
 import {
+  SUPPORT_MESSAGE_BODY_MAX_LENGTH,
   SUPPORT_TICKET_BODY_MAX_LENGTH,
   SUPPORT_TICKET_CATEGORIES,
   buildSupportTicketDiagnosticSnapshot,
   validateSupportTicketSubmission,
+  type SupportMessage,
   type SupportTicketCategory,
   type SupportTicketKind,
 } from '@bravers/protocol';
@@ -38,6 +40,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   BODY_EMPTY: '内容を入力してください。',
   BODY_TOO_LONG: `内容は${SUPPORT_TICKET_BODY_MAX_LENGTH}文字以内にしてください。`,
   DIAGNOSTICS_INVALID: '診断情報の形式が不正です。ページを再読み込みしてお試しください。',
+  SUPPORT_TICKET_NOT_FOUND: '受付番号が見つかりませんでした。番号をご確認ください。',
   RATE_LIMITED: '短時間に操作しすぎました。少し待ってからもう一度お試しください。',
   SUPPORT_ACCESS_UNAVAILABLE: '通信エラーが発生しました。もう一度お試しください。',
   NETWORK: '通信エラーが発生しました。回線を確認してください。',
@@ -89,6 +92,116 @@ function browserDiagnosticContext(matchId: string | null, eventSequence: number 
         ? (navigator.onLine ? 'online' : 'offline')
         : undefined,
   };
+}
+
+/**
+ * OLG-406 残り: player側の返信スレッド閲覧・追記。受付番号表示画面から開く。
+ * 開くまでは`getThread`を呼ばない(不要な通信を避ける、既存の受付番号表示画面の見た目を崩さない)。
+ */
+function SupportThread({
+  transport,
+  receiptId,
+}: {
+  transport: SupportTicketTransport;
+  receiptId: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [messages, setMessages] = useState<readonly SupportMessage[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [replyBody, setReplyBody] = useState('');
+  const [replySubmitting, setReplySubmitting] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    transport.getThread(receiptId).then(
+      (result) => {
+        setLoading(false);
+        setMessages(result);
+      },
+      (loadError) => {
+        setLoading(false);
+        setError(messageFor(loadError));
+      },
+    );
+  };
+
+  const openThread = () => {
+    setOpen(true);
+    if (!messages) load();
+  };
+
+  const trimmedReply = replyBody.trim();
+  const canReply =
+    trimmedReply.length >= 1 && trimmedReply.length <= SUPPORT_MESSAGE_BODY_MAX_LENGTH && !replySubmitting;
+
+  const sendReply = () => {
+    if (!canReply) return;
+    setReplySubmitting(true);
+    setReplyError(null);
+    transport.reply(receiptId, trimmedReply).then(
+      (message) => {
+        setReplySubmitting(false);
+        setReplyBody('');
+        setMessages((current) => [...(current ?? []), message]);
+      },
+      (submitError) => {
+        setReplySubmitting(false);
+        setReplyError(messageFor(submitError));
+      },
+    );
+  };
+
+  if (!open) {
+    return (
+      <button className="big-btn secondary slim" onClick={openThread}>
+        やり取りを見る
+      </button>
+    );
+  }
+
+  return (
+    <div className="support-form-thread">
+      {loading && <p className="support-form-thread-loading">読み込み中…</p>}
+      {error && <p className="support-form-error" role="alert">{error}</p>}
+      {messages && (
+        <ul className="support-form-thread-list">
+          {messages.length === 0 && <li className="support-form-thread-empty">まだ返信はありません。</li>}
+          {messages.map((message) => (
+            <li
+              key={message.messageId}
+              className={`support-form-thread-message support-form-thread-message-${message.sender}`}
+            >
+              <span className="support-form-thread-sender">
+                {message.sender === 'admin' ? '運営' : 'あなた'}
+              </span>
+              <p>{message.body}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {messages && (
+        <label className="support-form-field">
+          <span>追記する</span>
+          <textarea
+            value={replyBody}
+            onChange={(event) => setReplyBody(event.target.value)}
+            maxLength={SUPPORT_MESSAGE_BODY_MAX_LENGTH}
+            rows={3}
+            placeholder="続けて伝えたいことがあればご記入ください"
+          />
+        </label>
+      )}
+      {replyError && <p className="support-form-error" role="alert">{replyError}</p>}
+      {messages && (
+        <button className="big-btn primary slim" onClick={sendReply} disabled={!canReply}>
+          {replySubmitting ? '送信中…' : '追記を送る'}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export function SupportForm({
@@ -154,6 +267,7 @@ export function SupportForm({
               ? 'この番号を控えておくと、お問い合わせ内容の確認がスムーズです。'
               : 'ご意見ありがとうございました。'}
           </p>
+          {kind === 'response_required' && <SupportThread transport={transport} receiptId={receiptId} />}
           <button className="big-btn primary" onClick={onExit}>閉じる</button>
         </div>
       </div>

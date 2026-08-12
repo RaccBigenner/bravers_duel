@@ -94,9 +94,33 @@ player-visible exit conditions:
 `server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
-残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
-問い合わせキューを状態/対応履歴つきで管理する画面・バトル中メニューからの導線
-（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
+管理画面キュー(一覧・状態遷移・対応履歴)のAPI層も実装済み: `support_audit`テーブルと
+`list_support_tickets`/`update_support_ticket_status` RPC
+（`server/migrations/20260812100000_support_ticket_admin.sql`）、
+HTTP入口は`server/src/http/supportAdminAccessController.ts`
+（POST /support/admin/tickets/list, POST /support/admin/tickets/status）。
+`serviceStatusAccessController.ts`(OLG-407)と同じ固定bearer token方式
+（`SUPPORT_TICKET_ADMIN_TOKEN`、共通実装は`server/src/http/adminBearerToken.ts`）で、
+管理者ロール・管理画面本体は新たに作らない縮小範囲の判断。
+このAPIを叩く管理画面Web UI（`web/src/online/supportAdminTransport.ts`+
+`web/src/pages/SupportAdminQueue.tsx`、`?admin=support-tickets`を直接開いた運用者専用の
+hidden route、プレイヤー向けメニューには出さない）も実装済み。
+返信スレッド（support_message）は運用者側（管理画面から一覧・返信）まで実装済み:
+`support_message`テーブルと`list_support_messages`/`submit_support_message` RPC
+（`server/migrations/20260812140000_support_ticket_messages.sql`）、
+HTTP入口は`server/src/http/supportAdminAccessController.ts`
+（POST /support/admin/tickets/messages, POST /support/admin/tickets/reply、同じ固定bearer token）、
+Web UIは`SupportAdminQueue.tsx`の展開したチケット詳細内。senderは常に'admin'固定
+（clientから選ばせない）。
+プレイヤー側の返信閲覧/追記導線も実装済み: 受付番号(receiptId)を鍵に所有者確認する
+`get_support_ticket_by_receipt` RPC（`server/migrations/20260812150000_support_ticket_player_thread.sql`、
+`support_ticket.account_id`との一致とqueue='support'の両方を検査し、他人のticketは`not_found`として
+実在を漏らさない）、HTTP入口は`server/src/http/supportAccessController.ts`のログイン確認つき
+（sessionクッキー）新設2経路 `POST /support/ticket/thread`（一覧、`list_support_messages`を再利用）・
+`POST /support/ticket/reply`（追記、`submit_support_message`をsender='player'固定で呼ぶ）。
+画面は`SupportForm.tsx`の受付番号表示直後に出る「やり取りを見る」ボタン（response_required時のみ、
+`SupportThread`コンポーネント）。残るのはバトル中メニューからの問い合わせ導線（他OLG-4xxはG2/G3完了後に
+着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 
@@ -610,7 +634,11 @@ OLG-101の雛形を、外部resource/secretを使わずローカルで実際に�
 - OLG-103 development/staging/production bindings（実在のCloudflare/Supabase project作成を含む。
   社長のアカウント・課金判断が要る）
 - OLG-104 migration CIとenvironment marker
-- OLG-105 production昇格workflow
+- OLG-105 production昇格workflow（**コード側完了・実資源待ち**、2026-08-12）:
+  `server/wrangler.jsonc`にenv.staging/productionを追加し、`deploy-development.yml`が
+  保存したweb/dist artifactを`promote.yml`が再ビルドせずstaging→productionへ昇格する。
+  残るCloudflare Custom Domain・Supabase project・GitHub Environment必須reviewer保護は
+  docs/OLG-105_PRODUCTION_PROMOTION.md参照
 
 ### Epic OLG-110 アカウント
 

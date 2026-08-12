@@ -1,5 +1,7 @@
 import {
+  parseSupportMessageListResponse,
   parseSupportTicketResponse,
+  type SupportMessage,
   type SupportTicketCategory,
   type SupportTicketKind,
   type SupportTicketResponse,
@@ -9,8 +11,13 @@ import { ONLINE_CLIENT_HEADER, ONLINE_CLIENT_HEADER_VALUE } from './matchTranspo
 /**
  * OLG-406: 問い合わせ・意見の送信（G4）。`queueTransport.ts`/`duelSpaceTransport.ts`と
  * 同じ形（same-origin限定・bounded read・fail closed）に揃える。
+ *
+ * OLG-406 残り: player側の返信スレッド閲覧・追記(`getThread`/`reply`、
+ * `server/src/http/supportAccessController.ts`の`/support/ticket/thread`・`/support/ticket/reply`)。
+ * `submit`と同じくセッションcookie(`credentials: 'same-origin'`)でログイン確認する。
  */
 const MAX_SUPPORT_RESPONSE_BYTES = 4 * 1024;
+const MAX_SUPPORT_THREAD_RESPONSE_BYTES = 64 * 1024;
 
 export type SupportTicketErrorCode =
   | 'SESSION_REQUIRED'
@@ -20,6 +27,8 @@ export type SupportTicketErrorCode =
   | 'BODY_EMPTY'
   | 'BODY_TOO_LONG'
   | 'DIAGNOSTICS_INVALID'
+  | 'SUPPORT_TICKET_NOT_FOUND'
+  | 'AUTH_BODY_INVALID'
   | 'RATE_LIMITED'
   | 'SUPPORT_ACCESS_UNAVAILABLE'
   | 'NETWORK';
@@ -32,6 +41,8 @@ const KNOWN_SUPPORT_ERROR_CODES: readonly SupportTicketErrorCode[] = [
   'BODY_EMPTY',
   'BODY_TOO_LONG',
   'DIAGNOSTICS_INVALID',
+  'SUPPORT_TICKET_NOT_FOUND',
+  'AUTH_BODY_INVALID',
 ];
 
 export class SupportTicketTransportError extends Error {
@@ -64,12 +75,12 @@ function requestHeaders(): Headers {
   return headers;
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
+async function readBoundedJson(
+  response: Response,
+  maxBytes: number = MAX_SUPPORT_RESPONSE_BYTES,
+): Promise<unknown> {
   const declared = response.headers.get('Content-Length');
-  if (
-    declared !== null &&
-    (!/^\d+$/.test(declared) || Number(declared) > MAX_SUPPORT_RESPONSE_BYTES)
-  ) {
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > maxBytes)) {
     return null;
   }
   if (!response.body) return null;
@@ -82,7 +93,7 @@ async function readBoundedJson(response: Response): Promise<unknown> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > MAX_SUPPORT_RESPONSE_BYTES) {
+      if (total > maxBytes) {
         await reader.cancel();
         return null;
       }
@@ -124,6 +135,8 @@ async function classifyErrorResponse(response: Response): Promise<SupportTicketT
 /** QuickMatch画面等が受け取る最小面。testはこれを実装したfakeを渡す。 */
 export interface SupportTicketTransport {
   submit(input: SupportTicketSubmission): Promise<SupportTicketResponse>;
+  getThread(receiptId: string): Promise<readonly SupportMessage[]>;
+  reply(receiptId: string, body: string): Promise<SupportMessage>;
 }
 
 export class BrowserSupportTicketTransport implements SupportTicketTransport {
@@ -147,6 +160,55 @@ export class BrowserSupportTicketTransport implements SupportTicketTransport {
     const parsed = parseSupportTicketResponse(await readBoundedJson(response));
     if (!parsed) throw new SupportTicketTransportError('SUPPORT_ACCESS_UNAVAILABLE', response.status);
     return parsed;
+  }
+
+  async getThread(receiptId: string): Promise<readonly SupportMessage[]> {
+    let response: Response;
+    try {
+      response = await this.dependencies.fetch('/support/ticket/thread', {
+        method: 'POST',
+        headers: requestHeaders(),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        body: JSON.stringify({ receiptId }),
+      });
+    } catch {
+      throw new SupportTicketTransportError('NETWORK');
+    }
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    const parsed = parseSupportMessageListResponse(
+      await readBoundedJson(response, MAX_SUPPORT_THREAD_RESPONSE_BYTES),
+    );
+    if (!parsed) throw new SupportTicketTransportError('SUPPORT_ACCESS_UNAVAILABLE', response.status);
+    return parsed.messages;
+  }
+
+  async reply(receiptId: string, body: string): Promise<SupportMessage> {
+    let response: Response;
+    try {
+      response = await this.dependencies.fetch('/support/ticket/reply', {
+        method: 'POST',
+        headers: requestHeaders(),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        body: JSON.stringify({ receiptId, body }),
+      });
+    } catch {
+      throw new SupportTicketTransportError('NETWORK');
+    }
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    // controllerは単一messageをそのまま返す({type,messages:[]}で包まない)。既存のlist response
+    // parserへ1件だけ包んで検査ロジックの重複を避ける(supportAdminTransport.tsのreplyと同じ形)。
+    const parsed = parseSupportMessageListResponse({
+      type: 'supportMessageList',
+      messages: [await readBoundedJson(response)],
+    });
+    if (!parsed || parsed.messages.length !== 1) {
+      throw new SupportTicketTransportError('SUPPORT_ACCESS_UNAVAILABLE', response.status);
+    }
+    return parsed.messages[0];
   }
 }
 

@@ -78,6 +78,18 @@ import {
   isValidSupportReceiptIdFormat,
   parseSupportTicketResponse,
   validateSupportTicketSubmission,
+  SUPPORT_TICKET_STATUSES,
+  SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT,
+  SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX,
+  parseSupportTicketAdminListResponse,
+  parseSupportTicketAdminListInput,
+  parseSupportTicketAdminStatusUpdateInput,
+  SUPPORT_MESSAGE_SENDERS,
+  parseSupportMessageListResponse,
+  parseSupportMessageListInput,
+  parseSupportMessageReplyInput,
+  parseSupportTicketThreadRequest,
+  parseSupportTicketPlayerReplyInput,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1689,6 +1701,198 @@ describe('@bravers/protocol scaffold', () => {
       { ...response, kind: 'urgent' },
     ]) {
       expect(parseSupportTicketResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  const ADMIN_TICKET = {
+    ticketId: 'ticket-1',
+    receiptId: 'SUP-20260811-000001',
+    category: 'bug',
+    kind: 'response_required',
+    status: 'open',
+    body: 'ログインできません',
+    submittedAtEpochMs: 1_723_000_000_000,
+  } as const;
+
+  it('OLG-406残り parseSupportTicketAdminListResponse: 一覧DTOを検査する', () => {
+    const response = { type: 'supportTicketAdminList', tickets: [ADMIN_TICKET] } as const;
+    expect(parseSupportTicketAdminListResponse(response)).toEqual(response);
+    expect(parseSupportTicketAdminListResponse({ type: 'supportTicketAdminList', tickets: [] })).toEqual({
+      type: 'supportTicketAdminList',
+      tickets: [],
+    });
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'supportTicket' },
+      { ...response, tickets: 'not-an-array' },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, status: 'archived' }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, category: 'unknown' }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, submittedAtEpochMs: -1 }] },
+      { type: 'supportTicketAdminList', tickets: [{ ...ADMIN_TICKET, extra: true }] },
+    ]) {
+      expect(parseSupportTicketAdminListResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketAdminListInput: filter省略時はdefault limitを補い、上限を丸める', () => {
+    expect(parseSupportTicketAdminListInput({ status: null, before: null, limit: null })).toEqual({
+      status: null,
+      beforeEpochMs: null,
+      limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_DEFAULT,
+    });
+    expect(
+      parseSupportTicketAdminListInput({
+        status: 'open',
+        before: '2026-08-11T12:00:00Z',
+        limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX + 50,
+      }),
+    ).toEqual({
+      status: 'open',
+      beforeEpochMs: Date.parse('2026-08-11T12:00:00Z'),
+      limit: SUPPORT_TICKET_ADMIN_LIST_LIMIT_MAX,
+    });
+    for (const invalid of [
+      { status: 'archived', before: null, limit: null },
+      { status: null, before: 'not-a-date', limit: null },
+      { status: null, before: null, limit: 0 },
+      { status: null, before: null, limit: 1.5 },
+      { status: null, before: null }, // limitキー欠落
+      { status: null, before: null, limit: null, extra: true },
+    ]) {
+      expect(parseSupportTicketAdminListInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketAdminStatusUpdateInput: ticketId/status/noteの形を検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    for (const status of SUPPORT_TICKET_STATUSES) {
+      expect(parseSupportTicketAdminStatusUpdateInput({ ticketId, status, note: null })).toEqual({
+        ticketId,
+        status,
+        note: null,
+      });
+    }
+    expect(parseSupportTicketAdminStatusUpdateInput({ ticketId, status: 'open', note: '対応中' })).toEqual({
+      ticketId,
+      status: 'open',
+      note: '対応中',
+    });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid', status: 'open', note: null },
+      { ticketId, status: 'archived', note: null },
+      { ticketId, status: 'open', note: 'x'.repeat(501) },
+      { ticketId, status: 'open', note: 42 },
+      { ticketId, status: 'open' }, // noteキー欠落
+      { ticketId, status: 'open', note: null, extra: true },
+    ]) {
+      expect(parseSupportTicketAdminStatusUpdateInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  const SUPPORT_MESSAGE = {
+    messageId: '1',
+    sender: 'admin',
+    body: 'ご連絡ありがとうございます。確認しています。',
+    createdAtEpochMs: 1_723_000_000_000,
+  } as const;
+
+  it('OLG-406残り parseSupportMessageListResponse: 返信スレッドDTOを検査する', () => {
+    const response = { type: 'supportMessageList', messages: [SUPPORT_MESSAGE] } as const;
+    expect(parseSupportMessageListResponse(response)).toEqual(response);
+    expect(parseSupportMessageListResponse({ type: 'supportMessageList', messages: [] })).toEqual({
+      type: 'supportMessageList',
+      messages: [],
+    });
+    for (const sender of SUPPORT_MESSAGE_SENDERS) {
+      expect(
+        parseSupportMessageListResponse({
+          type: 'supportMessageList',
+          messages: [{ ...SUPPORT_MESSAGE, sender }],
+        }),
+      ).toEqual({ type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, sender }] });
+    }
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'supportMessage' },
+      { ...response, messages: 'not-an-array' },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, sender: 'system' }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, body: '' }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, body: 'x'.repeat(2_001) }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, createdAtEpochMs: -1 }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, extra: true }] },
+    ]) {
+      expect(parseSupportMessageListResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportMessageListInput: ticketIdの形を検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    expect(parseSupportMessageListInput({ ticketId })).toEqual({ ticketId });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid' },
+      { ticketId, extra: true },
+      { ticketId: 42 },
+      {},
+    ]) {
+      expect(parseSupportMessageListInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportMessageReplyInput: ticketId/bodyの形と長さを検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    expect(parseSupportMessageReplyInput({ ticketId, body: 'ご返信します' })).toEqual({
+      ticketId,
+      body: 'ご返信します',
+    });
+    expect(parseSupportMessageReplyInput({ ticketId, body: 'x'.repeat(2_000) })).toEqual({
+      ticketId,
+      body: 'x'.repeat(2_000),
+    });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid', body: 'ご返信します' },
+      { ticketId, body: '' },
+      { ticketId, body: 'x'.repeat(2_001) },
+      { ticketId, body: 42 },
+      { ticketId, body: 'ご返信します', extra: true },
+      { ticketId }, // bodyキー欠落
+    ]) {
+      expect(parseSupportMessageReplyInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketThreadRequest: 受付番号の形を検査する', () => {
+    const receiptId = 'SUP-20260811-000001';
+    expect(parseSupportTicketThreadRequest({ receiptId })).toEqual({ receiptId });
+    for (const invalid of [
+      { receiptId: 'SUP-2026081-000001' },
+      { receiptId: 'sup-20260811-000001' },
+      { receiptId, extra: true },
+      { receiptId: 42 },
+      {},
+    ]) {
+      expect(parseSupportTicketThreadRequest(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportTicketPlayerReplyInput: 受付番号/bodyの形と長さを検査する', () => {
+    const receiptId = 'SUP-20260811-000001';
+    expect(parseSupportTicketPlayerReplyInput({ receiptId, body: '状況を教えてください' })).toEqual({
+      receiptId,
+      body: '状況を教えてください',
+    });
+    expect(parseSupportTicketPlayerReplyInput({ receiptId, body: 'x'.repeat(2_000) })).toEqual({
+      receiptId,
+      body: 'x'.repeat(2_000),
+    });
+    for (const invalid of [
+      { receiptId: 'not-a-receipt', body: '状況を教えてください' },
+      { receiptId, body: '' },
+      { receiptId, body: 'x'.repeat(2_001) },
+      { receiptId, body: 42 },
+      { receiptId, body: '状況を教えてください', extra: true },
+      { receiptId }, // bodyキー欠落
+    ]) {
+      expect(parseSupportTicketPlayerReplyInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });

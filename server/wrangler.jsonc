@@ -114,6 +114,76 @@
         "not_found_handling": "single-page-application",
         "run_worker_first": ["/health", "/auth/*", "/matches/*"]
       }
+    },
+    // OLG-105: staging（stg-play.racc.games）。developmentで検証したのと同一のweb/dist artifactを
+    // 昇格させる先。設計 §10.6の3環境表（development/staging/production）に対応。
+    // 実デプロイに必要なCloudflare/Supabase側の資源作成はdocs/OLG-105_PRODUCTION_PROMOTION.md参照。
+    "staging": {
+      "vars": {
+        "APP_ENV": "staging",
+        "APP_ORIGIN": "https://stg-play.racc.games",
+        "SUPABASE_URL": "https://REPLACE-WITH-STAGING-SUPABASE-PROJECT.supabase.co"
+      },
+      "routes": [{ "pattern": "stg-play.racc.games", "custom_domain": true }],
+      "secrets": {
+        "required": [
+          "SUPABASE_AUTH_KEY",
+          "SUPABASE_SECRET_KEY",
+          "SESSION_HMAC_KEYS",
+          "SESSION_ENCRYPTION_KEYS"
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "MATCH_DO", "class_name": "MatchDO" },
+          { "name": "SESSION_COORDINATOR_DO", "class_name": "SessionCoordinatorDO" },
+          { "name": "ROOM_COORDINATOR_DO", "class_name": "RoomCoordinatorDO" },
+          { "name": "DUEL_SPACE_DO", "class_name": "DuelSpaceDO" },
+          { "name": "QUEUE_DO", "class_name": "QueueDO" },
+          { "name": "SERVICE_STATUS_DO", "class_name": "ServiceStatusDO" }
+        ]
+      },
+      "assets": {
+        "directory": "../web/dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/health", "/auth/*", "/matches/*"]
+      }
+    },
+    // OLG-105: production（play.racc.games）。stagingでのsmoke通過後だけ昇格させる先。
+    // 一般公開・実プレイヤーデータを扱うため、GitHub Environment側の必須reviewer保護と
+    // セットで運用する（docs/OLG-105_PRODUCTION_PROMOTION.md参照）。
+    "production": {
+      "vars": {
+        "APP_ENV": "production",
+        "APP_ORIGIN": "https://play.racc.games",
+        "SUPABASE_URL": "https://REPLACE-WITH-PRODUCTION-SUPABASE-PROJECT.supabase.co"
+      },
+      "routes": [{ "pattern": "play.racc.games", "custom_domain": true }],
+      "secrets": {
+        "required": [
+          "SUPABASE_AUTH_KEY",
+          "SUPABASE_SECRET_KEY",
+          "SESSION_HMAC_KEYS",
+          "SESSION_ENCRYPTION_KEYS"
+        ]
+      },
+      "durable_objects": {
+        "bindings": [
+          { "name": "MATCH_DO", "class_name": "MatchDO" },
+          { "name": "SESSION_COORDINATOR_DO", "class_name": "SessionCoordinatorDO" },
+          { "name": "ROOM_COORDINATOR_DO", "class_name": "RoomCoordinatorDO" },
+          { "name": "DUEL_SPACE_DO", "class_name": "DuelSpaceDO" },
+          { "name": "QUEUE_DO", "class_name": "QueueDO" },
+          { "name": "SERVICE_STATUS_DO", "class_name": "ServiceStatusDO" }
+        ]
+      },
+      "assets": {
+        "directory": "../web/dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/health", "/auth/*", "/matches/*"]
+      }
     }
   }
 }
