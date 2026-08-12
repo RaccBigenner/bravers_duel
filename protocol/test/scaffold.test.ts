@@ -57,6 +57,9 @@ import {
   isValidReportReceiptIdFormat,
   parseReportSubmissionInput,
   parseReportSubmissionResponse,
+  MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES,
+  MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
+  parseReportSubmissionInput,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
   resolveAllowedChatPostKinds,
@@ -1340,6 +1343,72 @@ describe('@bravers/protocol scaffold', () => {
       'RPT-20260812-000001',
     ]) {
       expect(parseReportSubmissionResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-502 parseReportSubmissionInput: 対象文・前後文脈を件数・文字数の上限つきで受理する', () => {
+    const contextMessage = (id: string, bodyLength = 3) => ({
+      messageId: id,
+      body: 'あ'.repeat(bodyLength),
+    });
+    const validInput = {
+      channel: 'general',
+      category: 'spam' as const,
+      targetMessage: { messageId: 'target-1', body: '対象の本文' },
+      contextBefore: [contextMessage('before-1'), contextMessage('before-2')],
+      contextAfter: [contextMessage('after-1')],
+    };
+    expect(parseReportSubmissionInput(validInput)).toEqual(validInput);
+
+    // 前後文脈は空配列でもよい(直前/直後にログが無いケース)
+    expect(
+      parseReportSubmissionInput({ ...validInput, contextBefore: [], contextAfter: [] }),
+    ).toEqual({ ...validInput, contextBefore: [], contextAfter: [] });
+
+    // 件数の上限: 片側ちょうどMAX_REPORT_EVIDENCE_CONTEXT_MESSAGES件までは受理し、1件超えたら拒否する
+    const atMax = Array.from({ length: MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES }, (_, i) =>
+      contextMessage(`before-${i}`),
+    );
+    const overMax = [...atMax, contextMessage('before-over')];
+    expect(parseReportSubmissionInput({ ...validInput, contextBefore: atMax })).toEqual({
+      ...validInput,
+      contextBefore: atMax,
+    });
+    expect(parseReportSubmissionInput({ ...validInput, contextBefore: overMax })).toBeNull();
+    expect(
+      parseReportSubmissionInput({
+        ...validInput,
+        contextAfter: Array.from({ length: MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES + 1 }, (_, i) =>
+          contextMessage(`after-${i}`),
+        ),
+      }),
+    ).toBeNull();
+
+    // 文字数の上限: 1件あたりMAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH文字までは受理し、1文字超えたら拒否する
+    const bodyAtMax = contextMessage('before-1', MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH);
+    expect(
+      parseReportSubmissionInput({ ...validInput, contextBefore: [bodyAtMax] }),
+    ).toEqual({ ...validInput, contextBefore: [bodyAtMax] });
+    expect(
+      parseReportSubmissionInput({
+        ...validInput,
+        contextAfter: [contextMessage('after-1', MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH + 1)],
+      }),
+    ).toBeNull();
+
+    for (const invalid of [
+      { ...validInput, contextBefore: undefined },
+      { ...validInput, contextAfter: undefined },
+      { ...validInput, contextBefore: 'not-an-array' },
+      { ...validInput, contextBefore: [{ messageId: '', body: 'x' }] },
+      { ...validInput, contextBefore: [{ messageId: 'ok', body: 42 }] },
+      { ...validInput, contextBefore: [{ messageId: 'ok' }] },
+      { channel: 'general', category: 'spam', targetMessage: validInput.targetMessage }, // キー欠落
+      null,
+      undefined,
+      'not-an-object',
+    ]) {
+      expect(parseReportSubmissionInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 

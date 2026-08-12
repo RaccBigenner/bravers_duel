@@ -18,6 +18,11 @@
  *   二重ガードだけ。
  */
 
+import {
+  MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES,
+  MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH,
+} from '@bravers/protocol';
+
 /** チャットログ1件分の最小情報。実際の型は`chat_message`テーブル(OLG-501)ができ次第合わせる。 */
 export interface ReportEvidenceMessage {
   readonly messageId: string;
@@ -27,14 +32,11 @@ export interface ReportEvidenceMessage {
   readonly postedAtIso: string;
 }
 
-/** 対象メッセージの前後、片側に固定できる最大件数。無制限にすると証跡が際限なく肥大化する。 */
-export const MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES = 10;
-
-/**
- * 証跡1件分の本文に固定できる最大文字数。design 3.4のCH投稿上限（1投稿120文字まで）と揃えてある。
- * 超過分は末尾を切り捨てる（本文が伸び続けて証跡が肥大化するのを防ぐfail-safe）。
- */
-export const MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH = 120;
+// 対象メッセージの前後、片側に固定できる最大件数・本文1件あたりの最大文字数は、
+// clientの送信リクエスト検査(`ReportSubmissionInput`)と値がずれないよう`@bravers/protocol`の
+// 定義を再エクスポートする(超過分の扱いはこのファイルの責務: 件数は近い分を残して切り詰め、
+// 文字数は末尾を切り捨てるfail-safe。値そのものの由来はprotocol側のコメント参照)。
+export { MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES, MAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH };
 
 export interface BuildReportEvidenceSnapshotInput {
   readonly channel: string;
