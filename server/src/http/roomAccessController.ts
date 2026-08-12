@@ -1,4 +1,5 @@
 import {
+  parseMatchSpectatorProjection,
   parseRoomResponse,
   parseRoomSpectateResponse,
   parseRoomSpectatorInviteResponse,
@@ -93,9 +94,13 @@ interface MatchStub {
     decks: [DeckList, DeckList];
     rated: boolean;
   }): Promise<{ state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }>;
-  /** OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを渡さない読み取り専用RPC。 */
+  /**
+   * OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを渡さない読み取り専用RPC。
+   * projectionはJSON文字列(tupleを含む型がWorkers RPCの型推論でarrayへ広がる既知の制約を
+   * 避けるため。呼び出し側でparseMatchSpectatorProjectionにより再検査してから使う)。
+   */
   getSpectatorProjection(): Promise<
-    { state: 'ready'; projection: MatchSpectatorProjection } | { state: 'provisioning' }
+    { state: 'ready'; projectionJson: string } | { state: 'provisioning' }
   >;
 }
 
@@ -461,7 +466,17 @@ async function handleSpectateProjection(
   const matchResult = await dependencies
     .matchStub(bindings, result.room.matchId)
     .getSpectatorProjection();
-  const projection = matchResult.state === 'ready' ? matchResult.projection : null;
+  let projection: MatchSpectatorProjection | null = null;
+  if (matchResult.state === 'ready') {
+    let decoded: unknown;
+    try {
+      decoded = JSON.parse(matchResult.projectionJson);
+    } catch {
+      return unavailable();
+    }
+    projection = parseMatchSpectatorProjection(decoded);
+    if (!projection) return unavailable();
+  }
   const body = spectatorProjectionBody(projection);
   const parsed = parseRoomSpectatorProjectionResponse(body);
   return parsed ? roomJson(parsed, 200) : unavailable();
