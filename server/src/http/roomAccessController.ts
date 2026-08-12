@@ -2,10 +2,12 @@ import {
   parseRoomResponse,
   parseRoomSpectateResponse,
   parseRoomSpectatorInviteResponse,
+  parseRoomSpectatorProjectionResponse,
   parseSpectatorToken,
   ROOM_CODE_ALPHABET,
   ROOM_CODE_LENGTH,
   ROOM_CODE_PATTERN,
+  type MatchSpectatorProjection,
 } from '@bravers/protocol';
 import {
   clearOpaqueCookie,
@@ -38,6 +40,7 @@ import {
   type RoomReadResult,
   type RoomReadyActionInput,
   type RoomReadyResult,
+  type RoomSpectateAccessResult,
   type RoomSpectateJoinResult,
   type RoomSpectatorInviteResult,
 } from '../room/roomCoordinatorDurableObject';
@@ -71,6 +74,8 @@ const ROOM_READY_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})\/ready$/;
 const ROOM_STATE_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})$/;
 const ROOM_SPECTATOR_INVITE_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})\/spectator-invite$/;
 const ROOM_SPECTATE_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})\/spectate$/;
+/** OLG-305 残り: 対戦開始後の盤面をpollingで取るための別route(/spectateとは別、在籍を増やさない)。 */
+const ROOM_SPECTATE_PROJECTION_PATH = /^\/rooms\/([A-Za-z0-9]{1,8})\/spectate\/projection$/;
 
 /** codeが衝突し続けた場合に諦めるまでの試行回数。31^6の空間で現実的な衝突率は極小。 */
 const MAX_ROOM_CODE_ATTEMPTS = 5;
@@ -88,6 +93,10 @@ interface MatchStub {
     decks: [DeckList, DeckList];
     rated: boolean;
   }): Promise<{ state: 'ready'; created: boolean } | { state: 'conflict' } | { state: 'unavailable' }>;
+  /** OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを渡さない読み取り専用RPC。 */
+  getSpectatorProjection(): Promise<
+    { state: 'ready'; projection: MatchSpectatorProjection } | { state: 'provisioning' }
+  >;
 }
 
 interface MatchNamespace {
@@ -185,6 +194,11 @@ function roomSpectateFull(): Response {
   return roomJson({ error: 'ROOM_SPECTATE_FULL' }, 409);
 }
 
+/** OLG-305残り: /spectateで参加する前に/spectate/projectionを叩いた場合。 */
+function roomSpectateNotMember(): Response {
+  return roomJson({ error: 'ROOM_SPECTATE_NOT_MEMBER' }, 403);
+}
+
 /** HTTP境界での軽い構造検査だけ。合法性判定はEngineBattleAdapter.createPvp(MatchDO側)へ委ねる。 */
 function isDeckListBody(value: unknown): value is DeckList {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
@@ -254,6 +268,10 @@ function spectateBody(
   return { type: 'roomSpectate', spectatorCount, room: { code, ...room } };
 }
 
+function spectatorProjectionBody(projection: MatchSpectatorProjection | null): Record<string, unknown> {
+  return { type: 'roomSpectatorProjection', projection };
+}
+
 function route(pathname: string):
   | { kind: 'create'; method: 'POST' }
   | { kind: 'join'; code: string; method: 'POST' }
@@ -261,11 +279,16 @@ function route(pathname: string):
   | { kind: 'state'; code: string; method: 'GET' }
   | { kind: 'spectatorInvite'; code: string; method: 'POST' }
   | { kind: 'spectate'; code: string; method: 'POST' }
+  | { kind: 'spectateProjection'; code: string; method: 'POST' }
   | null {
   if (pathname === ROOMS_PATH) return { kind: 'create', method: 'POST' };
   const spectatorInvite = pathname.match(ROOM_SPECTATOR_INVITE_PATH)?.[1];
   if (spectatorInvite && ROOM_CODE_PATTERN.test(spectatorInvite)) {
     return { kind: 'spectatorInvite', code: spectatorInvite, method: 'POST' };
+  }
+  const spectateProjection = pathname.match(ROOM_SPECTATE_PROJECTION_PATH)?.[1];
+  if (spectateProjection && ROOM_CODE_PATTERN.test(spectateProjection)) {
+    return { kind: 'spectateProjection', code: spectateProjection, method: 'POST' };
   }
   const spectate = pathname.match(ROOM_SPECTATE_PATH)?.[1];
   if (spectate && ROOM_CODE_PATTERN.test(spectate)) {
@@ -407,6 +430,43 @@ async function handleSpectate(
   return parsed ? roomJson(parsed, 200) : unavailable();
 }
 
+/**
+ * OLG-305 残り: /spectateで参加済みのspectatorだけがpollingで盤面を取れる。参加者台帳は
+ * 変更しない(checkSpectatorAccessはread-only)。room.matchIdがまだ無い(対戦未開始)場合は
+ * MatchDOへ問い合わせずprojection: nullを返す。
+ */
+async function handleSpectateProjection(
+  bindings: RoomAccessBindings,
+  code: string,
+  spectatorToken: string,
+  principal: SessionPrincipal,
+  dependencies: RoomAccessDependencies,
+): Promise<Response> {
+  const stub = dependencies.roomStub(bindings, code);
+  const result: RoomSpectateAccessResult = await stub.checkSpectatorAccess({
+    code,
+    spectatorToken,
+    accountId: principal.accountId,
+    sessionId: principal.sessionId,
+    sessionVersion: principal.sessionVersion,
+  });
+  if (result.state === 'not_found') return roomNotFound();
+  if (result.state === 'invalid_token') return roomSpectateTokenInvalid();
+  if (result.state === 'not_member') return roomSpectateNotMember();
+  if (result.room.matchId === null) {
+    const body = spectatorProjectionBody(null);
+    const parsed = parseRoomSpectatorProjectionResponse(body);
+    return parsed ? roomJson(parsed, 200) : unavailable();
+  }
+  const matchResult = await dependencies
+    .matchStub(bindings, result.room.matchId)
+    .getSpectatorProjection();
+  const projection = matchResult.state === 'ready' ? matchResult.projection : null;
+  const body = spectatorProjectionBody(projection);
+  const parsed = parseRoomSpectatorProjectionResponse(body);
+  return parsed ? roomJson(parsed, 200) : unavailable();
+}
+
 export function createRoomAccessRequestHandler(
   dependencies: RoomAccessDependencies = DEFAULT_DEPENDENCIES,
 ): (request: Request, bindings: RoomAccessBindings) => Promise<Response | null> {
@@ -431,7 +491,7 @@ export function createRoomAccessRequestHandler(
         validateUnsafeAuthRequest(request, policy.appOrigin);
         const body = await readAuthJsonObject(request);
         const allowedBodyKeys =
-          matched.kind === 'spectate'
+          matched.kind === 'spectate' || matched.kind === 'spectateProjection'
             ? (['spectatorToken'] as const)
             : matched.kind === 'ready'
               ? (['deck'] as const)
@@ -439,7 +499,7 @@ export function createRoomAccessRequestHandler(
         if (!hasOnlyObjectKeys(body, allowedBodyKeys)) {
           throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         }
-        if (matched.kind === 'spectate') {
+        if (matched.kind === 'spectate' || matched.kind === 'spectateProjection') {
           spectatorToken = parseSpectatorToken(body.spectatorToken);
           if (!spectatorToken) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         }
@@ -467,6 +527,15 @@ export function createRoomAccessRequestHandler(
       }
       if (matched.kind === 'spectate') {
         return handleSpectate(bindings, matched.code, spectatorToken!, principal, dependencies);
+      }
+      if (matched.kind === 'spectateProjection') {
+        return handleSpectateProjection(
+          bindings,
+          matched.code,
+          spectatorToken!,
+          principal,
+          dependencies,
+        );
       }
       return handleState(bindings, matched.code, principal, dependencies);
     } catch (error) {

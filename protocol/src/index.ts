@@ -2176,6 +2176,40 @@ export function parseRoomSpectateResponse(value: unknown): RoomSpectateResponse 
 }
 
 /**
+ * OLG-305 残り: MatchDO側spectator配信。room段階の在籍確認(RoomSpectateResponse)とは別に、
+ * 対戦が始まった後の盤面スナップショットをpollingで取得する。
+ * projection: nullは対戦がまだ始まっていない(room.state !== 'starting'相当)ことを表す
+ * — hostReady/guestReadyと同様、観戦者には「始まっていない」以上の room 内部状態は渡さない。
+ */
+export interface RoomSpectatorProjectionResponse {
+  type: 'roomSpectatorProjection';
+  projection: MatchSpectatorProjection | null;
+}
+
+const ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS = ['type', 'projection'] as const;
+
+export function parseRoomSpectatorProjectionResponse(
+  value: unknown,
+): RoomSpectatorProjectionResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(
+      value,
+      ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS,
+      ROOM_SPECTATOR_PROJECTION_RESPONSE_KEYS,
+    ) ||
+    value.type !== 'roomSpectatorProjection'
+  ) {
+    return null;
+  }
+  if (value.projection === null) {
+    return { type: 'roomSpectatorProjection', projection: null };
+  }
+  const projection = parseMatchSpectatorProjection(value.projection);
+  return projection ? { type: 'roomSpectatorProjection', projection } : null;
+}
+
+/**
  * OLG-400: デュエルスペース（G4）の共通actor一覧の土台。
  * 設計: docs/ONLINE_SERVICE_DESIGN_2026-07-29.md 3.3。NPCとPLAYERを同じ「店内にいる
  * デュエリスト」レイヤーへ、同じ大きさの名札として並べる。CHチャット・カウンター/常連席の
