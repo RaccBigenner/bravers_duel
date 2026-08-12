@@ -1,0 +1,86 @@
+=== OLG-502: 受付番号と通報証跡をまとめて保存する仕組み npm test 証跡 2026-08-12 ===
+commit直前の作業内容:
+- ship/jmspws131456からInMemoryReportEvidenceStore(cherry-pick f127a4e)
+- reportSubmissionLogic.tsにInMemoryReportSubmissionStoreを本番コードとして追加
+  (idempotencyKey・receiptIdの両方を1つのMapエントリで保存、findByReceiptIdで受付番号からも証跡を引ける)
+- reportSubmissionLogic.test.tsのテスト専用重複クラスを削除し本番実装を使うよう統一
+- 受付番号と証跡がまとめて保存され、どちらからも引けることを示すテスト3件を追加
+
+--- npm --workspace protocol run test ---
+> npm run typecheck && vitest run
+
+
+> @bravers/protocol@0.1.0 typecheck
+> tsc --noEmit
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/protocol
+
+
+ Test Files  1 passed (1)
+      Tests  35 passed (35)
+   Start at  19:40:17
+   Duration  274ms (transform 91ms, setup 0ms, import 108ms, tests 26ms, environment 0ms)
+
+
+--- npm --workspace server run test ---
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+
+ Test Files  60 passed (60)
+      Tests  702 passed (702)
+   Start at  19:40:25
+   Duration  34.84s (transform 8.48s, setup 0ms, import 56.17s, tests 42.42s, environment 9ms)
+
+
+--- npm --workspace engine run test ---
+
+> @bravers/engine@0.1.0 test
+> vitest run
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/engine
+
+
+ Test Files  13 passed (13)
+      Tests  296 passed (296)
+   Start at  19:41:00
+   Duration  1.35s (transform 1.38s, setup 0ms, import 2.25s, tests 2.24s, environment 1ms)
+
+
+--- npm --workspace web run test ---
+
+> @bravers/web@0.1.0 test
+> vitest run --config vitest.config.ts test
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/web
+
+
+ Test Files  23 passed (23)
+      Tests  156 passed (156)
+   Start at  19:41:02
+   Duration  2.31s (transform 3.51s, setup 0ms, import 6.33s, tests 1.90s, environment 2ms)
+
+
+--- npm --workspace admin run test ---
+
+> @bravers/admin@0.1.0 test
+> vitest run --config vitest.config.ts test
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspyd17j651/admin
+
+
+ Test Files  10 passed (10)
+      Tests  47 passed (47)
+   Start at  19:41:05
+   Duration  544ms (transform 601ms, setup 0ms, import 929ms, tests 212ms, environment 1ms)
+

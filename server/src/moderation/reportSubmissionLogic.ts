@@ -100,3 +100,57 @@ function replayOrConflict(
     ? { state: 'replay', record: existing }
     : { state: 'key_conflict' };
 }
+
+/**
+ * `ReportSubmissionStore`のインメモリ実装。
+ *
+ * chat_reportテーブル自体はG5ゲート([[g5-community-release-blocked]])未達のため未着手だが、
+ * そのテーブルが持つ想定の2つのunique制約(`idempotency_key`列・`receipt_id`列)を
+ * `idempotencyKey`をキーにした`Map`1つで表現する（`receiptId`は値の中に含まれるので、
+ * 衝突検査は`#usedReceiptIds`という別のSetで行う）。受付番号と証跡(`ReportRecord`)は
+ * この1つのMapエントリに常に一緒に書き込まれる。「受付番号と通報証跡をまとめて保存する」を
+ * 満たすのはこの1点だけの書き込みそのもの: 受付番号だけ・証跡だけを別々に保存する経路はない。
+ *
+ * `submitReportWithReceiptRetry`はこのstoreを介してのみ状態を読み書きするため、
+ * このクラス単体では受付番号の再試行・replay判定などの業務ロジックを持たない
+ * （`findByIdempotencyKey`+`insert`の素直な実装のみ）。
+ *
+ * `find`/`insert`の間に`await Promise.resolve()`を挟むのは、`Promise.all`で同時に呼んだ
+ * 2つの`submitReportWithReceiptRetry`が「findが両方とも空振りしてからinsertし合う」という
+ * 真の同時実行と同じ順序で動くようにするため（DB版でも起こりうる競合をテストで再現するため、
+ * わざと1マイクロタスク遅らせてある）。
+ */
+export class InMemoryReportSubmissionStore implements ReportSubmissionStore {
+  readonly #byIdempotencyKey = new Map<string, ReportRecord>();
+  readonly #usedReceiptIds = new Set<string>();
+
+  async findByIdempotencyKey(key: string): Promise<ReportRecord | null> {
+    await Promise.resolve();
+    return this.#byIdempotencyKey.get(key) ?? null;
+  }
+
+  async insert(record: ReportRecord): Promise<ReportStoreInsertResult> {
+    await Promise.resolve();
+    if (this.#byIdempotencyKey.has(record.idempotencyKey)) return 'idempotency_conflict';
+    if (this.#usedReceiptIds.has(record.receiptId)) return 'receipt_conflict';
+    this.#byIdempotencyKey.set(record.idempotencyKey, record);
+    this.#usedReceiptIds.add(record.receiptId);
+    return 'inserted';
+  }
+
+  /**
+   * 受付番号から証跡を引く。DB版では通報の再確認・調査画面で使う想定の読み取り専用の入口
+   * （`insert`とは別に公開し、「受付番号と証跡が本当にひとまとまりで保存されているか」を
+   * idempotencyKeyを知らない側からも検証できるようにする）。
+   */
+  findByReceiptId(receiptId: string): ReportRecord | null {
+    for (const record of this.#byIdempotencyKey.values()) {
+      if (record.receiptId === receiptId) return record;
+    }
+    return null;
+  }
+
+  get recordCount(): number {
+    return this.#byIdempotencyKey.size;
+  }
+}
