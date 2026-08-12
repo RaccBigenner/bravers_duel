@@ -133,3 +133,6 @@
 
 ## 2026-08-12 05:25 — 同一のmigrationファイルをserver/migrationsとsupabase両方に置く
 - 6bcf0e4 統合: 同一のmigrationファイルをserver/migrationsとsupabase両方に置く
+
+## 2026-08-12 07:08 — migration SQLを正規表現で検査するテストをscriptsに追加する
+- a54a8e5 統合: migration SQLを正規表現で検査するテストをscriptsに追加する
