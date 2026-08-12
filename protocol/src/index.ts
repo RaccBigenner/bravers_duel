@@ -2586,6 +2586,20 @@ function validReportSubmissionContextMessages(
   );
 }
 
+/**
+ * OLG-502: 通報リクエストの再送用の一意キー(idempotencyKey)。
+ * `server/src/moderation/reportSubmissionLogic.ts`の`submitReportWithReceiptRetry`が
+ * 「同一キー・同一証跡の再送は証跡を増やさず既存の受付番号を返す」判定に使う値と同じもので、
+ * clientは通報操作(ボタン押下)ごとに1つ払い出し、通信失敗時の再送でも同じ値を使い回す想定
+ * （`web/src/online/shopOrderStorage.ts`のIdempotency-Keyと同じ考え方）。
+ * 形式は`server/src/ledger/ownershipBpLedgerStore.ts`のIDEMPOTENCY_KEY_PATTERNと揃えてある。
+ */
+export const REPORT_SUBMISSION_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function isValidReportSubmissionIdempotencyKey(value: unknown): value is string {
+  return typeof value === 'string' && REPORT_SUBMISSION_IDEMPOTENCY_KEY_PATTERN.test(value);
+}
+
 export interface ReportSubmissionInput {
   readonly channel: string;
   readonly category: CommunityReportCategory;
@@ -2594,6 +2608,8 @@ export interface ReportSubmissionInput {
   readonly contextBefore: readonly ReportSubmissionTargetMessage[];
   /** 対象メッセージより後の文脈。対象の直後から始まる順を想定。 */
   readonly contextAfter: readonly ReportSubmissionTargetMessage[];
+  /** 再送用の一意キー。同一キーの再送は同じ通報とみなす(`isValidReportSubmissionIdempotencyKey`)。 */
+  readonly idempotencyKey: string;
 }
 
 const REPORT_SUBMISSION_INPUT_KEYS = [
@@ -2602,6 +2618,7 @@ const REPORT_SUBMISSION_INPUT_KEYS = [
   'targetMessage',
   'contextBefore',
   'contextAfter',
+  'idempotencyKey',
 ] as const;
 
 /** 通報リクエストの見た目が正しいか判定する(業務検査は`validateReportSubmission`側の責務)。 */
@@ -2614,7 +2631,8 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
     parseCommunityReportCategory(value.category) === null ||
     !validReportSubmissionTargetMessage(value.targetMessage) ||
     !validReportSubmissionContextMessages(value.contextBefore) ||
-    !validReportSubmissionContextMessages(value.contextAfter)
+    !validReportSubmissionContextMessages(value.contextAfter) ||
+    !isValidReportSubmissionIdempotencyKey(value.idempotencyKey)
   ) {
     return null;
   }
@@ -2630,6 +2648,7 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
       messageId: message.messageId,
       body: message.body,
     })),
+    idempotencyKey: value.idempotencyKey,
   };
 }
 
