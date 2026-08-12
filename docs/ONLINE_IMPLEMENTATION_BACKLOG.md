@@ -102,7 +102,10 @@ HTTP入口は`server/src/http/supportAdminAccessController.ts`
 `serviceStatusAccessController.ts`(OLG-407)と同じ固定bearer token方式
 （`SUPPORT_TICKET_ADMIN_TOKEN`、共通実装は`server/src/http/adminBearerToken.ts`）で、
 管理者ロール・管理画面本体は新たに作らない縮小範囲の判断。
-残るのは返信スレッド（support_message）・このAPIを叩く管理画面Web UI・
+このAPIを叩く管理画面Web UI（`web/src/online/supportAdminTransport.ts`+
+`web/src/pages/SupportAdminQueue.tsx`、`?admin=support-tickets`を直接開いた運用者専用の
+hidden route、プレイヤー向けメニューには出さない）も実装済み。
+残るのは返信スレッド（support_message）・
 バトル中メニューからの導線（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
