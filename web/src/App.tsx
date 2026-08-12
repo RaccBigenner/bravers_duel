@@ -17,6 +17,7 @@ import { OnlineBattle } from './pages/OnlineBattle';
 import { RoomLobby } from './pages/RoomLobby';
 import { QuickMatch } from './pages/QuickMatch';
 import { Shop } from './pages/Shop';
+import { Spectate } from './pages/Spectate';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
@@ -32,7 +33,7 @@ import { createBrowserDuelSpaceTransport } from './online/duelSpaceTransport';
 import { createBrowserQueueTransport } from './online/queueTransport';
 import { createBrowserStatusTransport } from './online/statusTransport';
 import { createBrowserSupportTicketTransport } from './online/supportTicketTransport';
-import { ROOM_CODE_PATTERN } from '@bravers/protocol';
+import { parseSpectatorToken, ROOM_CODE_PATTERN } from '@bravers/protocol';
 
 export interface BattleSetup {
   playerDeck: DeckList;
@@ -53,6 +54,7 @@ type View =
   | { name: 'onlineBattle' }
   | { name: 'duelSpace' }
   | { name: 'roomLobby'; initialCode: string | null }
+  | { name: 'spectate'; code: string; spectatorToken: string }
   | { name: 'quickMatch' }
   | { name: 'starterSelect' }
   | { name: 'myDecks' }
@@ -136,6 +138,19 @@ export function App() {
     if (code && ROOM_CODE_PATTERN.test(code)) {
       history.replaceState(null, '', location.pathname + location.search);
       setView({ name: 'roomLobby', initialCode: code });
+    }
+  }, []);
+
+  // OLG-305 残り: 観戦招待URL（#spectate=CODE&token=...）で開かれたら観戦画面へ（room codeとは
+  // 別のtokenを検証してから遷移する。どちらか不正なら通常の招待URLと同様に無視してホームのまま）。
+  useEffect(() => {
+    if (!location.hash.startsWith('#spectate=')) return;
+    const params = new URLSearchParams(location.hash.slice(1));
+    const code = params.get('spectate')?.toUpperCase() ?? null;
+    const spectatorToken = parseSpectatorToken(params.get('token'));
+    if (code && ROOM_CODE_PATTERN.test(code) && spectatorToken) {
+      history.replaceState(null, '', location.pathname + location.search);
+      setView({ name: 'spectate', code, spectatorToken });
     }
   }, []);
 
@@ -306,6 +321,16 @@ export function App() {
                 setView({ name: 'onlineBattle' });
               });
             }}
+            onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'spectate':
+        return (
+          <Spectate
+            transport={roomTransportRef.current}
+            code={view.code}
+            spectatorToken={view.spectatorToken}
+            locale={onlineLocale}
             onExit={() => setView({ name: 'home' })}
           />
         );

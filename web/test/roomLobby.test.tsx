@@ -1,4 +1,11 @@
-import { parseMatchId, type RoomResponse, type RoomSeatId } from '@bravers/protocol';
+import {
+  parseMatchId,
+  type RoomResponse,
+  type RoomSeatId,
+  type RoomSpectateResponse,
+  type RoomSpectatorInviteResponse,
+  type RoomSpectatorProjectionResponse,
+} from '@bravers/protocol';
 import type { DeckList } from '@bravers/engine';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -26,16 +33,39 @@ class FakeRoomTransport implements RoomTransport {
   joinRoomImpl: (code: string) => Promise<RoomResponse> = async () => room({}, 'guest');
   markReadyImpl: (code: string, deck: DeckList) => Promise<RoomResponse> = async () => room({ hostReady: true, state: 'waiting_for_ready' });
   roomStateImpl: (code: string) => Promise<RoomResponse> = async () => room();
-  calls: { createRoom: number; joinRoom: string[]; markReady: string[]; roomState: string[] } = {
+  issueSpectatorInviteImpl: (code: string) => Promise<RoomSpectatorInviteResponse> = async (code) =>
+    ({ type: 'roomSpectatorInvite', code, spectatorToken: 'SPECTATORTOKEN01' }) as RoomSpectatorInviteResponse;
+  spectateImpl: (code: string, spectatorToken: string) => Promise<RoomSpectateResponse> = async (code) =>
+    ({ type: 'roomSpectate', spectatorCount: 1, room: { code, state: 'waiting_for_guest', matchId: null } }) as RoomSpectateResponse;
+  spectateProjectionImpl: (code: string, spectatorToken: string) => Promise<RoomSpectatorProjectionResponse> = async () =>
+    ({ type: 'roomSpectatorProjection', projection: null }) as RoomSpectatorProjectionResponse;
+  calls: {
+    createRoom: number;
+    joinRoom: string[];
+    markReady: string[];
+    roomState: string[];
+    issueSpectatorInvite: string[];
+  } = {
     createRoom: 0,
     joinRoom: [],
     markReady: [],
     roomState: [],
+    issueSpectatorInvite: [],
   };
   createRoom(): Promise<RoomResponse> { this.calls.createRoom += 1; return this.createRoomImpl(); }
   joinRoom(code: string): Promise<RoomResponse> { this.calls.joinRoom.push(code); return this.joinRoomImpl(code); }
   markReady(code: string, deck: DeckList): Promise<RoomResponse> { this.calls.markReady.push(code); return this.markReadyImpl(code, deck); }
   roomState(code: string): Promise<RoomResponse> { this.calls.roomState.push(code); return this.roomStateImpl(code); }
+  issueSpectatorInvite(code: string): Promise<RoomSpectatorInviteResponse> {
+    this.calls.issueSpectatorInvite.push(code);
+    return this.issueSpectatorInviteImpl(code);
+  }
+  spectate(code: string, spectatorToken: string): Promise<RoomSpectateResponse> {
+    return this.spectateImpl(code, spectatorToken);
+  }
+  spectateProjection(code: string, spectatorToken: string): Promise<RoomSpectatorProjectionResponse> {
+    return this.spectateProjectionImpl(code, spectatorToken);
+  }
 }
 
 function findByText(renderer: ReactTestRenderer, text: string) {
@@ -67,6 +97,7 @@ describe('OLG-300 Step G: RoomLobby', () => {
     act(() => { renderer?.unmount(); });
     renderer = null;
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('初期画面はルーム作成とコード参加の両方を出す', () => {
@@ -221,5 +252,37 @@ describe('OLG-300 Step G: RoomLobby', () => {
     await flush();
     expect(findByText(renderer!, 'このルームはすでに2人揃っています。')).toHaveLength(1);
     expect(findByText(renderer!, 'コードで参加する')).toHaveLength(1); // 選択画面のまま
+  });
+
+  it('OLG-305: hostは観戦者を招待ボタンを押すとissueSpectatorInviteを呼びURLをコピーする', async () => {
+    // vitest.config.tsはenvironment: 'node'のためlocation/navigatorが無く、テスト側で最小限差し替える。
+    vi.stubGlobal('location', new URL('https://bravers.example/'));
+    const writeText = vi.fn(async () => undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const transport = new FakeRoomTransport();
+    act(() => {
+      renderer = create(
+        <RoomLobby transport={transport} deck={TEST_DECK} onRoomReady={() => undefined} onExit={() => undefined} />,
+      );
+    });
+    act(() => { button(renderer!, 'ルームを作る').props.onClick(); });
+    await flush();
+    act(() => { button(renderer!, '観戦者を招待').props.onClick(); });
+    await flush();
+    expect(transport.calls.issueSpectatorInvite).toEqual(['ABCDEF']);
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#spectate=ABCDEF&token=SPECTATORTOKEN01'));
+    expect(findByText(renderer!, '観戦URLをコピーしました')).toHaveLength(1);
+  });
+
+  it('OLG-305: guestには観戦者を招待ボタンを出さない', async () => {
+    const transport = new FakeRoomTransport();
+    act(() => {
+      renderer = create(
+        <RoomLobby transport={transport} deck={TEST_DECK} initialCode="ZZZZZZ" onRoomReady={() => undefined} onExit={() => undefined} />,
+      );
+    });
+    act(() => { button(renderer!, 'コードで参加する').props.onClick(); });
+    await flush();
+    expect(() => button(renderer!, '観戦者を招待')).toThrow();
   });
 });

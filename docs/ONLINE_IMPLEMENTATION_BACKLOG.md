@@ -1392,8 +1392,17 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
   参加済みspectatorだけpollingで取得する）。wrangler types --checkで踏んだ既知の制約
   （Workers RPCの型推論が`players`のtuple`[A, A]`をarrayへ広げる）は、projectionをJSON文字列で
   RPC越えさせ`parseMatchSpectatorProjection`で再検査する形で回避（ship/jmsphnukh891、commit
-  18c114f）。npm --workspace protocol/server run test全緑（server 696 tests）。残りはWeb UI
-  （観戦者用盤面表示画面とroomTransportのpolling配線）のみ。
+  18c114f）。npm --workspace protocol/server run test全緑（server 696 tests）。Web UI（観戦者用
+  盤面表示画面とroomTransportのpolling配線）も完了（2026-08-12）。`roomTransport.ts`に
+  `issueSpectatorInvite`/`spectate`/`spectateProjection`を追加し、`RoomLobby.tsx`にhost限定の
+  「観戦者を招待」ボタン（`#spectate=CODE&token=...`のURLをコピー）、新規`web/src/pages/Spectate.tsx`
+  （操作UIなしの読み取り専用盤面、1.5秒pollingでprojectionを取得）を実装、`App.tsx`へ
+  `#spectate=`深いリンクを配線した。`MatchSpectatorProjection`は`battleCardId`を持たないため
+  `OnlineBattle.tsx`のCardVisualは流用せず専用実装（key生成はseatIndex+slotで代替）。
+  npm test全緑（server696/protocol/engine/web180/admin）、screenshots/olg-305-spectate-*.png・
+  olg-305-room-lobby-spectator-invite-*.pngで375/1280px崩れ0件・タップ領域44px以上（room-lobby
+  カードの`.big-btn.slim`に`min-height: 44px`を追加是正）を確認。残るG3全体は招待ルーム経由の
+  PvP実機検証（複数タブ、docs/G3_IMPLEMENTATION_PLAN_2026-08-07.md Step D）のみ。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 
