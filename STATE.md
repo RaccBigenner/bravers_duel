@@ -314,6 +314,13 @@
   root `npm test`（server 644・engine 291・web 166・admin 47）・`tsc --noEmit`・build全部green。
   PC/mobileスクリーンショット確認済み（詳細は`docs/ONLINE_IMPLEMENTATION_BACKLOG.md` OLG-112節）。
   残るのはGoogle/LINEの実OAuth client登録（社長決裁待ち、質問箱2026-08-11登録・未回答）のみ
+- **OLG-105（production昇格workflow）をコード側のみ2026-08-12にcherry-pick統合**（孤立ブランチ
+  `ship/jmsph42w795`のcommit aefd148）。`server/wrangler.jsonc`へ`env.staging`（stg-play.racc.games）・
+  `env.production`（play.racc.games）を追加し、`deploy-development.yml`が保存するweb/dist
+  artifactを`promote.yml`が再ビルドせずstaging→productionへ昇格する。`scripts/smoke-staging.mjs`/
+  `smoke-production.mjs`と単体テスト、3 env分の`wrangler deploy --dry-run`を確認済み。実資源
+  （Cloudflare Custom Domain 2件・Supabase project 2件・GitHub Environment必須reviewer保護）は
+  社長待ち、手順は`docs/OLG-105_PRODUCTION_PROMOTION.md`
 - ここまでの経緯は一番下の「開発の記録」を見る。
 
 ## オープンβ要件 決定（2026-07-23）
