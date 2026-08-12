@@ -178,3 +178,6 @@
 
 ## 2026-08-12 11:00 — サーバーの入口にルートを登録しnpm testを全体で通す
 - df703d2 統合: サーバーの入口にルートを登録しnpm testを全体で通す
+
+## 2026-08-12 11:10 — 'key_conflict'/'receipt_exhausted'でnullが返るテストを通す
+- 67c8567 統合: 'key_conflict'/'receipt_exhausted'でnullが返るテストを通す
