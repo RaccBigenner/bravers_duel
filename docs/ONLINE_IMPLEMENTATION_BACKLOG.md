@@ -1129,7 +1129,19 @@ P1 exit:
 
 - OLG-200 ownership/BP append-only ledger（2026-08-07コード実装済み、Docker実stack受入待ち）
 - OLG-201 card instance発行/lock（issueCardInstance/transferCardInstanceはOLG-200に実装済み。
-  残作業はmatch lock⇔MatchDO配線でG3スコープ）
+  残作業はmatch lock⇔MatchDO配線でG3スコープ）: 2026-08-12、「どのcard_instanceをlockするか」を
+  決める決定論ロジックを`engine/src/matchCardInstanceLock.ts`(`planMatchCardInstanceLock`)として
+  先行実装(DB非依存、OLG-502等と同じ「配線より先にロジックを切り出す」パターン)。
+  デッキ(printingId配列)と所持instance一覧(state込み)から、state==='AVAILABLE'の個体だけを候補に
+  instanceId昇順で決定論的にlock対象を選ぶ。必要枚数に1つでも足りないprintingIdがあれば
+  部分lockせずfail closedで`insufficient_instances`を返す。5 tests。
+  残作業: (1)`server/src/ledger/`にDB配線層(所持instance一覧の取得+
+  `ownershipBpLedgerStore.transferCardInstance`で実際にAVAILABLE→MATCH_LOCKEDへ遷移)、
+  (2)MatchDO(`startPvpBattleExclusive`)がroom/queue経由の対戦開始時にこれを呼ぶ配線、
+  (3)対戦終端(`persistBattleTerminal`)でMATCH_LOCKED→AVAILABLEへ戻す解放処理。
+  現状room/queue双方ともclientが送ったDeckList(printingId配列)をそのままengineへ渡すだけで、
+  所持card_instanceとの紐付けは行っていない(deck選択UI自体もOLG-207のcustomDeck暫定使用のまま)ため、
+  この配線はdeck選択UI(OLG-207残り)と合わせて設計する必要がある。
 - OLG-202 初回無償starterと`onboarding_bound`（2026-08-08コード実装済み: ledger層+HTTPルート
   `GET /collection/starters`/`POST /me/starter/claim`。Web UIは未着手）
 - OLG-203 追加starter 1200 BP（2026-08-11コード実装済み: `engine/src/starters.ts`の中身を
