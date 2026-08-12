@@ -2,7 +2,7 @@ begin;
 
 -- Supabase CLI 2.111.0がpgTAPをextensions schemaへ用意してから実行する。
 set local search_path = extensions, public;
-select plan(20);
+select plan(19);
 
 -- schema / RLS / ACL (1-6)
 select has_table('public', 'saved_deck', 'saved_deck table exists');
@@ -13,9 +13,29 @@ select policies_are('public', 'saved_deck', array[]::name[], 'saved_deck has no 
 select table_privs_are('public', 'saved_deck', 'anon', array[]::name[], 'anon cannot access saved_deck');
 
 -- fixtures: 2つのgame accountを作る。account/walletはOLG-200 triggerで自動発行される。
-insert into auth.users (id, is_anonymous) values
-  ('d0000000-0000-4000-8000-000000000001'::uuid, true),
-  ('d0000000-0000-4000-8000-000000000002'::uuid, true);
+-- OLG-111のguest bootstrap trigger(on_auth_user_created_link_guest_bootstrap)は
+-- is_anonymous=trueのauth.users insertにCLAIMED状態のguest_bootstrap_attempt照合を要求する。
+-- このfixtureはそのtriggerの検証対象ではないため、account_idから決定論的に導出した
+-- attempt_id/claim_idでCLAIMED行を用意し、raw_user_meta_dataへ載せて満たす。
+insert into public.guest_bootstrap_attempt (
+  attempt_id, bootstrap_digest, digest_key_version, session_derivation_key_version,
+  attempt_state, claim_id, claim_lease_until, expires_at
+)
+select
+  ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  sha256(('bootstrap:' || account_id::text)::bytea),
+  1, 1, 'CLAIMED',
+  ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid,
+  now() + interval '10 minutes', now() + interval '10 minutes'
+from (values ('d0000000-0000-4000-8000-000000000001'::uuid), ('d0000000-0000-4000-8000-000000000002'::uuid)) as fixture_accounts(account_id);
+insert into auth.users (id, is_anonymous, raw_user_meta_data)
+select account_id, true, jsonb_build_object(
+  'guest_bootstrap_attempt_id',
+    ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  'guest_bootstrap_claim_id',
+    ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid
+)
+from (values ('d0000000-0000-4000-8000-000000000001'::uuid), ('d0000000-0000-4000-8000-000000000002'::uuid)) as fixture_accounts(account_id);
 
 -- list_owned_cards: AVAILABLEなACCOUNT所持だけをprintingId単位で集計する (7-9)
 select is(

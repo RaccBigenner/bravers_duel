@@ -125,7 +125,7 @@ begin
     or p_account_daily_cap_bp is null
     or p_account_daily_cap_bp <= 0
     or p_account_daily_oracle_cap is null
-    or p_account_daily_oracle_cap <= 0
+    or p_account_daily_oracle_cap < 0  -- 0は「本日はこのoracleを追加で買取不可」の正当な値として許容する
     or p_global_daily_cap_bp is null
     or p_global_daily_cap_bp <= 0
   then

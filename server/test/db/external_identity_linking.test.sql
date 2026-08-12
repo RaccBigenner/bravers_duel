@@ -78,8 +78,31 @@ create temporary table olg112_test_accounts (
   id uuid not null unique
 ) on commit drop;
 insert into olg112_test_accounts values ('a', gen_random_uuid()), ('b', gen_random_uuid());
-insert into auth.users (id, is_anonymous)
-select id, true from olg112_test_accounts;
+
+-- OLG-111のguest bootstrap trigger(on_auth_user_created_link_guest_bootstrap)は
+-- is_anonymous=trueのauth.users insertにCLAIMED状態のguest_bootstrap_attempt照合を要求する。
+-- このfixtureはそのtriggerの検証対象ではないため、account_idから決定論的に導出した
+-- attempt_id/claim_idでCLAIMED行を用意し、raw_user_meta_dataへ載せて満たす。
+insert into public.guest_bootstrap_attempt (
+  attempt_id, bootstrap_digest, digest_key_version, session_derivation_key_version,
+  attempt_state, claim_id, claim_lease_until, expires_at
+)
+select
+  ('90000000-0000-4000-8000-' || substr(md5(id::text || ':attempt'), 1, 12))::uuid,
+  sha256(('bootstrap:' || id::text)::bytea),
+  1, 1, 'CLAIMED',
+  ('91000000-0000-4000-8000-' || substr(md5(id::text || ':claim'), 1, 12))::uuid,
+  now() + interval '10 minutes', now() + interval '10 minutes'
+from olg112_test_accounts;
+
+insert into auth.users (id, is_anonymous, raw_user_meta_data)
+select id, true, jsonb_build_object(
+  'guest_bootstrap_attempt_id',
+    ('90000000-0000-4000-8000-' || substr(md5(id::text || ':attempt'), 1, 12))::uuid,
+  'guest_bootstrap_claim_id',
+    ('91000000-0000-4000-8000-' || substr(md5(id::text || ':claim'), 1, 12))::uuid
+)
+from olg112_test_accounts;
 
 -- 21: happy path begin -> claim -> finalize
 select lives_ok(
@@ -209,8 +232,11 @@ select is_empty(
 );
 
 -- expired attempts are treated as not found
+-- identity_link_attempt_expiry_order制約(expires_at > created_at)を保ったまま
+-- 「現在時刻からは既に期限切れ」を作るため、created_at/expires_at を両方過去へ動かす。
 update public.identity_link_attempt
-set expires_at = statement_timestamp() - interval '1 second'
+set created_at = statement_timestamp() - interval '20 minutes',
+    expires_at = statement_timestamp() - interval '10 minutes'
 where state_digest = decode(repeat('cc', 32), 'hex');
 select throws_ok(
   $$

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, it } from 'node:test';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const MIGRATION_NAME = '20260811090000_support_tickets.sql';
+const MIGRATION_NAME = '20260811110000_support_tickets.sql';
 const MIGRATION_PATH = join(ROOT, 'server', 'migrations', MIGRATION_NAME);
 
 async function sql() {

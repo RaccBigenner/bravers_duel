@@ -8,9 +8,10 @@ select has_table('public', 'account', 'account root exists');
 select columns_are(
   'public',
   'account',
-  array['account_id', 'created_at', 'is_anonymous', 'last_active_at', 'retention_protected']::name[],
+  array['account_id', 'created_at', 'is_anonymous', 'last_active_at', 'retention_protected', 'identity_link_cooldown_until']::name[],
   -- OLG-116がis_anonymous/last_active_at/retention_protectedを365日保持判定用に追加済み(20260803001000)。
-  'account columns stay minimal plus OLG-116 retention columns'
+  -- OLG-112がidentity_link_cooldown_untilを外部ID再連携のcooldown判定用に追加済み(20260808150000)。
+  'account columns stay minimal plus OLG-116/OLG-112 retention/cooldown columns'
 );
 select col_type_is('public', 'account', 'account_id', 'uuid', 'account_id is uuid');
 select col_is_pk('public', 'account', 'account_id', 'account_id is the sole primary key');

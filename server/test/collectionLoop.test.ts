@@ -386,8 +386,12 @@ describe('G2 P2 exit: 収集loopの完走(starter→BP→pack→deck→NPCシン
     expect(savedDeck.outcome).toBe('created');
 
     // 5. NPCシングル: booster産の1枚を売却(OLG-208)
+    // NPC_MARKET_PRINTING_ID(手順6で購入する銘柄)と同じ枚を売ると、fake storeのSYSTEM_STOCKが
+    // 挿入順のfindで手順6のseedSystemStockより先にヒットしてしまいinstanceIdの期待値が崩れる
+    // (booster抽選次第でごく稀に一致するflaky要因だった)。手順6と独立させるため必ず別銘柄を選ぶ。
     const balanceBeforeSell = store.balanceOf(ACCOUNT_ID);
-    const soldPrintingId = booster.printingIds[0]!;
+    const soldPrintingId = booster.printingIds.find((printingId) => printingId !== NPC_MARKET_PRINTING_ID)!;
+    expect(soldPrintingId, 'boosterの5枚全てがNPC_MARKET_PRINTING_IDと同じ銘柄になることは想定しない').toBeDefined();
     const sellResult = await sellCardToNpc(store, {
       accountId: ACCOUNT_ID,
       printingId: soldPrintingId,

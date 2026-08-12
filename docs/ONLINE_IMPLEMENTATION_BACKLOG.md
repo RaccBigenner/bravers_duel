@@ -91,7 +91,7 @@ player-visible exit conditions:
 状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため先行実装済み。
 種別/kind判定・診断情報の同意ゲートは`protocol/src/index.ts`（client/server共有）、
 受付番号生成は`server/src/support/supportTicketLogic.ts`、DB書き込みは
-`server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
+`server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
 残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
@@ -1399,8 +1399,42 @@ starterIssuance/openBooster/deckManagement/npcBuyback(sell/buy)を実物のま�
 - OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）。
   SpectatorProjection型/parser/createSpectatorBattleProjection・招待URL導線
   （RoomCoordinatorDO: issueSpectatorInvite/joinAsSpectator、host専用token発行+read-only参加登録、
-  上限20人）まで実装済み。残りはMatchDO/WebSocket側でこのprojectionをspectatorへ配信する経路
-  （OLG-301完了後の配線）とWeb UI。
+  上限20人）に加え、MatchDO側配信も完了（`MatchDO.getSpectatorProjection()`が読み取り専用RPCで
+  observer projectionを返し、`roomAccessController.ts`の`POST /rooms/:code/spectate/projection`が
+  参加済みspectatorだけpollingで取得する）。wrangler types --checkで踏んだ既知の制約
+  （Workers RPCの型推論が`players`のtuple`[A, A]`をarrayへ広げる）は、projectionをJSON文字列で
+  RPC越えさせ`parseMatchSpectatorProjection`で再検査する形で回避（ship/jmsphnukh891、commit
+  18c114f）。npm --workspace protocol/server run test全緑（server 696 tests）。Web UI（観戦者用
+  盤面表示画面とroomTransportのpolling配線）も完了（2026-08-12）。`roomTransport.ts`に
+  `issueSpectatorInvite`/`spectate`/`spectateProjection`を追加し、`RoomLobby.tsx`にhost限定の
+  「観戦者を招待」ボタン（`#spectate=CODE&token=...`のURLをコピー）、新規`web/src/pages/Spectate.tsx`
+  （操作UIなしの読み取り専用盤面、1.5秒pollingでprojectionを取得）を実装、`App.tsx`へ
+  `#spectate=`深いリンクを配線した。`MatchSpectatorProjection`は`battleCardId`を持たないため
+  `OnlineBattle.tsx`のCardVisualは流用せず専用実装（key生成はseatIndex+slotで代替）。
+  npm test全緑（server696/protocol/engine/web180/admin）、screenshots/olg-305-spectate-*.png・
+  olg-305-room-lobby-spectator-invite-*.pngで375/1280px崩れ0件・タップ領域44px以上（room-lobby
+  カードの`.big-btn.slim`に`min-height: 44px`を追加是正）を確認。
+
+**2026-08-12、G3 PvP Closed Betaを実機相当のE2Eで完走し達成**（ship/jmsps57mn997）。
+このブランチには上記のOLG-305観戦者Web UI/MatchDO側spectator配信が孤立ブランチ
+（ship/jmspo9zt8789）にのみ存在し未マージだったこと、および招待ルームPvPの
+reload再接続に重大バグ（`EngineBattleAdapter.restoreFromHistory`がPvP対戦の復旧を
+NPC専用の検査条件で必ず拒否しており、MatchDOが再起動するたびに再接続が失敗する）が
+残っていたことが、実際にローカルの実サーバー（Supabase local + wrangler dev + vite）を
+起動して検証して初めて判明した（過去の「reload後の再接続成功」screenshotは実際には
+接続エラー画面を撮っており、この時点では未解決だった）。ship/jmsor33ik844から
+このバグ修正とE2Eスモーク基盤をcherry-pick統合し、加えて`npm run dev:online`の
+起動自体を塞いでいた`chat_report.test.sql`のpgTAP fixtureバグ（guest bootstrap
+triggerの前提を満たさず`INVALID_GUEST_BOOTSTRAP_METADATA`で必ず失敗）も修正した。
+`scripts/g3-room-pvp-spectate-smoke.mjs`（host/guest/観戦者の3ブラウザコンテキスト）で
+招待ルーム作成→コード参加→両者Ready→PvP対戦→観戦者招待URL発行→観戦画面
+（操作パネル無し・両者の手札が伏せ札のまま）→SEAT_TOKEN_TTL経過後のguest reload→
+再接続→観戦画面が生きたまま、を実際に完走（commit a5eaa8b）。
+screenshots/g3-spectate-e2e-*.pngに証跡あり。npm test全緑（server674/protocol27/
+web156/admin47、root npm testもmigration/scriptテスト込みでexit 0）。
+
+残るのはOLG-304（共通BPと同一ペア逓減の日次永続化）で、これはG3の受け入れ条件
+（招待ルーム戦・再接続・招待観戦）には含まれないため非ブロッキングの後続作業として残す。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 

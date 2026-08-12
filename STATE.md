@@ -48,7 +48,7 @@
 | G0 Foundation | **進行中** | 既存ゲーム/デッキを壊さず、formatとversionが固定され、新弾が本番の安全な経路からカード一覧・デッキ・NPC戦へ届く |
 | G1 Internal Alpha | **基盤実装中** | ゲスト開始→サーバー権威NPC戦→reload復帰→結果確定→アカウント保護を完走できる |
 | G2 Collection Closed Beta | **着手中** | 招待者が無償starter、BP、5枚pack、所持/デッキ、固定価格NPCシングルを完走できる |
-| G3 PvP Closed Beta | 未着手 | 招待ルーム戦、再接続、秘匿情報を守る招待観戦を2台の実機で完走できる |
+| G3 PvP Closed Beta | **達成（2026-08-12）** | 招待ルーム戦、再接続、秘匿情報を守る招待観戦を2台の実機で完走できる |
 | G4 Public Online Beta | 未着手 | 無料公開でデュエルスペース、待機状況つきクイック、レート、問い合わせを安全に使える |
 | G5 Community Release | 未着手 | 制裁運用を伴うCH chat、block/report、秘匿情報を守る公開観戦を開放できる |
 | G6 Tournament Release | 未着手 | 時刻指定/即時大会を3〜8人、BYE/no-show込みで安全に完走できる |

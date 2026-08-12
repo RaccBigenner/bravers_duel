@@ -55,9 +55,35 @@ select function_privs_are(
 );
 
 -- fixtures: 通報者・送信者の2アカウント。account/walletはOLG-200 triggerで自動発行される。
-insert into auth.users (id, is_anonymous) values
-  ('e0000000-0000-4000-8000-000000000061'::uuid, true),
-  ('e0000000-0000-4000-8000-000000000062'::uuid, true);
+-- OLG-111のguest bootstrap trigger(on_auth_user_created_link_guest_bootstrap)は
+-- is_anonymous=trueのauth.users insertにCLAIMED状態のguest_bootstrap_attempt照合を要求する。
+-- このfixtureはそのtriggerの検証対象ではないため、account_idから決定論的に導出した
+-- attempt_id/claim_idでCLAIMED行を用意し、raw_user_meta_dataへ載せて満たす。
+insert into public.guest_bootstrap_attempt (
+  attempt_id, bootstrap_digest, digest_key_version, session_derivation_key_version,
+  attempt_state, claim_id, claim_lease_until, expires_at
+)
+select
+  ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  sha256(('bootstrap:' || account_id::text)::bytea),
+  1, 1, 'CLAIMED',
+  ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid,
+  now() + interval '10 minutes', now() + interval '10 minutes'
+from (values
+  ('e0000000-0000-4000-8000-000000000061'::uuid),
+  ('e0000000-0000-4000-8000-000000000062'::uuid)
+) as fixture_accounts(account_id);
+insert into auth.users (id, is_anonymous, raw_user_meta_data)
+select account_id, true, jsonb_build_object(
+  'guest_bootstrap_attempt_id',
+    ('90000000-0000-4000-8000-' || substr(md5(account_id::text || ':attempt'), 1, 12))::uuid,
+  'guest_bootstrap_claim_id',
+    ('91000000-0000-4000-8000-' || substr(md5(account_id::text || ':claim'), 1, 12))::uuid
+)
+from (values
+  ('e0000000-0000-4000-8000-000000000061'::uuid),
+  ('e0000000-0000-4000-8000-000000000062'::uuid)
+) as fixture_accounts(account_id);
 
 -- submit_chat_report: 初回提出で証跡がそのまま固定される (14-16)
 select is(

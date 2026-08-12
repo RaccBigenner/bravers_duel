@@ -111,7 +111,7 @@ begin
     or p_account_oracle_window_days is null
     or p_account_oracle_window_days <= 0
     or p_account_oracle_cap is null
-    or p_account_oracle_cap <= 0
+    or p_account_oracle_cap < 0  -- 0は「この窓では追加購入不可」の正当な値として許容する
   then
     raise exception using errcode = '22023', message = 'NPC_MARKET_PURCHASE_INPUT_INVALID';
   end if;
