@@ -1282,3 +1282,30 @@
 .support-form-note { margin: 0; font-size: 12.5px; color: #9aa3c0; text-align: center; line-height: 1.6; }
 
 .support-form-card .big-btn.slim { min-height: 44px; }
+
+/* OLG-112: LINE/Google連携ボタンと連携結果表示。色は既存の.room-lobby-status is-ready(緑#71c99c)と
+   .support-form-error(赤 rgba(61,24,25,.95)+#ffd7d2)をそのまま再利用する。 */
+.identity-link-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  margin: 2px auto 0;
+  max-width: 300px;
+}
+
+.identity-link-buttons { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+
+.identity-link-buttons .big-btn.slim { min-height: 44px; min-width: 44px; }
+
+.identity-link-status { margin: 0; font-size: 11.5px; line-height: 1.5; text-align: center; }
+
+.identity-link-status.success { color: #71c99c; }
+
+.identity-link-status.error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 6px 10px;
+}

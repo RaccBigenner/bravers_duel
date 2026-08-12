@@ -31,6 +31,13 @@ import { createBrowserQueueTransport } from './online/queueTransport';
 import { createBrowserStatusTransport } from './online/statusTransport';
 import { createBrowserSupportTicketTransport } from './online/supportTicketTransport';
 import { ROOM_CODE_PATTERN } from '@bravers/protocol';
+import { IdentityLinkPanel } from './online/IdentityLinkPanel';
+import { createBrowserIdentityLinkTransport } from './online/identityLinkTransport';
+import {
+  parseIdentityLinkCallbackStatus,
+  stripIdentityLinkCallbackParams,
+  type IdentityLinkCallbackStatus,
+} from './online/identityLinkCallback';
 
 export interface BattleSetup {
   playerDeck: DeckList;
@@ -79,7 +86,18 @@ export function App() {
   const serviceStatus = useServiceStatus(statusTransportRef.current);
   const supportTransportRef = useRef<ReturnType<typeof createBrowserSupportTicketTransport>>();
   if (!supportTransportRef.current) supportTransportRef.current = createBrowserSupportTicketTransport();
+  const identityLinkTransportRef = useRef<ReturnType<typeof createBrowserIdentityLinkTransport>>();
+  if (!identityLinkTransportRef.current) identityLinkTransportRef.current = createBrowserIdentityLinkTransport();
+  const [identityLinkStatus, setIdentityLinkStatus] = useState<IdentityLinkCallbackStatus>({ kind: 'none' });
   const onlineLocale = resolveOnlineLocale(navigator.language);
+
+  const identityLinkPanel = (
+    <IdentityLinkPanel
+      locale={onlineLocale}
+      status={identityLinkStatus}
+      transport={identityLinkTransportRef.current}
+    />
+  );
 
   const recoveryBanner = (
     <RecoveryBanner
@@ -125,6 +143,16 @@ export function App() {
     return () => window.removeEventListener('hashchange', check);
   }, []);
 
+  // OLG-112: `/auth/callback/{provider}`からの302 redirectが付けるquery（identityLink=success|error）を
+  // 一度だけ読み、画面から消す（reloadや「戻る」で同じ結果表示が復活しないように）。
+  useEffect(() => {
+    const status = parseIdentityLinkCallbackStatus(location.search);
+    if (status.kind === 'none') return;
+    setIdentityLinkStatus(status);
+    const remainingSearch = stripIdentityLinkCallbackParams(location.search);
+    history.replaceState(null, '', location.pathname + remainingSearch + location.hash);
+  }, []);
+
   // 招待URL（#room=CODE）で開かれたらルーム参加画面へ（OLG-300 Step G）
   useEffect(() => {
     const code = location.hash.startsWith('#room=') ? location.hash.slice(6).toUpperCase() : null;
@@ -149,6 +177,8 @@ export function App() {
             onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
             recovery={recoveryBanner}
+              identityLink={identityLinkPanel}
+            identityLink={identityLinkPanel}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
         );

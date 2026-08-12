@@ -20,6 +20,7 @@ export function Home({
   onShop,
   onSupport,
   recovery,
+  identityLink,
   disabledFeatures = [],
 }: {
   onBattle: () => void;
@@ -32,6 +33,8 @@ export function Home({
   onShop?: () => void;
   onSupport: () => void;
   recovery?: ReactNode;
+  /** OLG-112: LINE/Google連携ボタンと連携結果表示（IdentityLinkPanel）。 */
+  identityLink?: ReactNode;
   /** OLG-407: 障害/混雑/メンテナンス時に運用者が個別に止めたオンライン機能。 */
   disabledFeatures?: readonly ServiceStatusFeature[];
 }) {
@@ -117,6 +120,7 @@ export function Home({
           <span>365日間利用がなく、購入・所持カードなどの保護対象がないゲストアカウントは、データ整理の対象になることがあります。</span>
           <span>スターターを受け取る前にLINEまたはGoogleを連携すると、アカウントを保護できます。</span>
         </p>
+        {identityLink}
       </div>
       {showRules && <RulesModal onClose={() => setShowRules(false)} />}
     </div>
