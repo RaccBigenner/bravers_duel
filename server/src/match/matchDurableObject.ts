@@ -18,6 +18,7 @@ import {
   type MatchPlayerProjection,
   type MatchRevision,
   type MatchServerFrame,
+  type MatchSpectatorProjection,
   type MatchTerminalProjection,
   type MatchViewerEventBatch,
   type MatchViewerSeat,
@@ -36,6 +37,7 @@ import {
   NPC_PLAYER,
   canonicalBattlePersistenceJson,
   createPlayerBattleProjection,
+  createSpectatorBattleProjection,
   currentEngineBattleVersions,
   g1NpcBattleInput,
   parseFormatVersionId,
@@ -1816,6 +1818,51 @@ export class MatchDO extends DurableObject<Env> {
         this.requireBattleLifecycle(principal, true, seat),
       );
       return this.terminalProjectionFor(this.lifecycleFromRow(lifecycle, seat));
+    });
+  }
+
+  /**
+   * OLG-305 残り: 招待観戦のMatchDO側配線。principal/seatを一切持たない読み取り専用RPC
+   * — 観戦権そのものはRoomCoordinatorDOのspectatorToken検査(roomAccessController.ts)が
+   * 呼び出し前に確定させる前提で、このメソッドはそれを信頼して呼ばれる。
+   * NPC戦(match_kind!=='pvp')は観戦対象外としてfail closedする(招待観戦はPvP専用)。
+   * player projectionのredactionを流用せず、createSpectatorBattleProjection(OLG-305の
+   * allowlist)だけを経由するのはplayerProjectionForと同じtrust boundary方針。
+   */
+  async getSpectatorProjection(): Promise<
+    { state: 'ready'; projection: MatchSpectatorProjection } | { state: 'provisioning' }
+  > {
+    return this.withOperationLock(async () => {
+      const existing = this.battleLifecycleRow();
+      if (!existing) return { state: 'provisioning' } as const;
+      if (existing.match_kind !== 'pvp') {
+        throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
+      }
+      const reconciled = await this.reconcileFinishedRuntime(existing);
+      const lifecycle = this.lifecycleFromRow(reconciled, 'player-1');
+      if (lifecycle.state === 'provisioning') return { state: 'provisioning' } as const;
+      if (lifecycle.state === 'active' && this.battleRuntime === null) {
+        throw new MatchBattleError('MATCH_STATE_UNAVAILABLE');
+      }
+      const matchId = parseMatchId(this.ctx.id.name);
+      if (
+        !matchId ||
+        !this.battleProjectionCheckpoint ||
+        this.battleProjectionCheckpoint.stepCount !== this.battleSteps.length
+      ) {
+        throw new MatchBattleError('MATCH_BATTLE_ACCESS_DENIED');
+      }
+      return {
+        state: 'ready',
+        projection: createSpectatorBattleProjection(this.battleProjectionCheckpoint, {
+          matchId,
+          revision: this.requireBattleRevision(),
+          eventSequence: this.battleSteps.length,
+          contentVersion: lifecycle.versions.contentVersion,
+          formatVersionId: lifecycle.versions.formatVersionId,
+          terminal: this.terminalProjectionFor(lifecycle),
+        }),
+      } as const;
     });
   }
 

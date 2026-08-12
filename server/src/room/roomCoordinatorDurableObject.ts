@@ -164,6 +164,13 @@ export type RoomSpectateJoinResult =
   | { state: 'full' }
   | { state: 'not_found' };
 
+/** OLG-305 残り: joinAsSpectator済みかのread-only確認。参加者台帳は変更しない。 */
+export type RoomSpectateAccessResult =
+  | { state: 'ok'; room: RoomSpectateDescriptor }
+  | { state: 'invalid_token' }
+  | { state: 'not_member' }
+  | { state: 'not_found' };
+
 function positiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 1;
 }
@@ -472,6 +479,31 @@ export class RoomCoordinatorDO extends DurableObject<Env> {
       } as const;
     });
   }
+
+  /**
+   * OLG-305 残り: MatchDO側projection配信の呼び出し前に、既にjoinAsSpectatorで参加済みの
+   * spectatorであることをread-onlyで確認する（joinAsSpectatorと違い参加者台帳を変更しない
+   * ため、pollingのたびに呼んでも安全）。参加していない/tokenが違う場合はmatchIdを一切
+   * 明かさずfail closedする。
+   */
+  async checkSpectatorAccess(input: RoomSpectateActionInput): Promise<RoomSpectateAccessResult> {
+    validateSpectateActionInput(input);
+    validateIdentity(this.ctx.id.name, input.code);
+    return this.ctx.storage.transaction(async (transaction) => {
+      const now = Date.now();
+      const existing = await transaction.get<StoredRoom>(ROOM_STATE_KEY);
+      if (!existing || roomExpired(existing, now)) return { state: 'not_found' } as const;
+      if (existing.spectatorToken === null || existing.spectatorToken !== input.spectatorToken) {
+        return { state: 'invalid_token' } as const;
+      }
+      if (!existing.spectators.includes(input.accountId)) return { state: 'not_member' } as const;
+      const described = describeRoom(existing);
+      return {
+        state: 'ok',
+        room: { state: described.state, matchId: described.matchId },
+      } as const;
+    });
+  }
 }
 
 export interface RoomCoordinatorNamespace {
@@ -486,6 +518,7 @@ export interface RoomCoordinatorPort {
   readRoom(input: RoomActionInput): Promise<RoomReadResult>;
   issueSpectatorInvite(input: RoomActionInput): Promise<RoomSpectatorInviteResult>;
   joinAsSpectator(input: RoomSpectateActionInput): Promise<RoomSpectateJoinResult>;
+  checkSpectatorAccess(input: RoomSpectateActionInput): Promise<RoomSpectateAccessResult>;
 }
 
 export interface RoomCoordinatorBindings {
