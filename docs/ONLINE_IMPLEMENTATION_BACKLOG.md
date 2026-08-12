@@ -1387,8 +1387,12 @@ G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に
 - OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）。
   SpectatorProjection型/parser/createSpectatorBattleProjection・招待URL導線
   （RoomCoordinatorDO: issueSpectatorInvite/joinAsSpectator、host専用token発行+read-only参加登録、
-  上限20人）まで実装済み。残りはMatchDO/WebSocket側でこのprojectionをspectatorへ配信する経路
-  （OLG-301完了後の配線）とWeb UI。
+  上限20人）に加え、MatchDO側配信も完了（`MatchDO.getSpectatorProjection()`が読み取り専用RPCで
+  observer projectionを返し、`roomAccessController.ts`の`POST /rooms/:code/spectate/projection`が
+  参加済みspectatorだけpollingで取得する）。RPC境界はCloudflare DOの型変換で`players`のtuple
+  （`[A, A]`）がarrayへ緩むため、`unknown`で受けて`parseMatchSpectatorProjection`でfail closed
+  再検証する設計（他コントローラと同じ境界検証パターン）。新規7 tests。残りはWeb UI（観戦者用
+  盤面表示画面とroomTransportのpolling配線）のみ。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 
