@@ -4,15 +4,21 @@
  * 返ってきたauthorize URL（`redirectUrl`）へ`navigate`でtop-level遷移する。
  * `server/src/http/identityLinkController.ts`のcallbackがtoken等を含まない
  * `?identityLink=success|error&provider=...`のquery flagだけを付けてapp originへ302する設計のため、
- * 連携済み/失敗の表示はそのquery flagを読む別コンポーネントが担う（OLG-112の次工程、まだ未着手）。
- * このコンポーネント自体はまだどの画面からも遷移できない（次工程でApp.tsxへ配線する）。
+ * mount時に`location.search`（`search`引数）をidentityLinkCallback.tsで読み、
+ * 連携済み/失敗の表示をボタンの下へ出す。表示後はhistory.replaceState（`replaceSearch`引数）で
+ * queryを消す（reloadや「戻る」で同じ結果表示が復活しないように）。
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   IdentityLinkTransportError,
   type IdentityLinkProvider,
   type IdentityLinkTransport,
 } from '../online/identityLinkTransport';
+import {
+  parseIdentityLinkCallbackStatus,
+  stripIdentityLinkCallbackParams,
+} from '../online/identityLinkCallback';
+import { identityLinkStatusMessage } from '../online/identityLinkMessages';
 
 const PROVIDER_LABELS: Record<IdentityLinkProvider, string> = {
   line: 'LINE',
@@ -40,18 +46,46 @@ function defaultNavigate(url: string): void {
   window.location.href = url;
 }
 
+// unit testはDOM無しのnode環境で走るため、`typeof window`で存在確認してから読む
+// （defaultNavigateと違い、こちらはmount時に必ず呼ばれるため未定義だと即エラーになる）。
+function defaultSearch(): string {
+  return typeof window === 'undefined' ? '' : window.location.search;
+}
+
+function defaultReplaceSearch(search: string): void {
+  if (typeof window === 'undefined') return;
+  window.history.replaceState(null, '', window.location.pathname + search);
+}
+
 export function AccountLink({
   transport,
   onBack,
   navigate = defaultNavigate,
+  search = defaultSearch,
+  replaceSearch = defaultReplaceSearch,
 }: {
   transport: IdentityLinkTransport;
   onBack: () => void;
   /** テスト用の差し替え。省略時は`window.location.href`へ実際に遷移する。 */
   navigate?: (url: string) => void;
+  /** テスト用の差し替え。省略時は`location.search`を読む。 */
+  search?: () => string;
+  /** テスト用の差し替え。省略時は`history.replaceState`でURLからcallback queryを消す。 */
+  replaceSearch?: (search: string) => void;
 }) {
   const [linking, setLinking] = useState<IdentityLinkProvider | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // callbackのquery（identityLink=success|error&provider=...）はmount時に一度だけ読む
+  // （lazy初期化はpureに保ち、URLを書き換える副作用は下のuseEffectへ分ける）。
+  const [callbackStatus] = useState(() => identityLinkStatusMessage(parseIdentityLinkCallbackStatus(search())));
+
+  useEffect(() => {
+    // 読んだら即座にURLから消す（reloadや「戻る」で同じ結果表示が復活しないように）。
+    if (callbackStatus === null) return;
+    replaceSearch(stripIdentityLinkCallbackParams(search()));
+    // mount時に一度だけ（callbackStatus/search/replaceSearchは初回描画時点のものを使う）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const startLink = (provider: IdentityLinkProvider) => {
     if (linking) return;
@@ -100,6 +134,15 @@ export function AccountLink({
           {linking === 'google' ? '接続中…' : `${PROVIDER_LABELS.google}で連携する`}
         </button>
       </div>
+
+      {callbackStatus && (
+        <p
+          className={callbackStatus.kind === 'success' ? 'identity-link-status-success' : 'support-form-error'}
+          role={callbackStatus.kind === 'success' ? 'status' : 'alert'}
+        >
+          {callbackStatus.text}
+        </p>
+      )}
     </div>
   );
 }

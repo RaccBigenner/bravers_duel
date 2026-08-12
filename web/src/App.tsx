@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { logEvent } from './telemetry';
 import { decodeSharedLog, type SharedLog } from './shareLog';
 import { excludeForPlayer, rollEnemy } from './randomEnemy';
+import { AccountLink } from './pages/AccountLink';
 import { Battle } from './pages/Battle';
 import { BattleLogPage } from './pages/BattleLog';
 import { DeckBuilder, type CustomDeck } from './pages/DeckBuilder';
@@ -19,6 +20,7 @@ import { Shop } from './pages/Shop';
 import { StarterSelect } from './pages/StarterSelect';
 import type { SavedDeckSummary } from './online/deckTransport';
 import { SupportForm } from './pages/SupportForm';
+import { createBrowserIdentityLinkTransport } from './online/identityLinkTransport';
 import { onlineBattleMessages } from './online/onlineBattleMessages';
 import { RecoveryBanner } from './online/RecoveryBanner';
 import { StatusBanner } from './online/StatusBanner';
@@ -57,6 +59,7 @@ type View =
   | { name: 'deckDraft'; editing: SavedDeckSummary | null }
   | { name: 'shop' }
   | { name: 'support' }
+  | { name: 'accountLink' }
   | { name: 'sharedLog'; log: SharedLog };
 
 export function App() {
@@ -79,6 +82,8 @@ export function App() {
   const serviceStatus = useServiceStatus(statusTransportRef.current);
   const supportTransportRef = useRef<ReturnType<typeof createBrowserSupportTicketTransport>>();
   if (!supportTransportRef.current) supportTransportRef.current = createBrowserSupportTicketTransport();
+  const accountLinkTransportRef = useRef<ReturnType<typeof createBrowserIdentityLinkTransport>>();
+  if (!accountLinkTransportRef.current) accountLinkTransportRef.current = createBrowserIdentityLinkTransport();
   const onlineLocale = resolveOnlineLocale(navigator.language);
 
   const recoveryBanner = (
@@ -134,6 +139,16 @@ export function App() {
     }
   }, []);
 
+  // OLG-112: identityLinkController.tsのcallbackはtoken等を載せずapp origin（＝この画面）へ
+  // `?identityLink=success|error&...`付きで302 redirectする。そのqueryが付いていたら
+  // 連携済み/失敗の表示ができるAccountLink画面へ自動で遷移する（query自体の解釈・表示は
+  // AccountLink.tsx側が担う。ここではqueryが付いているかどうかだけを見る）。
+  useEffect(() => {
+    if (new URLSearchParams(location.search).has('identityLink')) {
+      setView({ name: 'accountLink' });
+    }
+  }, []);
+
   const content = (() => {
     switch (view.name) {
       case 'home':
@@ -148,6 +163,7 @@ export function App() {
             onMyDecks={() => setView({ name: 'myDecks' })}
             onShop={() => setView({ name: 'shop' })}
             onSupport={() => setView({ name: 'support' })}
+            onAccountLink={() => setView({ name: 'accountLink' })}
             recovery={recoveryBanner}
             disabledFeatures={serviceStatus.disabledFeatures}
           />
@@ -246,6 +262,7 @@ export function App() {
               onDuelSpace={() => setView({ name: 'duelSpace' })}
               onQuickMatch={() => setView({ name: 'quickMatch' })}
               onSupport={() => setView({ name: 'support' })}
+            onAccountLink={() => setView({ name: 'accountLink' })}
               recovery={recoveryBanner}
               disabledFeatures={serviceStatus.disabledFeatures}
             />
@@ -322,6 +339,13 @@ export function App() {
           <SupportForm
             transport={supportTransportRef.current}
             onExit={() => setView({ name: 'home' })}
+          />
+        );
+      case 'accountLink':
+        return (
+          <AccountLink
+            transport={accountLinkTransportRef.current}
+            onBack={() => setView({ name: 'home' })}
           />
         );
     }

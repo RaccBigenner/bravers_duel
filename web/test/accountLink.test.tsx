@@ -104,4 +104,80 @@ describe('OLG-112: AccountLink', () => {
     expect(alerts).toHaveLength(1);
     expect(JSON.stringify(alerts[0]!.props.children)).toContain('すでに連携済み');
   });
+
+  describe('callbackのquery（identityLink=success|error）による連携済み/失敗の表示', () => {
+    it('identityLink=successならボタンの下に成功表示を出し、URLからqueryを消す', async () => {
+      const transport = new FakeIdentityLinkTransport();
+      const replaced: string[] = [];
+      act(() => {
+        renderer = create(
+          <AccountLink
+            transport={transport}
+            onBack={() => undefined}
+            navigate={() => undefined}
+            search={() => '?identityLink=success&provider=line'}
+            replaceSearch={(s) => replaced.push(s)}
+          />,
+        );
+      });
+      const status = renderer!.root.findAll((node) => node.props.role === 'status');
+      expect(status).toHaveLength(1);
+      expect(JSON.stringify(status[0]!.props.children)).toContain('LINEと連携しました');
+      expect(replaced).toEqual(['']);
+    });
+
+    it('identityLink=errorならボタンの下に失敗表示（role=alert）を出す', async () => {
+      const transport = new FakeIdentityLinkTransport();
+      act(() => {
+        renderer = create(
+          <AccountLink
+            transport={transport}
+            onBack={() => undefined}
+            navigate={() => undefined}
+            search={() => '?identityLink=error&provider=google&code=PROVIDER_ALREADY_LINKED'}
+            replaceSearch={() => undefined}
+          />,
+        );
+      });
+      const alerts = renderer!.root.findAll((node) => node.props.role === 'alert');
+      expect(alerts).toHaveLength(1);
+      expect(JSON.stringify(alerts[0]!.props.children)).toContain('すでに連携済み');
+    });
+
+    it('callback query以外（他機能のqueryのみ・queryなし）なら何も表示せずreplaceSearchも呼ばない', async () => {
+      const transport = new FakeIdentityLinkTransport();
+      const replaced: string[] = [];
+      act(() => {
+        renderer = create(
+          <AccountLink
+            transport={transport}
+            onBack={() => undefined}
+            navigate={() => undefined}
+            search={() => ''}
+            replaceSearch={(s) => replaced.push(s)}
+          />,
+        );
+      });
+      expect(renderer!.root.findAll((node) => node.props.role === 'status')).toHaveLength(0);
+      expect(renderer!.root.findAll((node) => node.props.role === 'alert')).toHaveLength(0);
+      expect(replaced).toEqual([]);
+    });
+
+    it('未知のqueryを付けても改竄扱いで何も表示しない（fail closed）', async () => {
+      const transport = new FakeIdentityLinkTransport();
+      act(() => {
+        renderer = create(
+          <AccountLink
+            transport={transport}
+            onBack={() => undefined}
+            navigate={() => undefined}
+            search={() => '?identityLink=success&provider=twitter'}
+            replaceSearch={() => undefined}
+          />,
+        );
+      });
+      expect(renderer!.root.findAll((node) => node.props.role === 'status')).toHaveLength(0);
+      expect(renderer!.root.findAll((node) => node.props.role === 'alert')).toHaveLength(0);
+    });
+  });
 });
