@@ -10,6 +10,8 @@ import { handleQueueAccessRequest } from './http/queueAccessController';
 import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
 import { handleShopRequest } from './http/shopController';
 import { handleSupportAccessRequest } from './http/supportAccessController';
+import { handleNpcStockAdminRequest } from './http/npcStockAdminController';
+import { runDailyStockAdjustmentScheduled } from './ledger/npcStockScheduled';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
 export { SessionCoordinatorDO } from './session/sessionCoordinatorDurableObject';
 export { RoomCoordinatorDO } from './room/roomCoordinatorDurableObject';
@@ -83,6 +85,9 @@ export default {
     const shopResponse = await handleShopRequest(request, env);
     if (shopResponse) return shopResponse;
 
+    const npcStockAdminResponse = await handleNpcStockAdminRequest(request, env);
+    if (npcStockAdminResponse) return npcStockAdminResponse;
+
     const deckResponse = await handleDeckRequest(request, env);
     if (deckResponse) return deckResponse;
 
@@ -96,5 +101,11 @@ export default {
     if (identityLinkResponse) return identityLinkResponse;
 
     return json({ error: 'NOT_FOUND' }, { status: 404 });
+  },
+
+  // OLG-209残り: 毎日04:00 JSTのNPC在庫SELLABLE⇔ARCHIVE振り分け(server/wrangler.jsoncの
+  // triggers.crons)。失敗時はnpcStockScheduled.tsのコメントの通りあえて握りつぶさず投げる。
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    await runDailyStockAdjustmentScheduled(controller.scheduledTime, env);
   },
 } satisfies ExportedHandler<Env>;

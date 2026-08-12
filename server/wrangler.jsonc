@@ -17,6 +17,13 @@
       "SESSION_ENCRYPTION_KEYS"
     ]
   },
+  // OLG-209残り: NPC在庫のSELLABLE⇔ARCHIVE日次振り分け(毎日04:00 JST = 19:00 UTC)。
+  // `NPC_SYSTEM_SEED_ADMIN_TOKEN`はSERVICE_STATUS_ADMIN_TOKENと同じくoptional/fail-closedな
+  // secretのため(未設定ならPOST /admin/npc-stock/seedは常に503)、あえてsecrets.requiredへ
+  // 加えていない。本番投入時にracc側で`wrangler secret put NPC_SYSTEM_SEED_ADMIN_TOKEN`が必要。
+  "triggers": {
+    "crons": ["0 19 * * *"]
+  },
   "durable_objects": {
     "bindings": [
       {

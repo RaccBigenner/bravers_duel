@@ -195,6 +195,25 @@ export interface RecordAdminAuditLogInput {
 
 export type RecordAdminAuditLogResult = { outcome: 'recorded' | 'replay'; auditId: number };
 
+// OLG-209残り: 毎日04:00 JST日次振り分け(runDailyStockAdjustment、npcStockOps.ts)は
+// sellable/archiveの実個体一覧を「受け取るだけ」で自分では引かない設計のため、
+// ここでDBから引く専用の読み取り専用query(record_admin_audit_logと同じくRPC経由のみ、
+// Data APIから直接card_instanceを読める権限はservice_roleにも与えない)。
+export interface ListNpcStockInstancesInput {
+  printingId: string;
+}
+
+export interface NpcStockInstanceRef {
+  instanceId: string;
+  /** epoch ms。SYSTEM_STOCK/SYSTEM_STOCK_ARCHIVEへ遷移した直近ownership_eventのcreated_at */
+  enteredStockAt: number;
+}
+
+export interface ListNpcStockInstancesResult {
+  sellable: NpcStockInstanceRef[];
+  archive: NpcStockInstanceRef[];
+}
+
 export interface OwnershipBpLedgerStore {
   issueCardInstance(input: IssueCardInstanceInput): Promise<IssueCardInstanceResult>;
   transferCardInstance(input: TransferCardInstanceInput): Promise<TransferCardInstanceResult>;
@@ -205,6 +224,7 @@ export interface OwnershipBpLedgerStore {
   sellCardInstanceToNpc(input: SellCardInstanceToNpcInput): Promise<SellCardInstanceToNpcResult>;
   buyCardInstanceFromNpc(input: BuyCardInstanceFromNpcInput): Promise<BuyCardInstanceFromNpcResult>;
   recordAdminAuditLog(input: RecordAdminAuditLogInput): Promise<RecordAdminAuditLogResult>;
+  listNpcStockInstances(input: ListNpcStockInstancesInput): Promise<ListNpcStockInstancesResult>;
 }
 
 export type OwnershipBpLedgerErrorCode =
@@ -313,6 +333,24 @@ function object(value: unknown): Record<string, unknown> {
     throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
   }
   return value as Record<string, unknown>;
+}
+
+function array(value: unknown): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return value;
+}
+
+function responseTimestampMs(value: unknown): number {
+  if (typeof value !== 'string') {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) {
+    throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+  }
+  return ms;
 }
 
 function responseUuid(value: unknown): string {
@@ -727,5 +765,33 @@ export class SupabaseOwnershipBpLedgerStore implements OwnershipBpLedgerStore {
       throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
     }
     return { outcome: value.state, auditId: responsePositiveInteger(value.audit_id) };
+  }
+
+  async listNpcStockInstances(
+    input: ListNpcStockInstancesInput,
+  ): Promise<ListNpcStockInstancesResult> {
+    const rows = array(
+      await this.#rpc('list_npc_stock_instances', {
+        p_printing_id: printingId(input.printingId),
+      }),
+    );
+    const sellable: NpcStockInstanceRef[] = [];
+    const archive: NpcStockInstanceRef[] = [];
+    for (const row of rows) {
+      const entry = object(row);
+      const ref: NpcStockInstanceRef = {
+        instanceId: responseUuid(entry.instance_id),
+        enteredStockAt: responseTimestampMs(entry.entered_at),
+      };
+      const state = responseInstanceState(entry.state);
+      if (state === 'SYSTEM_STOCK') {
+        sellable.push(ref);
+      } else if (state === 'SYSTEM_STOCK_ARCHIVE') {
+        archive.push(ref);
+      } else {
+        throw new OwnershipBpLedgerError('OWNERSHIP_BP_LEDGER_RESPONSE_INVALID');
+      }
+    }
+    return { sellable, archive };
   }
 }

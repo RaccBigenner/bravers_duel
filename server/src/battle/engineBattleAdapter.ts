@@ -86,6 +86,11 @@ export {
   type SystemSeedBatchPlan,
   type SystemSeedBatchRejectReason,
 } from '@bravers/engine';
+
+// OLG-209残り: 毎日04:00 JST restock cronが「日次振り分け対象の全printingId」を列挙するための
+// 唯一の情報源。ALL_CARDSは公開済みカードだけを含む(VALIDATED_CARDS.filter(isPublicCard))ため、
+// 制作中カードをcronの対象へ漏らす心配がない。
+export { ALL_CARDS } from '@bravers/engine';
 import {
   MATCH_PLAYER_PROJECTION_VERSION,
   MATCH_SPECTATOR_PROJECTION_VERSION,

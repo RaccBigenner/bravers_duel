@@ -119,6 +119,9 @@ function fakeStore(
     async recordAdminAuditLog() {
       throw new Error('not used by boosterIssuance');
     },
+    async listNpcStockInstances() {
+      throw new Error('not used by boosterIssuance');
+    },
     ...overrides,
   };
 }

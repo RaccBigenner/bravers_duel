@@ -1129,7 +1129,19 @@ P1 exit:
 
 - OLG-200 ownership/BP append-only ledger（2026-08-07コード実装済み、Docker実stack受入待ち）
 - OLG-201 card instance発行/lock（issueCardInstance/transferCardInstanceはOLG-200に実装済み。
-  残作業はmatch lock⇔MatchDO配線でG3スコープ）
+  残作業はmatch lock⇔MatchDO配線でG3スコープ）: 2026-08-12、「どのcard_instanceをlockするか」を
+  決める決定論ロジックを`engine/src/matchCardInstanceLock.ts`(`planMatchCardInstanceLock`)として
+  先行実装(DB非依存、OLG-502等と同じ「配線より先にロジックを切り出す」パターン)。
+  デッキ(printingId配列)と所持instance一覧(state込み)から、state==='AVAILABLE'の個体だけを候補に
+  instanceId昇順で決定論的にlock対象を選ぶ。必要枚数に1つでも足りないprintingIdがあれば
+  部分lockせずfail closedで`insufficient_instances`を返す。5 tests。
+  残作業: (1)`server/src/ledger/`にDB配線層(所持instance一覧の取得+
+  `ownershipBpLedgerStore.transferCardInstance`で実際にAVAILABLE→MATCH_LOCKEDへ遷移)、
+  (2)MatchDO(`startPvpBattleExclusive`)がroom/queue経由の対戦開始時にこれを呼ぶ配線、
+  (3)対戦終端(`persistBattleTerminal`)でMATCH_LOCKED→AVAILABLEへ戻す解放処理。
+  現状room/queue双方ともclientが送ったDeckList(printingId配列)をそのままengineへ渡すだけで、
+  所持card_instanceとの紐付けは行っていない(deck選択UI自体もOLG-207のcustomDeck暫定使用のまま)ため、
+  この配線はdeck選択UI(OLG-207残り)と合わせて設計する必要がある。
 - OLG-202 初回無償starterと`onboarding_bound`（2026-08-08コード実装済み: ledger層+HTTPルート
   `GET /collection/starters`/`POST /me/starter/claim`。Web UIは未着手）
 - OLG-203 追加starter 1200 BP（2026-08-11コード実装済み: `engine/src/starters.ts`の中身を
@@ -1253,6 +1265,38 @@ create or replaceで対応）と、汎用の運営監査ログ`admin_audit_log`�
 書き込む前の運用判断(誰が・いつ・いくつ)が必要なため、コード側の土台(このファイル一式)を
 先に固めてここで止めた。
 
+進捗(2026-08-12続き): 上記残作業のうち「配線」部分を完了した(実際のhard cap数値の決定は
+引き続きracc決定事項として残る)。
+
+- 読み取り専用RPC`list_npc_stock_instances(printingId)`
+  (`server/migrations/20260812130000_npc_stock_instance_listing.sql`)を追加し、
+  `runDailyStockAdjustment`が受け取るだけだった`sellable`/`archive`実個体一覧をDBから引けるように
+  した。個体が今のstateへ入った時刻は専用列を足さず、直近の`ownership_event.created_at`から取る。
+  `OwnershipBpLedgerStore.listNpcStockInstances`として型付け(`server/src/ledger/ownershipBpLedgerStore.ts`)、
+  pgTAP検証は`server/test/db/npc_stock_instance_listing.test.sql`、静的検査は`test:online-schema`に配線。
+- `server/src/ledger/npcStockCron.ts`の`runDailyStockAdjustmentForAllPrintings`が、
+  公開済み全printingId(`ALL_CARDS`、`engineBattleAdapter.ts`経由)を1件ずつ
+  `listNpcStockInstances`→`runDailyStockAdjustment`へ通す(printingId間は独立、単一transactionにしない)。
+- `server/src/ledger/npcStockScheduled.ts`の`runDailyStockAdjustmentScheduled`が
+  `scheduledTime`(UTC epoch ms)をJST日付(UTC+9固定・夏時間なしの単純加算)へ変換し、
+  ledger storeを組み立てて上記を呼ぶ。`server/src/index.ts`の`scheduled()`から呼ばれ、
+  `server/wrangler.jsonc`に`triggers.crons: ["0 19 * * *"]`(04:00 JST)を追加した
+  (`env.development`もtriggersを継承する、wrangler既定の`EnvironmentInheritable`)。
+  失敗時は握りつぶさずそのまま投げる(batchIdベースで冪等なため、cron再試行や手動再実行で安全)。
+- `POST /admin/npc-stock/seed`(`server/src/http/npcStockAdminController.ts`)を追加し、
+  `runSystemSeedBatch`を運営が明示的に呼べるようにした。認証は`serviceStatusAccessController.ts`の
+  `POST /status/admin`と同じ設計(固定bearer secret `NPC_SYSTEM_SEED_ADMIN_TOKEN`、未設定なら常に503の
+  fail closed、新しい管理画面/認証基盤は作らない)を踏襲。`batchId/printingId/quantity/reason/
+  approvedBy/alreadyIssuedInWindow/hardCapPerWindow`をbodyで受け取り、hard capの実数値は
+  引き続き呼び出し側(racc)が都度指定する。
+- npm test全緑(server667/engine291/web145/admin47)、`npm run test:server-boundary`・
+  `test:online-schema`とも緑。
+
+残るのは運用判断そのもの(実際のhard cap数値・SYSTEM_SEEDをいつ誰が承認して呼ぶか)と、
+本番投入時の`wrangler secret put NPC_SYSTEM_SEED_ADMIN_TOKEN`のみ。これでOLG-209、
+ひいてはG2 Collection Closed Betaのプレイヤー向け主要導線(無償スターター・BP・パック・
+NPCシングル市場・デッキ保存)は実装として一通り揃った(残るOLG-201のmatch lock配線はG3スコープ)。
+
 ### OLG-210 atomic quote/order
 
 - 購入quoteは`printingId`、単価、数量、観測時在庫数、期限、価格versionを返すが、
@@ -1325,6 +1369,17 @@ P2 exit:
 を完走し、並行操作や再送でもBPとカード個体が増減しない。G2 Collection Closed Betaは
 固定価格＋raw集計で開始し、承認済みpolicyのshadowまでをP2とする。実価格への適用はG8まで禁止する。
 G2/G3のshadowは探索用であり、activation合格用windowはG4開放後に改めて計測する。
+
+2026-08-12、上のP2 exitフローそのものを1本のテストで完走確認した
+(`server/test/collectionLoop.test.ts`)。OLG-200〜211の各ledger関数は個別のfakeStoreで
+unit testされていたが、1人のプレイヤーの一連の操作として繋がるかは未検査だったため、
+1本の状態共有fake store(card_instance/bp_wallet/saved_deckを1つのMapで持つ)で
+starterIssuance/openBooster/deckManagement/npcBuyback(sell/buy)を実物のまま順に呼び、
+リロード相当の再読み込み後も残高・所持・保存デッキが一致することまで確認した
+(冪等性・同時実行安全性・上限判定は個別テスト側の担当のまま重複させていない)。
+これでG2 Collection Closed Betaのプレイヤー向け主要導線は、実装だけでなく
+「一連の操作として繋がる」ことまでコードで裏付けられた状態になった
+(npm test全緑: server668/engine296/web145/admin47/protocol27)。
 
 ## 7. Milestone P3: ルームPvP
 

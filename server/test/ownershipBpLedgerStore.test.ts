@@ -459,4 +459,64 @@ describe('OLG-200 ownership/BP ledger store', () => {
       code: 'OWNERSHIP_BP_LEDGER_RESPONSE_INVALID',
     });
   });
+
+  it('listNpcStockInstancesはRPC結果をSYSTEM_STOCK/SYSTEM_STOCK_ARCHIVEへ振り分けて返す', async () => {
+    const fetchMock = vi.fn(async () =>
+      json([
+        { instance_id: INSTANCE_ID, state: 'SYSTEM_STOCK', entered_at: '2026-08-10T00:00:00Z' },
+        {
+          instance_id: '33333333-4444-4555-8666-777777777777',
+          state: 'SYSTEM_STOCK_ARCHIVE',
+          entered_at: '2026-08-11T00:00:00Z',
+        },
+      ]),
+    );
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(
+      store.listNpcStockInstances({ printingId: '1-A001-LSR' }),
+    ).resolves.toEqual({
+      sellable: [{ instanceId: INSTANCE_ID, enteredStockAt: Date.parse('2026-08-10T00:00:00Z') }],
+      archive: [
+        {
+          instanceId: '33333333-4444-4555-8666-777777777777',
+          enteredStockAt: Date.parse('2026-08-11T00:00:00Z'),
+        },
+      ],
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://127.0.0.1:54321/rest/v1/rpc/list_npc_stock_instances');
+    expect(JSON.parse(String(init.body))).toEqual({ p_printing_id: '1-A001-LSR' });
+  });
+
+  it('listNpcStockInstancesは配列以外の応答をRESPONSE_INVALIDとして拒否する', async () => {
+    const fetchMock = vi.fn(async () => json({ state: 'not-an-array' }));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(
+      store.listNpcStockInstances({ printingId: '1-A001-LSR' }),
+    ).rejects.toMatchObject({ code: 'OWNERSHIP_BP_LEDGER_RESPONSE_INVALID' });
+  });
+
+  it('listNpcStockInstancesは未知のstateを含む行をRESPONSE_INVALIDとして拒否する', async () => {
+    const fetchMock = vi.fn(async () =>
+      json([{ instance_id: INSTANCE_ID, state: 'AVAILABLE', entered_at: '2026-08-10T00:00:00Z' }]),
+    );
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(
+      store.listNpcStockInstances({ printingId: '1-A001-LSR' }),
+    ).rejects.toMatchObject({ code: 'OWNERSHIP_BP_LEDGER_RESPONSE_INVALID' });
+  });
+
+  it('listNpcStockInstancesはprintingId形式が不正だとRPC呼出前に拒否する', async () => {
+    const fetchMock = vi.fn(async () => json([]));
+    const store = new SupabaseOwnershipBpLedgerStore(credential, { fetch: fetchMock });
+
+    await expect(
+      store.listNpcStockInstances({ printingId: 'not-a-printing-id' }),
+    ).rejects.toThrow(OwnershipBpLedgerError);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

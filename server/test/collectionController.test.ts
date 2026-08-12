@@ -124,6 +124,9 @@ function fakeLedgerStore(overrides: Partial<OwnershipBpLedgerStore> = {}): Owner
     async recordAdminAuditLog() {
       throw new Error('not used by collectionController tests');
     },
+    async listNpcStockInstances() {
+      throw new Error('not used by collectionController tests');
+    },
     ...overrides,
   };
 }
