@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isValidReportReceiptIdFormat } from '@bravers/protocol';
 import { buildReportEvidenceSnapshot } from '../src/moderation/reportEvidenceSnapshot';
 import {
+  InMemoryReportSubmissionStore,
   submitReportWithReceiptRetry,
   type ReportRecord,
   type ReportStoreInsertResult,
@@ -25,37 +26,6 @@ function evidence(reporterId: string, targetMessageId = 'msg-1') {
     contextAfter: [],
     submittedAt,
   });
-}
-
-/**
- * DB unique制約(idempotency_key・receipt_id)を模したin-memory store。
- * findとinsertの間に`await Promise.resolve()`を挟むことで、`Promise.all`で同時に呼んだ
- * 2つの`submitReportWithReceiptRetry`が「findが両方とも空振りしてからinsertし合う」という
- * 真の同時実行と同じ順序で動くようにしてある。
- */
-class InMemoryReportSubmissionStore implements ReportSubmissionStore {
-  private readonly byKey = new Map<string, ReportRecord>();
-  private readonly usedReceiptIds = new Set<string>();
-  insertCalls = 0;
-
-  async findByIdempotencyKey(key: string): Promise<ReportRecord | null> {
-    await Promise.resolve();
-    return this.byKey.get(key) ?? null;
-  }
-
-  async insert(record: ReportRecord): Promise<ReportStoreInsertResult> {
-    await Promise.resolve();
-    this.insertCalls++;
-    if (this.byKey.has(record.idempotencyKey)) return 'idempotency_conflict';
-    if (this.usedReceiptIds.has(record.receiptId)) return 'receipt_conflict';
-    this.byKey.set(record.idempotencyKey, record);
-    this.usedReceiptIds.add(record.receiptId);
-    return 'inserted';
-  }
-
-  get recordCount(): number {
-    return this.byKey.size;
-  }
 }
 
 function sequentialRandomInt(digitSequences: readonly number[][]): (max: number) => number {
@@ -221,6 +191,67 @@ describe('OLG-502 submitReportWithReceiptRetry: 同時通報(別々の通報)', 
       expect(second.record.receiptId).toBe('RPT-20260812-111111');
       expect(first.record.receiptId).not.toBe(second.record.receiptId);
     }
+    expect(store.recordCount).toBe(2);
+  });
+});
+
+describe('OLG-502 InMemoryReportSubmissionStore: 受付番号と証跡をまとめて保存する', () => {
+  it('保存直後に受付番号(idempotencyKeyを知らない側)からも同じ証跡を引ける', async () => {
+    const store = new InMemoryReportSubmissionStore();
+    const submittedEvidence = evidence('reporter-1');
+    const result = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: submittedEvidence },
+      () => 0,
+      submittedAt,
+    );
+    if (result.state !== 'created') throw new Error('expected created');
+
+    // idempotencyKeyを起点にした読み取り(通報者の再送用)
+    const byKey = await store.findByIdempotencyKey('key-1');
+    expect(byKey?.receiptId).toBe(result.record.receiptId);
+    expect(byKey?.evidence).toEqual(submittedEvidence);
+
+    // 受付番号を起点にした読み取り(調査画面用、idempotencyKeyを知らなくても引ける)
+    const byReceiptId = store.findByReceiptId(result.record.receiptId);
+    expect(byReceiptId?.idempotencyKey).toBe('key-1');
+    expect(byReceiptId?.evidence).toEqual(submittedEvidence);
+  });
+
+  it('存在しない受付番号・idempotencyKeyはどちらもnullを返す(でっち上げ番号で証跡を引けない)', async () => {
+    const store = new InMemoryReportSubmissionStore();
+    await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-1', evidence: evidence('reporter-1') },
+      () => 0,
+      submittedAt,
+    );
+    expect(store.findByReceiptId('RPT-20260812-999999')).toBeNull();
+    expect(await store.findByIdempotencyKey('unknown-key')).toBeNull();
+  });
+
+  it('別々の通報は受付番号・証跡ともに混ざらず、それぞれ独立に引ける', async () => {
+    const store = new InMemoryReportSubmissionStore();
+    const evidenceA = evidence('reporter-a');
+    const evidenceB = evidence('reporter-b');
+    const resultA = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-a', evidence: evidenceA },
+      () => 1,
+      submittedAt,
+    );
+    const resultB = await submitReportWithReceiptRetry(
+      store,
+      { idempotencyKey: 'key-b', evidence: evidenceB },
+      () => 2,
+      submittedAt,
+    );
+    if (resultA.state !== 'created' || resultB.state !== 'created') {
+      throw new Error('expected created');
+    }
+
+    expect(store.findByReceiptId(resultA.record.receiptId)?.evidence).toEqual(evidenceA);
+    expect(store.findByReceiptId(resultB.record.receiptId)?.evidence).toEqual(evidenceB);
     expect(store.recordCount).toBe(2);
   });
 });

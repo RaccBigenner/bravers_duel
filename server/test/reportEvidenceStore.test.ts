@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildReportEvidenceSnapshot, type ReportEvidenceMessage } from '../src/moderation/reportEvidenceSnapshot';
 import {
+  InMemoryReportEvidenceStore,
   ReportEvidenceStoreError,
   type ReportEvidenceStore,
   type SaveReportEvidenceInput,
@@ -68,5 +69,66 @@ describe('OLG-502 証跡保存の型(ReportEvidenceStore)', () => {
 
     expect(replay.state).toBe('replay');
     expect(conflict.state).toBe('receipt_conflict');
+  });
+});
+
+describe('OLG-502 証跡保存のインメモリ実装(InMemoryReportEvidenceStore)', () => {
+  it('未使用の受付番号で保存すると"saved"を返し、証跡を保持する', async () => {
+    const store = new InMemoryReportEvidenceStore();
+
+    const result = await store.saveEvidence(input('RPT-20260812-000001'));
+
+    expect(result).toEqual({
+      state: 'saved',
+      receiptId: 'RPT-20260812-000001',
+      snapshot: buildReportEvidenceSnapshot(input('RPT-20260812-000001')),
+    });
+  });
+
+  it('同じ受付番号・同じ内容で再送すると"replay"を返し、証跡を書き換えない', async () => {
+    const store = new InMemoryReportEvidenceStore();
+    const saved = await store.saveEvidence(input('RPT-20260812-000001'));
+
+    const result = await store.saveEvidence(input('RPT-20260812-000001'));
+
+    expect(result).toEqual({
+      state: 'replay',
+      receiptId: 'RPT-20260812-000001',
+      snapshot: saved.state === 'saved' ? saved.snapshot : undefined,
+    });
+  });
+
+  it('同じ受付番号に内容が異なる証跡を保存しようとすると"receipt_conflict"を返し、既存の証跡を上書きしない', async () => {
+    const store = new InMemoryReportEvidenceStore();
+    await store.saveEvidence(input('RPT-20260812-000001'));
+    const conflicting: SaveReportEvidenceInput = { ...input('RPT-20260812-000001'), category: 'spam' };
+
+    const result = await store.saveEvidence(conflicting);
+    const replay = await store.saveEvidence(input('RPT-20260812-000001'));
+
+    expect(result).toEqual({ state: 'receipt_conflict' });
+    expect(replay).toEqual({
+      state: 'replay',
+      receiptId: 'RPT-20260812-000001',
+      snapshot: buildReportEvidenceSnapshot(input('RPT-20260812-000001')),
+    });
+  });
+
+  it('受付番号が異なれば別々に保存できる', async () => {
+    const store = new InMemoryReportEvidenceStore();
+
+    const first = await store.saveEvidence(input('RPT-20260812-000001'));
+    const second = await store.saveEvidence(input('RPT-20260812-000002'));
+
+    expect(first).toEqual({
+      state: 'saved',
+      receiptId: 'RPT-20260812-000001',
+      snapshot: buildReportEvidenceSnapshot(input('RPT-20260812-000001')),
+    });
+    expect(second).toEqual({
+      state: 'saved',
+      receiptId: 'RPT-20260812-000002',
+      snapshot: buildReportEvidenceSnapshot(input('RPT-20260812-000002')),
+    });
   });
 });
