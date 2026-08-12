@@ -1,0 +1,32 @@
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspxdwxy174/server
+
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 対象メッセージ・CH・時刻・送信者・通報者を証跡として固定する 1ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 固定後の証跡は書き換えられない(freeze) 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 元のログ配列を通報後に書き換えても、既に固定した証跡には影響しない 1ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 文脈は片側MAX_REPORT_EVIDENCE_CONTEXT_MESSAGES件までに切り詰め、対象に近い分を残す(件数の上限) 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 本文がMAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH文字以内ならそのまま固定する(文字数の上限) 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 対象メッセージの本文がMAX_REPORT_EVIDENCE_MESSAGE_BODY_LENGTH文字を超えたら切り詰める(文字数の上限) 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 通報の証跡固定(buildReportEvidenceSnapshot) > 前後文脈の各メッセージの本文もそれぞれ独立に切り詰める(文字数の上限) 1ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 reportEvidenceSnapshotsEqual > 同じ内容の証跡はtrue 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 reportEvidenceSnapshotsEqual > 対象メッセージの本文が違えばfalse(改変された再送を見分けられる) 0ms
+ ✓ test/reportEvidenceSnapshot.test.ts > OLG-502 reportEvidenceSnapshotsEqual > 通報者が違えばfalse 0ms
+ ✓ test/reportEvidenceStore.test.ts > OLG-502 証跡保存の型(ReportEvidenceStoreError) > codeとnameを保持しErrorのinstanceになる 1ms
+ ✓ test/reportEvidenceStore.test.ts > OLG-502 証跡保存の型(ReportEvidenceStore) > SaveReportEvidenceInputを受けSaveReportEvidenceResultを返す形でinterfaceを実装できる 1ms
+ ✓ test/reportEvidenceStore.test.ts > OLG-502 証跡保存の型(ReportEvidenceStore) > 'replay'/'receipt_conflict'もSaveReportEvidenceResultとして表現できる(型チェック) 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 基本の送信 > 新しい通報は受付番号を発行してcreatedを返す 1ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 再送(同一idempotencyKey) > 同じ証跡での逐次再送は証跡を増やさず、同じ受付番号をreplayとして返す 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 再送(同一idempotencyKey) > 同じidempotencyKeyでも証跡が違う再送はkey_conflictとして拒否する(改変・使い回し対策) 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 再送(同一idempotencyKey) > 真の同時再送(Promise.all)でも証跡は1件だけになり、同じ受付番号へ収束する 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 同時通報(別々の通報) > idempotencyKeyが違う同時通報はそれぞれ別の受付番号を持ち、証跡も別々に残る 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 同時通報(別々の通報) > 受付番号だけが無関係の通報同士で衝突しても、新しい受付番号を作り直して両方成功させる 0ms
+ ✓ test/reportSubmissionLogic.test.ts > OLG-502 submitReportWithReceiptRetry: 受付番号の枯渇 > 受付番号が上限回数まで衝突し続けたらreceipt_exhaustedを返す 0ms
+
+ Test Files  3 passed (3)
+      Tests  20 passed (20)
+   Start at  19:10:28
+   Duration  626ms (transform 144ms, setup 0ms, import 311ms, tests 11ms, environment 0ms)
+
