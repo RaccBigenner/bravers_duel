@@ -55,6 +55,7 @@ import {
   COMMUNITY_REPORT_CATEGORIES,
   parseCommunityReportCategory,
   isValidReportReceiptIdFormat,
+  parseReportSubmissionResponse,
   CHAT_AGE_BANDS,
   CHAT_POST_KINDS,
   resolveAllowedChatPostKinds,
@@ -1265,6 +1266,36 @@ describe('@bravers/protocol scaffold', () => {
       expect(isValidReportReceiptIdFormat(bad), String(bad)).toBe(false);
     }
     expect(isValidReportReceiptIdFormat('RPT-20260807-000001')).toBe(true);
+  });
+
+  it('OLG-502 parseReportSubmissionResponse: 通報の受付レスポンスを読み取る', () => {
+    for (const category of COMMUNITY_REPORT_CATEGORIES) {
+      const response = {
+        type: 'reportSubmission',
+        receiptId: 'RPT-20260812-000001',
+        category,
+      } as const;
+      expect(parseReportSubmissionResponse(response), category).toEqual(response);
+    }
+
+    const response = {
+      type: 'reportSubmission',
+      receiptId: 'RPT-20260812-000001',
+      category: 'spam',
+    } as const;
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'report' },
+      { ...response, receiptId: 'SUP-20260812-000001' }, // 問い合わせ(SUP-)の受付番号と混同しない
+      { ...response, receiptId: 'RPT-20260812-00001' },
+      { ...response, category: 'unknown' },
+      {},
+      null,
+      undefined,
+      'RPT-20260812-000001',
+    ]) {
+      expect(parseReportSubmissionResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
   });
 
   it('OLG-406 validateSupportTicketSubmission: 全種別・全kindを受理しtrim後のbodyを返す', () => {

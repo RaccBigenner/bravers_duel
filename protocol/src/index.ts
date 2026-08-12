@@ -2588,6 +2588,41 @@ export function parseReportSubmissionInput(value: unknown): ReportSubmissionInpu
 }
 
 /**
+ * OLG-502: 通報の送信レスポンス。設計3.4「report受付番号...を本人が確認できる」
+ * (2908行、block節にある記述だが通報自体にも同じく適用する)。
+ * `SupportTicketResponse`/`parseSupportTicketResponse`(OLG-406)と同じ形にする
+ * (`type`で複数レスポンス種別を1つの受信口で見分けられるようにし、`receiptId`は
+ * `isValidReportReceiptIdFormat`で見た目を検査する)。`category`は送信したリクエストの
+ * 分類をそのまま返し、client側が「何を通報したか」を確認画面へ出せるようにする
+ * (`SupportTicketResponse.kind`と同じ役割)。
+ */
+export interface ReportSubmissionResponse {
+  type: 'reportSubmission';
+  receiptId: string;
+  category: CommunityReportCategory;
+}
+
+const REPORT_SUBMISSION_RESPONSE_KEYS = ['type', 'receiptId', 'category'] as const;
+
+/** 通報レスポンスの見た目が正しいか判定し、正しければそのまま返す。 */
+export function parseReportSubmissionResponse(value: unknown): ReportSubmissionResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, REPORT_SUBMISSION_RESPONSE_KEYS, REPORT_SUBMISSION_RESPONSE_KEYS) ||
+    value.type !== 'reportSubmission' ||
+    !isValidReportReceiptIdFormat(value.receiptId) ||
+    parseCommunityReportCategory(value.category) === null
+  ) {
+    return null;
+  }
+  return {
+    type: 'reportSubmission',
+    receiptId: value.receiptId,
+    category: value.category as CommunityReportCategory,
+  };
+}
+
+/**
  * CH投稿可能年齢の年齢帯。設計§3.4「年齢不明または低年齢プレイヤーを自由入力可能にする条件は、
  * 公開前に別途決定する」に対し、決まるまでの安全側初期値を`unconfirmed`/`underAgeRestricted`として
  * hard-codeする（G5_IMPLEMENTATION_PLAN §1論点1）。confirmedAdultOrTeen側の確認手段自体は未決定。
