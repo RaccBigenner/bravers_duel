@@ -1,4 +1,5 @@
 import type { MatchId, QueueSeatId, QueueStatusPresence } from '@bravers/protocol';
+import type { DeckList } from '@bravers/engine';
 import { useEffect, useRef, useState } from 'react';
 import { QueueTransportError, type QueueTransport } from '../online/queueTransport';
 
@@ -9,10 +10,10 @@ import { QueueTransportError, type QueueTransport } from '../online/queueTranspo
  *
  * 画面を開くと自動的に待ち行列へ参加し、一定間隔で`join`（heartbeat兼マッチング試行）を
  * 呼び続ける。相手が見つかったら`onMatched`でmatchId/seatを呼び出し元へ渡すところまでを
- * 担う。OLG-300のRoomLobby同様、対戦本体（MatchDO.startPvpBattle）への実際の遷移は
- * 別増分の責務とする。あわせて`status`を一度読み、参加した瞬間に相手が見つかりそうか
- * （「待機者なし/相手が待機中」の2段階）を表示する。取得に失敗しても待機自体は続けるため
- * バッジを出さないだけに留め、画面を止めない。
+ * 担う（呼び出し元がMatchDO.startPvpBattleへの実際の遷移を担う。`RoomLobby`の
+ * `onRoomReady`と同じ役割分担）。あわせて`status`を一度読み、参加した瞬間に相手が
+ * 見つかりそうか（「待機者なし/相手が待機中」の2段階）を表示する。取得に失敗しても
+ * 待機自体は続けるためバッジを出さないだけに留め、画面を止めない。
  */
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000;
@@ -35,11 +36,13 @@ function messageFor(error: unknown): string {
 
 export function QuickMatch({
   transport,
+  deck,
   pollIntervalMs = DEFAULT_POLL_INTERVAL_MS,
   onMatched,
   onExit,
 }: {
   transport: QueueTransport;
+  deck: DeckList;
   pollIntervalMs?: number;
   onMatched: (matchId: MatchId, seat: QueueSeatId) => void;
   onExit: () => void;
@@ -72,7 +75,7 @@ export function QuickMatch({
     leftRef.current = false;
     let cancelled = false;
     const attempt = () => {
-      transport.join().then(
+      transport.join(deck).then(
         (response) => {
           if (cancelled) return;
           if (response.state === 'matched' && response.matchId && response.seat && !matchedNotified.current) {
