@@ -1,5 +1,6 @@
 import {
   SUPPORT_TICKET_STATUSES,
+  type SupportMessage,
   type SupportTicketAdminSummary,
   type SupportTicketCategory,
   type SupportTicketStatus,
@@ -36,6 +37,11 @@ const STATUS_LABELS: Record<SupportTicketStatus, string> = {
   in_progress: '対応中',
   resolved: '解決済み',
   closed: 'クローズ',
+};
+
+const SENDER_LABELS: Record<SupportMessage['sender'], string> = {
+  admin: '運営',
+  player: 'プレイヤー',
 };
 
 const ERROR_MESSAGES: Record<string, string> = {
@@ -108,6 +114,10 @@ export function SupportAdminQueue({
   const [noteDraft, setNoteDraft] = useState('');
   const [statusDraft, setStatusDraft] = useState<SupportTicketStatus>('open');
   const [saving, setSaving] = useState(false);
+  const [messages, setMessages] = useState<readonly SupportMessage[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [replyDraft, setReplyDraft] = useState('');
+  const [replying, setReplying] = useState(false);
 
   async function load(activeToken: string, status: SupportTicketStatus | null) {
     setLoading(true);
@@ -148,6 +158,37 @@ export function SupportAdminQueue({
     setExpandedId(ticket.ticketId);
     setStatusDraft(ticket.status);
     setNoteDraft('');
+    setReplyDraft('');
+    setMessages([]);
+    void loadMessages(ticket.ticketId);
+  }
+
+  async function loadMessages(ticketId: string) {
+    setMessagesLoading(true);
+    try {
+      const result = await transport.listMessages(token, ticketId);
+      setMessages(result);
+    } catch (e) {
+      setError(messageFor(e));
+    } finally {
+      setMessagesLoading(false);
+    }
+  }
+
+  async function sendReply(ticketId: string) {
+    const body = replyDraft.trim();
+    if (!body) return;
+    setReplying(true);
+    setError('');
+    try {
+      const sent = await transport.reply(token, { ticketId, body });
+      setMessages((prev) => [...prev, sent]);
+      setReplyDraft('');
+    } catch (e) {
+      setError(messageFor(e));
+    } finally {
+      setReplying(false);
+    }
   }
 
   async function saveStatus(ticketId: string) {
@@ -275,6 +316,42 @@ export function SupportAdminQueue({
                     >
                       {saving ? '保存中…' : 'この状態で保存'}
                     </button>
+                  </div>
+
+                  <div className="support-admin-thread">
+                    <h2>返信スレッド</h2>
+                    {messagesLoading && <p className="support-admin-note">読み込み中…</p>}
+                    {!messagesLoading && messages.length === 0 && (
+                      <p className="support-admin-note">まだ返信はありません。</p>
+                    )}
+                    <ul className="support-admin-thread-list">
+                      {messages.map((message) => (
+                        <li key={message.messageId} className={`support-admin-thread-item sender-${message.sender}`}>
+                          <span className="support-admin-thread-sender">{SENDER_LABELS[message.sender]}</span>
+                          <p className="support-admin-thread-body">{message.body}</p>
+                          <span className="support-admin-date">{formatSubmittedAt(message.createdAtEpochMs)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <label className="support-admin-field">
+                      <span>返信(プレイヤーへ送ります)</span>
+                      <textarea
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        rows={3}
+                        maxLength={2_000}
+                        placeholder="返信内容を入力してください"
+                      />
+                    </label>
+                    <div className="support-admin-actions">
+                      <button
+                        className="big-btn primary slim"
+                        disabled={replying || !replyDraft.trim()}
+                        onClick={() => void sendReply(ticket.ticketId)}
+                      >
+                        {replying ? '送信中…' : '返信する'}
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

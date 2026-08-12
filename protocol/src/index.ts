@@ -3087,3 +3087,114 @@ export function parseSupportTicketAdminStatusUpdateInput(
     note: value.note as string | null,
   };
 }
+
+/**
+ * OLG-406 残り: 返信スレッド(support_message)。この増分は運用者側(管理画面キュー)の
+ * 一覧・返信だけを配線する(player側の閲覧/追記導線は別増分、
+ * `server/migrations/20260812140000_support_ticket_messages.sql`のコメント参照)。
+ * senderは将来player側を足すことを見込んでunion型のまま持つが、この増分でclientから
+ * 選べるのは管理画面が固定で送る'admin'だけ。
+ */
+export const SUPPORT_MESSAGE_SENDERS = ['admin', 'player'] as const;
+export type SupportMessageSender = (typeof SUPPORT_MESSAGE_SENDERS)[number];
+
+export const SUPPORT_MESSAGE_BODY_MIN_LENGTH = 1;
+export const SUPPORT_MESSAGE_BODY_MAX_LENGTH = 2000;
+
+export interface SupportMessage {
+  messageId: string;
+  sender: SupportMessageSender;
+  body: string;
+  createdAtEpochMs: number;
+}
+
+export interface SupportMessageListResponse {
+  type: 'supportMessageList';
+  messages: readonly SupportMessage[];
+}
+
+const SUPPORT_MESSAGE_KEYS = ['messageId', 'sender', 'body', 'createdAtEpochMs'] as const;
+
+function parseSupportMessage(value: unknown): SupportMessage | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_MESSAGE_KEYS, SUPPORT_MESSAGE_KEYS) ||
+    typeof value.messageId !== 'string' ||
+    value.messageId.length < 1 ||
+    typeof value.sender !== 'string' ||
+    !(SUPPORT_MESSAGE_SENDERS as readonly string[]).includes(value.sender) ||
+    typeof value.body !== 'string' ||
+    value.body.length < SUPPORT_MESSAGE_BODY_MIN_LENGTH ||
+    value.body.length > SUPPORT_MESSAGE_BODY_MAX_LENGTH ||
+    !nonNegativeSafeInteger(value.createdAtEpochMs)
+  ) {
+    return null;
+  }
+  return {
+    messageId: value.messageId,
+    sender: value.sender as SupportMessageSender,
+    body: value.body,
+    createdAtEpochMs: value.createdAtEpochMs,
+  };
+}
+
+const SUPPORT_MESSAGE_LIST_RESPONSE_KEYS = ['type', 'messages'] as const;
+
+export function parseSupportMessageListResponse(value: unknown): SupportMessageListResponse | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_MESSAGE_LIST_RESPONSE_KEYS, SUPPORT_MESSAGE_LIST_RESPONSE_KEYS) ||
+    value.type !== 'supportMessageList' ||
+    !Array.isArray(value.messages)
+  ) {
+    return null;
+  }
+  const messages: SupportMessage[] = [];
+  for (const raw of value.messages) {
+    const parsed = parseSupportMessage(raw);
+    if (!parsed) return null;
+    messages.push(parsed);
+  }
+  return { type: 'supportMessageList', messages };
+}
+
+/** 一覧・返信どちらもticketIdだけを鍵にする(管理画面はticket一覧から辿るためreceiptIdは持たない)。 */
+export interface SupportMessageListInput {
+  ticketId: string;
+}
+
+const SUPPORT_MESSAGE_LIST_INPUT_KEYS = ['ticketId'] as const;
+
+export function parseSupportMessageListInput(value: unknown): SupportMessageListInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_MESSAGE_LIST_INPUT_KEYS, SUPPORT_MESSAGE_LIST_INPUT_KEYS) ||
+    typeof value.ticketId !== 'string' ||
+    !TICKET_ID_UUID_PATTERN.test(value.ticketId)
+  ) {
+    return null;
+  }
+  return { ticketId: value.ticketId };
+}
+
+export interface SupportMessageReplyInput {
+  ticketId: string;
+  body: string;
+}
+
+const SUPPORT_MESSAGE_REPLY_INPUT_KEYS = ['ticketId', 'body'] as const;
+
+export function parseSupportMessageReplyInput(value: unknown): SupportMessageReplyInput | null {
+  if (
+    !plainObject(value) ||
+    !exactKeys(value, SUPPORT_MESSAGE_REPLY_INPUT_KEYS, SUPPORT_MESSAGE_REPLY_INPUT_KEYS) ||
+    typeof value.ticketId !== 'string' ||
+    !TICKET_ID_UUID_PATTERN.test(value.ticketId) ||
+    typeof value.body !== 'string' ||
+    value.body.length < SUPPORT_MESSAGE_BODY_MIN_LENGTH ||
+    value.body.length > SUPPORT_MESSAGE_BODY_MAX_LENGTH
+  ) {
+    return null;
+  }
+  return { ticketId: value.ticketId, body: value.body };
+}

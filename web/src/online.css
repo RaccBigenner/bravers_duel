@@ -1473,3 +1473,48 @@
   gap: 10px;
   justify-content: center;
 }
+
+/* OLG-406 残り: 返信スレッド(support_message)。既存パレット(#1e202c/#3a3e56/#82d9ff)を再利用する。 */
+.support-admin-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #3a3e56;
+  padding-top: 10px;
+}
+
+.support-admin-thread h2 { margin: 0; font-size: 13px; color: #cfd4e8; }
+
+.support-admin-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.support-admin-thread-item {
+  background: #1e202c;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.support-admin-thread-item.sender-admin { border-left: 3px solid #82d9ff; }
+.support-admin-thread-item.sender-player { border-left: 3px solid #ffe9b3; }
+
+.support-admin-thread-sender { font-size: 12px; font-weight: 700; color: #82d9ff; }
+.support-admin-thread-item.sender-player .support-admin-thread-sender { color: #ffe9b3; }
+
+.support-admin-thread-body {
+  margin: 0;
+  font-size: 13px;
+  color: #cfd4e8;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

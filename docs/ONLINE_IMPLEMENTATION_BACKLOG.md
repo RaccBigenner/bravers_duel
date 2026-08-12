@@ -105,8 +105,15 @@ HTTP入口は`server/src/http/supportAdminAccessController.ts`
 このAPIを叩く管理画面Web UI（`web/src/online/supportAdminTransport.ts`+
 `web/src/pages/SupportAdminQueue.tsx`、`?admin=support-tickets`を直接開いた運用者専用の
 hidden route、プレイヤー向けメニューには出さない）も実装済み。
-残るのは返信スレッド（support_message）・
-バトル中メニューからの導線（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
+返信スレッド（support_message）は運用者側（管理画面から一覧・返信）まで実装済み:
+`support_message`テーブルと`list_support_messages`/`submit_support_message` RPC
+（`server/migrations/20260812140000_support_ticket_messages.sql`）、
+HTTP入口は`server/src/http/supportAdminAccessController.ts`
+（POST /support/admin/tickets/messages, POST /support/admin/tickets/reply、同じ固定bearer token）、
+Web UIは`SupportAdminQueue.tsx`の展開したチケット詳細内。senderは常に'admin'固定
+（clientから選ばせない）。
+残るのはプレイヤー側の返信閲覧/追記導線（`SupportForm.tsx`側、受付番号でスレッドを見る手段が
+まだ無い）・バトル中メニューからの導線（他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する
 

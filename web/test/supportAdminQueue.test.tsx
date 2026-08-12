@@ -4,10 +4,21 @@ import { SupportAdminQueue } from '../src/pages/SupportAdminQueue';
 import {
   SupportAdminTransportError,
   type SupportAdminListQuery,
+  type SupportAdminReplyInput,
   type SupportAdminStatusUpdate,
   type SupportAdminTransport,
 } from '../src/online/supportAdminTransport';
-import type { SupportTicketAdminSummary, SupportTicketStatus } from '@bravers/protocol';
+import type { SupportMessage, SupportTicketAdminSummary, SupportTicketStatus } from '@bravers/protocol';
+
+function message(overrides: Partial<SupportMessage> = {}): SupportMessage {
+  return {
+    messageId: '1',
+    sender: 'admin',
+    body: 'ご連絡ありがとうございます。確認しています。',
+    createdAtEpochMs: 1_000,
+    ...overrides,
+  };
+}
 
 function ticket(overrides: Partial<SupportTicketAdminSummary> = {}): SupportTicketAdminSummary {
   return {
@@ -32,8 +43,14 @@ class FakeSupportAdminTransport implements SupportAdminTransport {
     ticketId: input.ticketId,
     status: input.status,
   });
+  listMessagesImpl: (token: string, ticketId: string) => Promise<readonly SupportMessage[]> =
+    async () => [message()];
+  replyImpl: (token: string, input: SupportAdminReplyInput) => Promise<SupportMessage> =
+    async (_token, input) => message({ body: input.body });
   listCalls: Array<{ token: string; query: SupportAdminListQuery }> = [];
   updateCalls: Array<{ token: string; input: SupportAdminStatusUpdate }> = [];
+  listMessagesCalls: Array<{ token: string; ticketId: string }> = [];
+  replyCalls: Array<{ token: string; input: SupportAdminReplyInput }> = [];
 
   listTickets(token: string, query: SupportAdminListQuery) {
     this.listCalls.push({ token, query });
@@ -42,6 +59,14 @@ class FakeSupportAdminTransport implements SupportAdminTransport {
   updateStatus(token: string, input: SupportAdminStatusUpdate) {
     this.updateCalls.push({ token, input });
     return this.updateImpl(token, input);
+  }
+  listMessages(token: string, ticketId: string) {
+    this.listMessagesCalls.push({ token, ticketId });
+    return this.listMessagesImpl(token, ticketId);
+  }
+  reply(token: string, input: SupportAdminReplyInput) {
+    this.replyCalls.push({ token, input });
+    return this.replyImpl(token, input);
   }
 }
 
@@ -176,5 +201,49 @@ describe('OLG-406 残り: SupportAdminQueue', () => {
 
     expect(() => renderer!.root.findByProps({ type: 'password' })).not.toThrow();
     expect(findByText(renderer!, 'tokenが正しくありません。入力し直してください。')).toHaveLength(1);
+  });
+
+  it('チケットを開くと返信スレッドを取得して表示する', async () => {
+    const transport = new FakeSupportAdminTransport();
+    act(() => {
+      renderer = create(<SupportAdminQueue transport={transport} onExit={() => undefined} />);
+    });
+    typeToken(renderer!, 'my-secret-token');
+    act(() => { button(renderer!, '接続する').props.onClick(); });
+    await flush();
+
+    act(() => { button(renderer!, 'SUP-20260812-000001').props.onClick(); });
+    await flush();
+
+    expect(transport.listMessagesCalls).toHaveLength(1);
+    expect(transport.listMessagesCalls[0]).toEqual({ token: 'my-secret-token', ticketId: ticket().ticketId });
+    expect(findByText(renderer!, 'ご連絡ありがとうございます。確認しています。')).toHaveLength(1);
+  });
+
+  it('返信欄に入力して送信すると、その返信がスレッドへ追加される', async () => {
+    const transport = new FakeSupportAdminTransport();
+    act(() => {
+      renderer = create(<SupportAdminQueue transport={transport} onExit={() => undefined} />);
+    });
+    typeToken(renderer!, 'my-secret-token');
+    act(() => { button(renderer!, '接続する').props.onClick(); });
+    await flush();
+
+    act(() => { button(renderer!, 'SUP-20260812-000001').props.onClick(); });
+    await flush();
+
+    expect(button(renderer!, '返信する').props.disabled).toBe(true);
+
+    const textareas = renderer!.root.findAllByType('textarea');
+    const replyTextarea = textareas[textareas.length - 1]!;
+    act(() => { replyTextarea.props.onChange({ target: { value: 'ご確認します' } }); });
+    expect(button(renderer!, '返信する').props.disabled).toBe(false);
+
+    act(() => { button(renderer!, '返信する').props.onClick(); });
+    await flush();
+
+    expect(transport.replyCalls).toHaveLength(1);
+    expect(transport.replyCalls[0]?.input).toEqual({ ticketId: ticket().ticketId, body: 'ご確認します' });
+    expect(findByText(renderer!, 'ご確認します')).toHaveLength(1);
   });
 });

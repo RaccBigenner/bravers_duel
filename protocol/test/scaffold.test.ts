@@ -82,6 +82,10 @@ import {
   parseSupportTicketAdminListResponse,
   parseSupportTicketAdminListInput,
   parseSupportTicketAdminStatusUpdateInput,
+  SUPPORT_MESSAGE_SENDERS,
+  parseSupportMessageListResponse,
+  parseSupportMessageListInput,
+  parseSupportMessageReplyInput,
   type MatchAction,
   type MatchCommandEnvelope,
   type MatchCommandResult,
@@ -1724,6 +1728,77 @@ describe('@bravers/protocol scaffold', () => {
       { ticketId, status: 'open', note: null, extra: true },
     ]) {
       expect(parseSupportTicketAdminStatusUpdateInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  const SUPPORT_MESSAGE = {
+    messageId: '1',
+    sender: 'admin',
+    body: 'ご連絡ありがとうございます。確認しています。',
+    createdAtEpochMs: 1_723_000_000_000,
+  } as const;
+
+  it('OLG-406残り parseSupportMessageListResponse: 返信スレッドDTOを検査する', () => {
+    const response = { type: 'supportMessageList', messages: [SUPPORT_MESSAGE] } as const;
+    expect(parseSupportMessageListResponse(response)).toEqual(response);
+    expect(parseSupportMessageListResponse({ type: 'supportMessageList', messages: [] })).toEqual({
+      type: 'supportMessageList',
+      messages: [],
+    });
+    for (const sender of SUPPORT_MESSAGE_SENDERS) {
+      expect(
+        parseSupportMessageListResponse({
+          type: 'supportMessageList',
+          messages: [{ ...SUPPORT_MESSAGE, sender }],
+        }),
+      ).toEqual({ type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, sender }] });
+    }
+    for (const invalid of [
+      { ...response, extra: true },
+      { ...response, type: 'supportMessage' },
+      { ...response, messages: 'not-an-array' },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, sender: 'system' }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, body: '' }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, body: 'x'.repeat(2_001) }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, createdAtEpochMs: -1 }] },
+      { type: 'supportMessageList', messages: [{ ...SUPPORT_MESSAGE, extra: true }] },
+    ]) {
+      expect(parseSupportMessageListResponse(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportMessageListInput: ticketIdの形を検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    expect(parseSupportMessageListInput({ ticketId })).toEqual({ ticketId });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid' },
+      { ticketId, extra: true },
+      { ticketId: 42 },
+      {},
+    ]) {
+      expect(parseSupportMessageListInput(invalid), JSON.stringify(invalid)).toBeNull();
+    }
+  });
+
+  it('OLG-406残り parseSupportMessageReplyInput: ticketId/bodyの形と長さを検査する', () => {
+    const ticketId = '55555555-6666-4777-8888-999999999999';
+    expect(parseSupportMessageReplyInput({ ticketId, body: 'ご返信します' })).toEqual({
+      ticketId,
+      body: 'ご返信します',
+    });
+    expect(parseSupportMessageReplyInput({ ticketId, body: 'x'.repeat(2_000) })).toEqual({
+      ticketId,
+      body: 'x'.repeat(2_000),
+    });
+    for (const invalid of [
+      { ticketId: 'not-a-uuid', body: 'ご返信します' },
+      { ticketId, body: '' },
+      { ticketId, body: 'x'.repeat(2_001) },
+      { ticketId, body: 42 },
+      { ticketId, body: 'ご返信します', extra: true },
+      { ticketId }, // bodyキー欠落
+    ]) {
+      expect(parseSupportMessageReplyInput(invalid), JSON.stringify(invalid)).toBeNull();
     }
   });
 });

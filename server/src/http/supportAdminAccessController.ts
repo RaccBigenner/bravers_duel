@@ -1,6 +1,9 @@
 import {
+  parseSupportMessageListInput,
+  parseSupportMessageReplyInput,
   parseSupportTicketAdminListInput,
   parseSupportTicketAdminStatusUpdateInput,
+  type SupportMessageListResponse,
   type SupportTicketAdminListResponse,
 } from '@bravers/protocol';
 import {
@@ -16,6 +19,11 @@ import {
   SupportTicketStoreError,
   type SupportTicketStore,
 } from '../support/supportTicketStore';
+import {
+  SupabaseSupportMessageStore,
+  SupportMessageStoreError,
+  type SupportMessageStore,
+} from '../support/supportMessageStore';
 import {
   AuthRequestError,
   readAuthJsonObject,
@@ -34,11 +42,17 @@ import {
  *
  * 一覧・状態遷移のどちらも書き込み系と同じPOST JSON bodyに揃える(理由は
  * `parseSupportTicketAdminListInput`のコメント参照: GET+query stringはfetch-metadata方針で拒否される)。
- * Web UI配線はさらに別増分(このcontrollerはAPI入口のみ)。
+ *
+ * OLG-406 残り(返信スレッド): `/support/admin/tickets/messages`(一覧)・
+ * `/support/admin/tickets/reply`(返信)も同じtoken方式で追加する。senderは常に'admin'固定
+ * (clientから選ばせない、`server/src/support/supportMessageStore.ts`参照)。
+ * player側の閲覧/追記導線はこのcontrollerの範囲外(別増分)。
  */
 
 const LIST_PATH = '/support/admin/tickets/list';
 const STATUS_PATH = '/support/admin/tickets/status';
+const MESSAGES_PATH = '/support/admin/tickets/messages';
+const REPLY_PATH = '/support/admin/tickets/reply';
 
 export interface SupportAdminAccessBindings extends SessionRuntimeBindings {
   SUPPORT_TICKET_ADMIN_TOKEN?: unknown;
@@ -46,11 +60,14 @@ export interface SupportAdminAccessBindings extends SessionRuntimeBindings {
 
 export interface SupportAdminAccessDependencies {
   createTicketStore(credential: SessionStoreCredential, signal: AbortSignal): SupportTicketStore;
+  createMessageStore(credential: SessionStoreCredential, signal: AbortSignal): SupportMessageStore;
 }
 
 const DEFAULT_DEPENDENCIES = Object.freeze({
   createTicketStore: (credential, signal) =>
     new SupabaseSupportTicketStore(credential, { signal, timeoutMs: 7_000 }),
+  createMessageStore: (credential, signal) =>
+    new SupabaseSupportMessageStore(credential, { signal, timeoutMs: 7_000 }),
 } satisfies SupportAdminAccessDependencies);
 
 function responseHeaders(init?: HeadersInit): Headers {
@@ -79,9 +96,13 @@ function adminTokenInvalid(): Response {
   return adminJson({ error: 'SUPPORT_TICKET_ADMIN_TOKEN_INVALID' }, 403);
 }
 
-function route(pathname: string): { kind: 'list' } | { kind: 'status' } | null {
+function route(
+  pathname: string,
+): { kind: 'list' } | { kind: 'status' } | { kind: 'messages' } | { kind: 'reply' } | null {
   if (pathname === LIST_PATH) return { kind: 'list' };
   if (pathname === STATUS_PATH) return { kind: 'status' };
+  if (pathname === MESSAGES_PATH) return { kind: 'messages' };
+  if (pathname === REPLY_PATH) return { kind: 'reply' };
   return null;
 }
 
@@ -110,9 +131,9 @@ export function createSupportAdminAccessRequestHandler(
 
       const body = await readAuthJsonObject(request);
       const config = createSessionRuntimeConfig(bindings);
-      const ticketStore = dependencies.createTicketStore(config.storeCredential, request.signal);
 
       if (matched.kind === 'list') {
+        const ticketStore = dependencies.createTicketStore(config.storeCredential, request.signal);
         const input = parseSupportTicketAdminListInput(body);
         if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
         const tickets = await ticketStore.listTickets({
@@ -135,19 +156,60 @@ export function createSupportAdminAccessRequestHandler(
         return adminJson(response, 200);
       }
 
-      const input = parseSupportTicketAdminStatusUpdateInput(body);
+      if (matched.kind === 'status') {
+        const ticketStore = dependencies.createTicketStore(config.storeCredential, request.signal);
+        const input = parseSupportTicketAdminStatusUpdateInput(body);
+        if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        const result = await ticketStore.updateTicketStatus(input.ticketId, input.status, input.note);
+        if (result.state === 'not_found') {
+          return adminJson({ error: 'SUPPORT_TICKET_NOT_FOUND' }, 404);
+        }
+        return adminJson({ ticketId: result.ticketId, status: result.status }, 200);
+      }
+
+      const messageStore = dependencies.createMessageStore(config.storeCredential, request.signal);
+
+      if (matched.kind === 'messages') {
+        const input = parseSupportMessageListInput(body);
+        if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
+        const result = await messageStore.listMessages(input.ticketId);
+        if (result.state === 'not_found') {
+          return adminJson({ error: 'SUPPORT_TICKET_NOT_FOUND' }, 404);
+        }
+        const response: SupportMessageListResponse = {
+          type: 'supportMessageList',
+          messages: result.messages.map((message) => ({
+            messageId: message.messageId,
+            sender: message.sender,
+            body: message.body,
+            createdAtEpochMs: Date.parse(message.createdAt),
+          })),
+        };
+        return adminJson(response, 200);
+      }
+
+      const input = parseSupportMessageReplyInput(body);
       if (!input) throw new AuthRequestError('AUTH_BODY_INVALID', 400);
-      const result = await ticketStore.updateTicketStatus(input.ticketId, input.status, input.note);
+      const result = await messageStore.postMessage(input.ticketId, 'admin', input.body);
       if (result.state === 'not_found') {
         return adminJson({ error: 'SUPPORT_TICKET_NOT_FOUND' }, 404);
       }
-      return adminJson({ ticketId: result.ticketId, status: result.status }, 200);
+      return adminJson(
+        {
+          messageId: result.message.messageId,
+          sender: result.message.sender,
+          body: result.message.body,
+          createdAtEpochMs: Date.parse(result.message.createdAt),
+        },
+        200,
+      );
     } catch (error) {
       if (error instanceof AuthRequestError) {
         return adminJson({ error: error.code }, error.status);
       }
       if (error instanceof SessionRuntimeConfigError) return unavailable();
       if (error instanceof SupportTicketStoreError) return unavailable();
+      if (error instanceof SupportMessageStoreError) return unavailable();
       return unavailable();
     }
   };

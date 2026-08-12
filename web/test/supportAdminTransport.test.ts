@@ -25,6 +25,16 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+function message(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    messageId: '1',
+    sender: 'admin',
+    body: 'ご連絡ありがとうございます。確認しています。',
+    createdAtEpochMs: 1_000,
+    ...overrides,
+  };
+}
+
 describe('OLG-406 残り: supportAdminTransport', () => {
   it('listTicketsはsame-origin POST /support/admin/tickets/listへAuthorization: Bearerを付けて送る', async () => {
     const calls: Array<{ input: string; init: RequestInit }> = [];
@@ -101,6 +111,50 @@ describe('OLG-406 残り: supportAdminTransport', () => {
     });
     await expect(
       malformed200.listTickets('token', { status: null, before: null, limit: null }),
+    ).rejects.toMatchObject({ code: 'SUPPORT_ADMIN_UNAVAILABLE' });
+  });
+
+  it('listMessagesはsame-origin POST /support/admin/tickets/messagesへticketIdを送る', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserSupportAdminTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ type: 'supportMessageList', messages: [message()] });
+      },
+    });
+    const result = await transport.listMessages('secret-token', ticket().ticketId as string);
+    expect(result).toEqual([message()]);
+    expect(calls[0]?.input).toBe('/support/admin/tickets/messages');
+    expect(calls[0]?.init.body).toBe(JSON.stringify({ ticketId: ticket().ticketId }));
+    const headers = new Headers(calls[0]?.init.headers);
+    expect(headers.get('Authorization')).toBe('Bearer secret-token');
+  });
+
+  it('replyはsame-origin POST /support/admin/tickets/replyへticketId/bodyを送り、返信メッセージを返す', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserSupportAdminTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse(message());
+      },
+    });
+    const result = await transport.reply('secret-token', {
+      ticketId: ticket().ticketId as string,
+      body: 'ご返信します',
+    });
+    expect(result).toEqual(message());
+    expect(calls[0]?.input).toBe('/support/admin/tickets/reply');
+    expect(calls[0]?.init.body).toBe(
+      JSON.stringify({ ticketId: ticket().ticketId, body: 'ご返信します' }),
+    );
+  });
+
+  it('replyは破損した単一message応答をfail closedでSUPPORT_ADMIN_UNAVAILABLEにする', async () => {
+    const transport = new BrowserSupportAdminTransport({
+      fetch: async () => jsonResponse({ bad: true }),
+    });
+    await expect(
+      transport.reply('token', { ticketId: ticket().ticketId as string, body: 'ご返信します' }),
     ).rejects.toMatchObject({ code: 'SUPPORT_ADMIN_UNAVAILABLE' });
   });
 

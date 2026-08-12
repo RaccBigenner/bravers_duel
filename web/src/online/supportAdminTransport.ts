@@ -1,5 +1,7 @@
 import {
+  parseSupportMessageListResponse,
   parseSupportTicketAdminListResponse,
+  type SupportMessage,
   type SupportTicketAdminSummary,
   type SupportTicketStatus,
 } from '@bravers/protocol';
@@ -57,10 +59,17 @@ export interface SupportAdminStatusUpdate {
   note: string | null;
 }
 
+export interface SupportAdminReplyInput {
+  ticketId: string;
+  body: string;
+}
+
 /** 呼び出し元(SupportAdminQueue.tsx)が受け取る最小面。testはこれを実装したfakeを渡す。 */
 export interface SupportAdminTransport {
   listTickets(token: string, query: SupportAdminListQuery): Promise<readonly SupportTicketAdminSummary[]>;
   updateStatus(token: string, input: SupportAdminStatusUpdate): Promise<{ ticketId: string; status: SupportTicketStatus }>;
+  listMessages(token: string, ticketId: string): Promise<readonly SupportMessage[]>;
+  reply(token: string, input: SupportAdminReplyInput): Promise<SupportMessage>;
 }
 
 function requestHeaders(token: string): Headers {
@@ -180,6 +189,53 @@ export class BrowserSupportAdminTransport implements SupportAdminTransport {
       ticketId: (body as { ticketId: string }).ticketId,
       status: (body as { status: SupportTicketStatus }).status,
     };
+  }
+
+  async listMessages(token: string, ticketId: string): Promise<readonly SupportMessage[]> {
+    let response: Response;
+    try {
+      response = await this.dependencies.fetch('/support/admin/tickets/messages', {
+        method: 'POST',
+        headers: requestHeaders(token),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        body: JSON.stringify({ ticketId }),
+      });
+    } catch {
+      throw new SupportAdminTransportError('NETWORK');
+    }
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    const parsed = parseSupportMessageListResponse(await readBoundedJson(response));
+    if (!parsed) throw new SupportAdminTransportError('SUPPORT_ADMIN_UNAVAILABLE', response.status);
+    return parsed.messages;
+  }
+
+  async reply(token: string, input: SupportAdminReplyInput): Promise<SupportMessage> {
+    let response: Response;
+    try {
+      response = await this.dependencies.fetch('/support/admin/tickets/reply', {
+        method: 'POST',
+        headers: requestHeaders(token),
+        credentials: 'same-origin',
+        cache: 'no-store',
+        redirect: 'error',
+        body: JSON.stringify(input),
+      });
+    } catch {
+      throw new SupportAdminTransportError('NETWORK');
+    }
+    if (response.status !== 200) throw await classifyErrorResponse(response);
+    // controllerはlist系と違い単一messageをそのまま返す({type,messages:[]}で包まない)。
+    // 検査ロジックを重複させないよう、既存のlist response parserへ1件だけ包んで通す。
+    const parsed = parseSupportMessageListResponse({
+      type: 'supportMessageList',
+      messages: [await readBoundedJson(response)],
+    });
+    if (!parsed || parsed.messages.length !== 1) {
+      throw new SupportAdminTransportError('SUPPORT_ADMIN_UNAVAILABLE', response.status);
+    }
+    return parsed.messages[0];
   }
 }
 
