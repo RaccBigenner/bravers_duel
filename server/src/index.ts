@@ -10,6 +10,7 @@ import { handleQueueAccessRequest } from './http/queueAccessController';
 import { handleServiceStatusAccessRequest } from './http/serviceStatusAccessController';
 import { handleShopRequest } from './http/shopController';
 import { handleSupportAccessRequest } from './http/supportAccessController';
+import { handleReportAccessRequest } from './http/reportAccessController';
 import { handleNpcStockAdminRequest } from './http/npcStockAdminController';
 import { runDailyStockAdjustmentScheduled } from './ledger/npcStockScheduled';
 export { MatchDO, matchIdFromPath } from './match/matchDurableObject';
@@ -93,6 +94,9 @@ export default {
 
     const supportResponse = await handleSupportAccessRequest(request, env);
     if (supportResponse) return supportResponse;
+
+    const reportResponse = await handleReportAccessRequest(request, env);
+    if (reportResponse) return reportResponse;
 
     const authResponse = await handleAuthRequest(request, env);
     if (authResponse) return authResponse;

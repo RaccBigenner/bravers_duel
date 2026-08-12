@@ -1,0 +1,1594 @@
+
+> bravers-duel@0.1.0 test
+> npm run test:migration && npm run test:publish && npm run test:invites && npm run test:online-local && npm run test:online-schema && npm run test:rating-schema && npm run test:smoke-development && npm run test:stale && npm run test:server-boundary && npm run check:stale && npm --workspace protocol run test && npm --workspace server run test && npm --workspace engine run test && npm --workspace web run test && npm --workspace admin run test
+
+
+> bravers-duel@0.1.0 test:migration
+> node --test scripts/migrate-card-identities.test.mjs
+
+TAP version 13
+# Subtest: bootstrap弾だけoracleIdを自動採番し、旧idを落とす
+ok 1 - bootstrap弾だけoracleIdを自動採番し、旧idを落とす
+  ---
+  duration_ms: 3.697083
+  ...
+# Subtest: bootstrap以外の弾はoracleId明示を必須にする
+ok 2 - bootstrap以外の弾はoracleId明示を必須にする
+  ---
+  duration_ms: 0.7155
+  ...
+# Subtest: oracleIdの前後空白を移行時に拒否する
+ok 3 - oracleIdの前後空白を移行時に拒否する
+  ---
+  duration_ms: 1.093417
+  ...
+# Subtest: 旧idとprintingIdの食い違い、printing規則違反を拒否する
+ok 4 - 旧idとprintingIdの食い違い、printing規則違反を拒否する
+  ---
+  duration_ms: 0.230375
+  ...
+# Subtest: 複数入力ファイルを横断してprintingId重複を拒否する
+ok 5 - 複数入力ファイルを横断してprintingId重複を拒否する
+  ---
+  duration_ms: 0.163
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 71.375875
+
+> bravers-duel@0.1.0 test:publish
+> node --test scripts/publish-card-set.test.mjs
+
+TAP version 13
+# Subtest: prepareは正規の再録を公開完成形へし、公開済み再実行を冪等判定する
+ok 1 - prepareは正規の再録を公開完成形へし、公開済み再実行を冪等判定する
+  ---
+  duration_ms: 27.419541
+  ...
+# Subtest: prepareはOracle driftと公開画像衝突を一般化エラーで拒否し、公開側を変えない
+    # Subtest: drift
+    ok 1 - drift
+      ---
+      duration_ms: 6.83025
+      ...
+    # Subtest: collision
+    ok 2 - collision
+      ---
+      duration_ms: 6.043542
+      ...
+    1..2
+ok 2 - prepareはOracle driftと公開画像衝突を一般化エラーで拒否し、公開側を変えない
+  ---
+  duration_ms: 13.271083
+  ...
+# Subtest: manifestのrequestIdまたはGit blob SHAが違えばprepareを拒否する
+    # Subtest: requestId
+    ok 1 - requestId
+      ---
+      duration_ms: 5.5695
+      ...
+    # Subtest: cards SHA
+    ok 2 - cards SHA
+      ---
+      duration_ms: 7.816291
+      ...
+    # Subtest: image SHA
+    ok 3 - image SHA
+      ---
+      duration_ms: 6.920458
+      ...
+    # Subtest: effects SHA
+    ok 4 - effects SHA
+      ---
+      duration_ms: 7.181166
+      ...
+    # Subtest: effect tests SHA
+    ok 5 - effect tests SHA
+      ---
+      duration_ms: 4.558334
+      ...
+    1..5
+ok 3 - manifestのrequestIdまたはGit blob SHAが違えばprepareを拒否する
+  ---
+  duration_ms: 33.260375
+  ...
+# Subtest: prepareは暫定Oracle・ID前後空白・不正なPrinting IDを拒否する
+    # Subtest: provisional oracle
+    ok 1 - provisional oracle
+      ---
+      duration_ms: 6.1265
+      ...
+    # Subtest: invalid printing ID
+    ok 2 - invalid printing ID
+      ---
+      duration_ms: 5.819208
+      ...
+    # Subtest: oracle ID whitespace
+    ok 3 - oracle ID whitespace
+      ---
+      duration_ms: 5.31525
+      ...
+    # Subtest: printing ID whitespace
+    ok 4 - printing ID whitespace
+      ---
+      duration_ms: 8.554
+      ...
+    1..4
+ok 4 - prepareは暫定Oracle・ID前後空白・不正なPrinting IDを拒否する
+  ---
+  duration_ms: 26.712542
+  ...
+# Subtest: cleanupは公開側との完全一致後だけWIPとactive manifestを削除する
+ok 5 - cleanupは公開側との完全一致後だけWIPとactive manifestを削除する
+  ---
+  duration_ms: 20.2455
+  ...
+# Subtest: cleanupは公開画像が一致しなければWIPを一切削除しない
+ok 6 - cleanupは公開画像が一致しなければWIPを一切削除しない
+  ---
+  duration_ms: 15.381583
+  ...
+# Subtest: unlockはmanifest検証後にsetをdraftへ戻し、activeをfailed_validation履歴へ移す
+ok 7 - unlockはmanifest検証後にsetをdraftへ戻し、activeをfailed_validation履歴へ移す
+  ---
+  duration_ms: 8.116375
+  ...
+# Subtest: unlockはカードsnapshot破損後でもロックを解除できる
+ok 8 - unlockはカードsnapshot破損後でもロックを解除できる
+  ---
+  duration_ms: 10.988125
+  ...
+# Subtest: unlockは履歴・draft保存後の中断から冪等に完了する
+ok 9 - unlockは履歴・draft保存後の中断から冪等に完了する
+  ---
+  duration_ms: 8.069417
+  ...
+# Subtest: plain node CLIの成功・失敗出力へ未公開値を出さない
+ok 10 - plain node CLIの成功・失敗出力へ未公開値を出さない
+  ---
+  duration_ms: 118.96275
+  ...
+1..10
+# tests 21
+# suites 0
+# pass 21
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 365.607583
+
+> bravers-duel@0.1.0 test:invites
+> node --test scripts/invites.test.mjs
+
+TAP version 13
+# Subtest: generateCode: 決められた文字数・アルファベットで作る
+ok 1 - generateCode: 決められた文字数・アルファベットで作る
+  ---
+  duration_ms: 1.368208
+  ...
+# Subtest: generateCode: 乱数の戻り値をそのまま文字に反映する
+ok 2 - generateCode: 乱数の戻り値をそのまま文字に反映する
+  ---
+  duration_ms: 0.225542
+  ...
+# Subtest: isValidCodeFormat: 紛らわしい文字（I/L/O/0/1）は使わない
+ok 3 - isValidCodeFormat: 紛らわしい文字（I/L/O/0/1）は使わない
+  ---
+  duration_ms: 0.129041
+  ...
+# Subtest: isValidCodeFormat: 正しい形だけ通す
+ok 4 - isValidCodeFormat: 正しい形だけ通す
+  ---
+  duration_ms: 0.130916
+  ...
+# Subtest: normalizeCode: 大文字化し、ハイフン・空白を除く
+ok 5 - normalizeCode: 大文字化し、ハイフン・空白を除く
+  ---
+  duration_ms: 0.212084
+  ...
+# Subtest: normalizeCode: 文字列でなければ空文字
+ok 6 - normalizeCode: 文字列でなければ空文字
+  ---
+  duration_ms: 0.059708
+  ...
+# Subtest: checkRedemption: 期限判定はオフセット・精度が違っても同じ瞬間なら揃う
+ok 7 - checkRedemption: 期限判定はオフセット・精度が違っても同じ瞬間なら揃う
+  ---
+  duration_ms: 0.611292
+  ...
+# Subtest: checkRedemption: 存在しないコードは NOT_FOUND
+ok 8 - checkRedemption: 存在しないコードは NOT_FOUND
+  ---
+  duration_ms: 0.072083
+  ...
+# Subtest: checkRedemption: 取り消し済みは REVOKED
+ok 9 - checkRedemption: 取り消し済みは REVOKED
+  ---
+  duration_ms: 0.360834
+  ...
+# Subtest: checkRedemption: 期限切れは EXPIRED（境界: ちょうど期限は成立する）
+ok 10 - checkRedemption: 期限切れは EXPIRED（境界: ちょうど期限は成立する）
+  ---
+  duration_ms: 0.466083
+  ...
+# Subtest: checkRedemption: expiresAtがnullなら期限なし
+ok 11 - checkRedemption: expiresAtがnullなら期限なし
+  ---
+  duration_ms: 0.147208
+  ...
+# Subtest: checkRedemption: 使用回数の上限（境界値）
+ok 12 - checkRedemption: 使用回数の上限（境界値）
+  ---
+  duration_ms: 0.180667
+  ...
+# Subtest: checkRedemption: 自分が発行したコードは自分で消費できない
+ok 13 - checkRedemption: 自分が発行したコードは自分で消費できない
+  ---
+  duration_ms: 0.059375
+  ...
+# Subtest: checkRedemption: 他人が発行したコードは消費できる
+ok 14 - checkRedemption: 他人が発行したコードは消費できる
+  ---
+  duration_ms: 0.047084
+  ...
+# Subtest: checkRedemption: issuedByがnull（admin_batch）は誰でも消費できる
+ok 15 - checkRedemption: issuedByがnull（admin_batch）は誰でも消費できる
+  ---
+  duration_ms: 0.709125
+  ...
+# Subtest: checkRedemption: 1アカウント1回まで（既に招待済みなら ALREADY_INVITED）
+ok 16 - checkRedemption: 1アカウント1回まで（既に招待済みなら ALREADY_INVITED）
+  ---
+  duration_ms: 0.046208
+  ...
+# Subtest: checkRedemption: 複数条件に同時に違反しても、最初に見つかった理由を返す
+ok 17 - checkRedemption: 複数条件に同時に違反しても、最初に見つかった理由を返す
+  ---
+  duration_ms: 0.042125
+  ...
+# Subtest: checkRedemption: 拒否理由は定義済みの一覧に含まれる
+ok 18 - checkRedemption: 拒否理由は定義済みの一覧に含まれる
+  ---
+  duration_ms: 0.083583
+  ...
+# Subtest: applyRedemption: useCountを1増やし、redemption記録とaccountUpdateを作る
+ok 19 - applyRedemption: useCountを1増やし、redemption記録とaccountUpdateを作る
+  ---
+  duration_ms: 0.083166
+  ...
+# Subtest: applyRedemption: referralの発行は含まない（消費と発行は別イベント。grantReferralSeedsを使う）
+ok 20 - applyRedemption: referralの発行は含まない（消費と発行は別イベント。grantReferralSeedsを使う）
+  ---
+  duration_ms: 0.043875
+  ...
+# Subtest: checkReferralIssuance: 未発行のアカウントは成立する
+ok 21 - checkReferralIssuance: 未発行のアカウントは成立する
+  ---
+  duration_ms: 0.0465
+  ...
+# Subtest: checkReferralIssuance: 発行済みアカウントは拒否する（生涯1回。使い切っていても再発行しない）
+ok 22 - checkReferralIssuance: 発行済みアカウントは拒否する（生涯1回。使い切っていても再発行しない）
+  ---
+  duration_ms: 0.039584
+  ...
+# Subtest: grantReferralSeeds: 2枠ぶんの種を作る
+ok 23 - grantReferralSeeds: 2枠ぶんの種を作る
+  ---
+  duration_ms: 0.058958
+  ...
+# Subtest: checkBatchIssuance: wave計画人数を超えない発行は成立する
+ok 24 - checkBatchIssuance: wave計画人数を超えない発行は成立する
+  ---
+  duration_ms: 0.063292
+  ...
+# Subtest: checkBatchIssuance: 計画人数を1でも超えると拒否する（境界値）
+ok 25 - checkBatchIssuance: 計画人数を1でも超えると拒否する（境界値）
+  ---
+  duration_ms: 0.043458
+  ...
+# Subtest: checkBatchIssuance: 既に上限まで発行済みなら残りは0
+ok 26 - checkBatchIssuance: 既に上限まで発行済みなら残りは0
+  ---
+  duration_ms: 0.038417
+  ...
+# Subtest: checkBatchIssuance: 0件以下の発行要求は拒否する
+ok 27 - checkBatchIssuance: 0件以下の発行要求は拒否する
+  ---
+  duration_ms: 0.038042
+  ...
+# Subtest: planBatchIssuance: 要求した件数ぶんadmin_batchの雛形を作る
+ok 28 - planBatchIssuance: 要求した件数ぶんadmin_batchの雛形を作る
+  ---
+  duration_ms: 0.209041
+  ...
+# Subtest: planBatchIssuance: 0件を要求すれば空配列
+ok 29 - planBatchIssuance: 0件を要求すれば空配列
+  ---
+  duration_ms: 0.045875
+  ...
+# Subtest: MARKETING-001の3波（10/15/10）が単純合計で35人ぶん収まる
+ok 30 - MARKETING-001の3波（10/15/10）が単純合計で35人ぶん収まる
+  ---
+  duration_ms: 0.066833
+  ...
+# Subtest: シナリオ: 連携済みで消費 → その場でreferralの輪が1段広がる
+ok 31 - シナリオ: 連携済みで消費 → その場でreferralの輪が1段広がる
+  ---
+  duration_ms: 0.089375
+  ...
+# Subtest: シナリオ: ゲストのまま消費 → 後で外部ID連携が完了した時点でreferralが発行される
+ok 32 - シナリオ: ゲストのまま消費 → 後で外部ID連携が完了した時点でreferralが発行される
+  ---
+  duration_ms: 0.059417
+  ...
+# Subtest: シナリオ: 連携完了イベントは1アカウントにつき1回しか発行しない（自己増殖防止）
+ok 33 - シナリオ: 連携完了イベントは1アカウントにつき1回しか発行しない（自己増殖防止）
+  ---
+  duration_ms: 0.046333
+  ...
+1..33
+# tests 33
+# suites 0
+# pass 33
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 116.805334
+
+> bravers-duel@0.1.0 test:online-local
+> node --test scripts/run-local-online.test.mjs scripts/verify-local-guest-account.test.mjs
+
+TAP version 13
+# Subtest: run-local-online
+    # Subtest: 安全な既定値と明示optionを解釈する
+    ok 1 - 安全な既定値と明示optionを解釈する
+      ---
+      duration_ms: 0.985667
+      ...
+    # Subtest: 不明optionと危険なportを拒否する
+    ok 2 - 不明optionと危険なportを拒否する
+      ---
+      duration_ms: 0.281166
+      ...
+    # Subtest: health/WebSocket endpointを同じloopback portへ固定する
+    ok 3 - health/WebSocket endpointを同じloopback portへ固定する
+      ---
+      duration_ms: 0.085875
+      ...
+    # Subtest: Supabase CLIのworkdirをsupabase/の親project rootへ固定する
+    ok 4 - Supabase CLIのworkdirをsupabase/の親project rootへ固定する
+      ---
+      duration_ms: 0.185291
+      ...
+    # Subtest: Worker secretはmode 0600の一時env fileだけへ置き、argvへ出さず削除する
+    ok 5 - Worker secretはmode 0600の一時env fileだけへ置き、argvへ出さず削除する
+      ---
+      duration_ms: 10.703834
+      ...
+    # Subtest: 全checkと起動run IDが揃うまでhealthを再試行する
+    ok 6 - 全checkと起動run IDが揃うまでhealthを再試行する
+      ---
+      duration_ms: 0.799125
+      ...
+    # Subtest: 応答しないhealth requestも全体期限内に中断する
+    ok 7 - 応答しないhealth requestも全体期限内に中断する
+      ---
+      duration_ms: 41.079042
+      ...
+    # Subtest: 使用中portをWorker起動前に拒否する
+    ok 8 - 使用中portをWorker起動前に拒否する
+      ---
+      duration_ms: 7.153
+      ...
+# ▶ Supabase local stackを起動します
+# ▶ 未適用のlocal migrationを適用します
+# ▶ local DBのpgTAP受入テストを実行します
+# ▶ local Authの匿名account作成と削除cascadeを検証します
+# ✓ 起動済みのSupabase local stackを使用します
+# ▶ 未適用のlocal migrationを適用します
+# ▶ local DBのpgTAP受入テストを実行します
+# ▶ Supabase local stackを起動します
+# ▶ Supabase local stackを起動します
+# ✓ 競合して起動した既存Supabase local stackを借用します
+# ▶ 未適用のlocal migrationを適用します
+# ▶ local DBのpgTAP受入テストを実行します
+# ✓ 起動済みのSupabase local stackを使用します
+# ▶ 未適用のlocal migrationを適用します
+# ▶ local DBのpgTAP受入テストを実行します
+# ▶ local Authの匿名account作成と削除cascadeを検証します
+    # Subtest: repo単位lockでSupabase二重起動を拒否し、所有者だけが解放する
+    ok 9 - repo単位lockでSupabase二重起動を拒否し、所有者だけが解放する
+      ---
+      duration_ms: 2.169875
+      ...
+    # Subtest: Supabaseをstart前から所有扱いにし、migration確認順を固定する
+    ok 10 - Supabaseをstart前から所有扱いにし、migration確認順を固定する
+      ---
+      duration_ms: 1.006375
+      ...
+    # Subtest: DB受入テスト失敗をWorker起動前に止める
+    ok 11 - DB受入テスト失敗をWorker起動前に止める
+      ---
+      duration_ms: 0.283333
+      ...
+    # Subtest: Supabase start途中の失敗でもcleanup対象の所有状態を残す
+    ok 12 - Supabase start途中の失敗でもcleanup対象の所有状態を残す
+      ---
+      duration_ms: 0.344333
+      ...
+    # Subtest: pinned Supabase CLIのnot-running出力だけを起動対象にする
+    ok 13 - pinned Supabase CLIのnot-running出力だけを起動対象にする
+      ---
+      duration_ms: 0.261834
+      ...
+    # Subtest: status後に別processがstartしたraceは借用扱いにする
+    ok 14 - status後に別processがstartしたraceは借用扱いにする
+      ---
+      duration_ms: 0.240208
+      ...
+    # Subtest: 曖昧なSupabase status失敗では借用stackを所有扱いしない
+    ok 15 - 曖昧なSupabase status失敗では借用stackを所有扱いしない
+      ---
+      duration_ms: 0.238
+      ...
+    # Subtest: 起動工程中のSIGTERMを捕捉してfinallyへ戻せる
+    ok 16 - 起動工程中のSIGTERMを捕捉してfinallyへ戻せる
+      ---
+      duration_ms: 0.199334
+      ...
+    # Subtest: cleanup完了までは重複signalを捕捉し、最初の中断理由を保つ
+    ok 17 - cleanup完了までは重複signalを捕捉し、最初の中断理由を保つ
+      ---
+      duration_ms: 0.098709
+      ...
+    # Subtest: guest検証中のSIGINTはその後始末完了までSupabase準備を返さない
+    ok 18 - guest検証中のSIGINTはその後始末完了までSupabase準備を返さない
+      ---
+      duration_ms: 1.604875
+      ...
+    # Subtest: 中断後のcritical cleanup失敗は両方の理由を保持する
+    ok 19 - 中断後のcritical cleanup失敗は両方の理由を保持する
+      ---
+      duration_ms: 0.262584
+      ...
+    # Subtest: Workerのready前exitを疎通成功として扱わない
+    ok 20 - Workerのready前exitを疎通成功として扱わない
+      ---
+      duration_ms: 12.229708
+      ...
+    # Subtest: SIGINTとWorker exit 0が競合しても通常終了を優先する
+    ok 21 - SIGINTとWorker exit 0が競合しても通常終了を優先する
+      ---
+      duration_ms: 10.834959
+      ...
+    # Subtest: Workerのready前exitで敗者のhealth待機も即時abortする
+    ok 22 - Workerのready前exitで敗者のhealth待機も即時abortする
+      ---
+      duration_ms: 0.624333
+      ...
+    # Subtest: WebSocket probeを一度だけ完了・closeする
+    ok 23 - WebSocket probeを一度だけ完了・closeする
+      ---
+      duration_ms: 0.746333
+      ...
+    # Subtest: CONNECTING中のWebSocket timeoutも一度だけcloseする
+    ok 24 - CONNECTING中のWebSocket timeoutも一度だけcloseする
+      ---
+      duration_ms: 7.044084
+      ...
+    # Subtest: primary errorとcleanup errorを両方保持する
+    ok 25 - primary errorとcleanup errorを両方保持する
+      ---
+      duration_ms: 0.164
+      ...
+    1..25
+ok 1 - run-local-online
+  ---
+  duration_ms: 101.094667
+  type: 'suite'
+  ...
+# Subtest: OLG-111 local guest account live smoke
+    # Subtest: loopback URLと新形式keyだけをstatusから受理する
+    ok 1 - loopback URLと新形式keyだけをstatusから受理する
+      ---
+      duration_ms: 1.250541
+      ...
+    # Subtest: 匿名signup・直接read拒否・同一account・hard delete cascadeを完走する
+    ok 2 - 匿名signup・直接read拒否・同一account・hard delete cascadeを完走する
+      ---
+      duration_ms: 2.305417
+      ...
+    # Subtest: account root欠損でも作成済みAuth userを後始末し、秘密を例外へ出さない
+    ok 3 - account root欠損でも作成済みAuth userを後始末し、秘密を例外へ出さない
+      ---
+      duration_ms: 0.597834
+      ...
+    # Subtest: 直接readのnetwork失敗を権限拒否として誤合格しない
+    ok 4 - 直接readのnetwork失敗を権限拒否として誤合格しない
+      ---
+      duration_ms: 0.269709
+      ...
+    # Subtest: cleanup失敗を成功扱いにしない
+    ok 5 - cleanup失敗を成功扱いにしない
+      ---
+      duration_ms: 0.182791
+      ...
+    # Subtest: SDK client構築例外からsecretとraw messageを外す
+    ok 6 - SDK client構築例外からsecretとraw messageを外す
+      ---
+      duration_ms: 0.224334
+      ...
+    # Subtest: SDK mockがsignalを無視してもrequest deadlineで停止する
+    ok 7 - SDK mockがsignalを無視してもrequest deadlineで停止する
+      ---
+      duration_ms: 6.03425
+      ...
+    # Subtest: Supabase responseのbodyが止まっても同じrequest deadlineで停止する
+    ok 8 - Supabase responseのbodyが止まっても同じrequest deadlineで停止する
+      ---
+      duration_ms: 22.893542
+      ...
+    1..8
+ok 2 - OLG-111 local guest account live smoke
+  ---
+  duration_ms: 34.638459
+  type: 'suite'
+  ...
+1..2
+# tests 33
+# suites 2
+# pass 33
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 216.216458
+
+> bravers-duel@0.1.0 test:online-schema
+> node --test scripts/guest-account-migration.test.mjs scripts/secure-session-migration.test.mjs scripts/guest-activity-migration.test.mjs scripts/ownership-bp-ledger-migration.test.mjs scripts/starter-claim-migration.test.mjs scripts/booster-pack-order-migration.test.mjs scripts/saved-deck-migration.test.mjs scripts/npc-buyback-migration.test.mjs scripts/npc-market-purchase-migration.test.mjs scripts/support-ticket-migration.test.mjs scripts/npc-stock-seed-archive-migration.test.mjs scripts/npc-stock-instance-listing-migration.test.mjs scripts/external-identity-linking-migration.test.mjs
+
+TAP version 13
+# Subtest: OLG-204 booster pack order migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 5.654375
+      ...
+    # Subtest: pack_pity_counter/pack_orderはData APIから直接read/writeできない
+    ok 2 - pack_pity_counter/pack_orderはData APIから直接read/writeできない
+      ---
+      duration_ms: 5.757709
+      ...
+    # Subtest: pack_pity_counterはfinalize_pack_orderだけが更新する(直接update/deleteをmigrationへ持ち込まない)
+    ok 3 - pack_pity_counterはfinalize_pack_orderだけが更新する(直接update/deleteをmigrationへ持ち込まない)
+      ---
+      duration_ms: 1.985708
+      ...
+    # Subtest: drawn_printing_idsはprintingId形式のみを許し、reserved/drawnの整合をDB制約で縛る
+    ok 4 - drawn_printing_idsはprintingId形式のみを許し、reserved/drawnの整合をDB制約で縛る
+      ---
+      duration_ms: 1.591542
+      ...
+    # Subtest: reserve_pack_orderは未検証入力を拒否し、drawn前はactive_replay・drawn後はreplayを返す
+    ok 5 - reserve_pack_orderは未検証入力を拒否し、drawn前はactive_replay・drawn後はreplayを返す
+      ---
+      duration_ms: 3.210875
+      ...
+    # Subtest: finalize_pack_orderは天井counterをcompare-and-setし、食い違えばstale_pity_stateを返す
+    ok 6 - finalize_pack_orderは天井counterをcompare-and-setし、食い違えばstale_pity_stateを返す
+      ---
+      duration_ms: 2.433959
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 7 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 2.254459
+      ...
+    1..7
+ok 1 - OLG-204 booster pack order migration
+  ---
+  duration_ms: 24.164583
+  type: 'suite'
+  ...
+# Subtest: OLG-112 external identity linking migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 6.241125
+      ...
+    # Subtest: external_identityは(issuer, subject)一意で自動マージしない
+    ok 2 - external_identityは(issuer, subject)一意で自動マージしない
+      ---
+      duration_ms: 6.329333
+      ...
+    # Subtest: external_identityとidentity_link_attemptはData APIから直接read/writeできない
+    ok 3 - external_identityとidentity_link_attemptはData APIから直接read/writeできない
+      ---
+      duration_ms: 3.082
+      ...
+    # Subtest: 3つのRPCはSECURITY DEFINER・空search_pathで、直接executeを許さない
+    ok 4 - 3つのRPCはSECURITY DEFINER・空search_pathで、直接executeを許さない
+      ---
+      duration_ms: 2.49825
+      ...
+    # Subtest: finalizeはaccountの匿名フラグ解除・保護・クールダウンを同一transactionで書く
+    ok 5 - finalizeはaccountの匿名フラグ解除・保護・クールダウンを同一transactionで書く
+      ---
+      duration_ms: 2.680625
+      ...
+    # Subtest: finalizeは別accountに紐付く(issuer, subject)を拒否し、同一accountの再送は冪等に扱う
+    ok 6 - finalizeは別accountに紐付く(issuer, subject)を拒否し、同一accountの再送は冪等に扱う
+      ---
+      duration_ms: 2.591125
+      ...
+    # Subtest: 実stack受入で構造・権限・RPCの原子性まで検査する
+    ok 7 - 実stack受入で構造・権限・RPCの原子性まで検査する
+      ---
+      duration_ms: 1.844125
+      ...
+    1..7
+ok 2 - OLG-112 external identity linking migration
+  ---
+  duration_ms: 27.039209
+  type: 'suite'
+  ...
+# Subtest: OLG-111 guest account migration
+    # Subtest: local Authは匿名sign-inだけを先に有効化し、manual linkは後続へ残す
+    ok 1 - local Authは匿名sign-inだけを先に有効化し、manual linkは後続へ残す
+      ---
+      duration_ms: 27.6305
+      ...
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 2 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 1.104917
+      ...
+    # Subtest: auth userと同一UUIDのaccount行を同じtransactionのtriggerで作る
+    ok 3 - auth userと同一UUIDのaccount行を同じtransactionのtriggerで作る
+      ---
+      duration_ms: 2.0815
+      ...
+    # Subtest: Data APIからaccount rootを直接read/writeできない
+    ok 4 - Data APIからaccount rootを直接read/writeできない
+      ---
+      duration_ms: 2.693416
+      ...
+    # Subtest: 実stack受入で原子性・権限・削除cascadeまで検査する
+    ok 5 - 実stack受入で原子性・権限・削除cascadeまで検査する
+      ---
+      duration_ms: 1.249833
+      ...
+    1..5
+ok 3 - OLG-111 guest account migration
+  ---
+  duration_ms: 36.763375
+  type: 'suite'
+  ...
+# Subtest: OLG-116 guest activity migration
+    # Subtest: Supabaseとserverが同じmigrationを参照する
+    ok 1 - Supabaseとserverが同じmigrationを参照する
+      ---
+      duration_ms: 4.791917
+      ...
+    # Subtest: 活動時刻・匿名flag・保持indexを追加する
+    ok 2 - 活動時刻・匿名flag・保持indexを追加する
+      ---
+      duration_ms: 3.221375
+      ...
+    # Subtest: 活動更新RPCをservice_roleだけに公開し、search_pathを固定する
+    ok 3 - 活動更新RPCをservice_roleだけに公開し、search_pathを固定する
+      ---
+      duration_ms: 1.893083
+      ...
+    # Subtest: 削除直前のaccount lock・保護条件再検査・Auth cascade削除を限定RPCへ閉じる
+    ok 4 - 削除直前のaccount lock・保護条件再検査・Auth cascade削除を限定RPCへ閉じる
+      ---
+      duration_ms: 1.8365
+      ...
+    1..4
+ok 4 - OLG-116 guest activity migration
+  ---
+  duration_ms: 12.961083
+  type: 'suite'
+  ...
+# Subtest: OLG-208 NPC buyback migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 6.286375
+      ...
+    # Subtest: guard/order tableはData APIから直接read/writeできない
+    ok 2 - guard/order tableはData APIから直接read/writeできない
+      ---
+      duration_ms: 4.3035
+      ...
+    # Subtest: 日次集計はnpc_buyback_orderの実成立行から再集計する(独立した増分カウンタを持たない)
+    ok 3 - 日次集計はnpc_buyback_orderの実成立行から再集計する(独立した増分カウンタを持たない)
+      ---
+      duration_ms: 2.606333
+      ...
+    # Subtest: 営業日はJST 04:00境界(statement_timestampをJSTへ変換し4時間引いてdate化)で決まる
+    ok 4 - 営業日はJST 04:00境界(statement_timestampをJSTへ変換し4時間引いてdate化)で決まる
+      ---
+      duration_ms: 1.754834
+      ...
+    # Subtest: lockは全体guard→accountguard→card_instance行の順で固定されている(deadlock回避)
+    ok 5 - lockは全体guard→accountguard→card_instance行の順で固定されている(deadlock回避)
+      ---
+      duration_ms: 2.762125
+      ...
+    # Subtest: 売却可能な在庫はAVAILABLE・非STARTER_FREEに限定する
+    ok 6 - 売却可能な在庫はAVAILABLE・非STARTER_FREEに限定する
+      ---
+      duration_ms: 1.456125
+      ...
+    # Subtest: sell_card_instance_to_npcは未検証入力を拒否し、成立/replay/各上限超過/在庫無しを区別する
+    ok 7 - sell_card_instance_to_npcは未検証入力を拒否し、成立/replay/各上限超過/在庫無しを区別する
+      ---
+      duration_ms: 1.201083
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 8 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 2.477542
+      ...
+    1..8
+ok 5 - OLG-208 NPC buyback migration
+  ---
+  duration_ms: 24.366667
+  type: 'suite'
+  ...
+# Subtest: OLG-209/210 NPC market purchase migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 4.731917
+      ...
+    # Subtest: guard/order tableはData APIから直接read/writeできない
+    ok 2 - guard/order tableはData APIから直接read/writeできない
+      ---
+      duration_ms: 3.143916
+      ...
+    # Subtest: 7日窓の購入上限はnpc_market_orderの実成立行から再集計する(独立した増分カウンタを持たない)
+    ok 3 - 7日窓の購入上限はnpc_market_orderの実成立行から再集計する(独立した増分カウンタを持たない)
+      ---
+      duration_ms: 2.755125
+      ...
+    # Subtest: lockはaccount×oracle guard→card_instance行→bp_wallet行の順で固定されている(deadlock回避)
+    ok 4 - lockはaccount×oracle guard→card_instance行→bp_wallet行の順で固定されている(deadlock回避)
+      ---
+      duration_ms: 1.890375
+      ...
+    # Subtest: 購入在庫はSYSTEM_SHOP名義・SYSTEM_STOCKの個体に限定する
+    ok 5 - 購入在庫はSYSTEM_SHOP名義・SYSTEM_STOCKの個体に限定する
+      ---
+      duration_ms: 1.689875
+      ...
+    # Subtest: buy_card_instance_from_npcは未検証入力を拒否し、成立/replay/上限超過/在庫無し/残高不足を区別する
+    ok 6 - buy_card_instance_from_npcは未検証入力を拒否し、成立/replay/上限超過/在庫無し/残高不足を区別する
+      ---
+      duration_ms: 1.130542
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 7 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 2.136041
+      ...
+    1..7
+ok 6 - OLG-209/210 NPC market purchase migration
+  ---
+  duration_ms: 19.216792
+  type: 'suite'
+  ...
+# Subtest: OLG-209残り list_npc_stock_instances(cronの読み取り専用RPC)
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 4.280791
+      ...
+    # Subtest: service_role以外はData API経由でcard_instanceの内訳を読めない
+    ok 2 - service_role以外はData API経由でcard_instanceの内訳を読めない
+      ---
+      duration_ms: 2.612792
+      ...
+    # Subtest: SYSTEM_SHOP所有かつSYSTEM_STOCK/SYSTEM_STOCK_ARCHIVEの個体だけを対象printingIdで絞る
+    ok 3 - SYSTEM_SHOP所有かつSYSTEM_STOCK/SYSTEM_STOCK_ARCHIVEの個体だけを対象printingIdで絞る
+      ---
+      duration_ms: 1.119334
+      ...
+    # Subtest: 個体が今のstateに入った時刻は直近のownership_event.created_atから引く(card_instanceに専用列を足さない)
+    ok 4 - 個体が今のstateに入った時刻は直近のownership_event.created_atから引く(card_instanceに専用列を足さない)
+      ---
+      duration_ms: 3.273542
+      ...
+    # Subtest: 実stack受入でACL/絞り込みを検査するpgTAPファイルが揃っている
+    ok 5 - 実stack受入でACL/絞り込みを検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 0.976042
+      ...
+    1..5
+ok 7 - OLG-209残り list_npc_stock_instances(cronの読み取り専用RPC)
+  ---
+  duration_ms: 13.3035
+  type: 'suite'
+  ...
+# Subtest: OLG-209残り NPC在庫SYSTEM_SEED/SELLABLE⇔ARCHIVE配線
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 5.439416
+      ...
+    # Subtest: admin_audit_logはData APIから直接read/writeできない(select onlyで書込みはRPC経由のみ)
+    ok 2 - admin_audit_logはData APIから直接read/writeできない(select onlyで書込みはRPC経由のみ)
+      ---
+      duration_ms: 2.891625
+      ...
+    # Subtest: admin_audit_logはreference_type+reference_idで一意(同じ再送は新しい行を作らない)
+    ok 3 - admin_audit_logはreference_type+reference_idで一意(同じ再送は新しい行を作らない)
+      ---
+      duration_ms: 2.677167
+      ...
+    # Subtest: record_admin_audit_logは未検証入力を拒否しrecorded/replayのみを返す
+    ok 4 - record_admin_audit_logは未検証入力を拒否しrecorded/replayのみを返す
+      ---
+      duration_ms: 1.489541
+      ...
+    # Subtest: card_instance.stateはSYSTEM_STOCKをリネームせずSYSTEM_STOCK_ARCHIVEを追加するだけ(既存の在庫購入クエリを壊さない)
+    ok 5 - card_instance.stateはSYSTEM_STOCKをリネームせずSYSTEM_STOCK_ARCHIVEを追加するだけ(既存の在庫購入クエリを壊さない)
+      ---
+      duration_ms: 2.659667
+      ...
+    # Subtest: issue_card_instance/transfer_card_instanceはSYSTEM_SHOP行き先にSYSTEM_STOCK_ARCHIVEを許すようcreate or replaceされている(シグネチャ不変)
+    ok 6 - issue_card_instance/transfer_card_instanceはSYSTEM_SHOP行き先にSYSTEM_STOCK_ARCHIVEを許すようcreate or replaceされている(シグネチャ不変)
+      ---
+      duration_ms: 2.803375
+      ...
+    # Subtest: 実stack受入で構造/権限/idempotencyを検査するpgTAPファイルが揃っている
+    ok 7 - 実stack受入で構造/権限/idempotencyを検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 2.206291
+      ...
+    1..7
+ok 8 - OLG-209残り NPC在庫SYSTEM_SEED/SELLABLE⇔ARCHIVE配線
+  ---
+  duration_ms: 21.669167
+  type: 'suite'
+  ...
+# Subtest: OLG-200 ownership/BP ledger migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 8.314333
+      ...
+    # Subtest: card_instance/ownership_event/bp_wallet/bp_ledgerがData APIから直接read/writeできない
+    ok 2 - card_instance/ownership_event/bp_wallet/bp_ledgerがData APIから直接read/writeできない
+      ---
+      duration_ms: 3.774167
+      ...
+    # Subtest: ownership_eventは過去行を更新/削除せず、instance×referenceで冪等化する
+    ok 3 - ownership_eventは過去行を更新/削除せず、instance×referenceで冪等化する
+      ---
+      duration_ms: 2.009833
+      ...
+    # Subtest: bp_ledgerは過去行を更新/削除せず、idempotency_keyで一意化する
+    ok 4 - bp_ledgerは過去行を更新/削除せず、idempotency_keyで一意化する
+      ---
+      duration_ms: 1.885667
+      ...
+    # Subtest: accountと同じtransactionでwalletを作るtriggerをbackfillし、search_pathを固定する
+    ok 5 - accountと同じtransactionでwalletを作るtriggerをbackfillし、search_pathを固定する
+      ---
+      duration_ms: 3.073083
+      ...
+    # Subtest: issue_card_instanceは未検証入力を拒否し、同一instance_idの再送だけreplayを返す
+    ok 6 - issue_card_instanceは未検証入力を拒否し、同一instance_idの再送だけreplayを返す
+      ---
+      duration_ms: 1.334208
+      ...
+    # Subtest: transfer_card_instanceはcard_instance行lock後にexpected状態を再検査し、不一致はfail closedで返す
+    ok 7 - transfer_card_instanceはcard_instance行lock後にexpected状態を再検査し、不一致はfail closedで返す
+      ---
+      duration_ms: 2.011667
+      ...
+    # Subtest: record_bp_transactionはwallet行lock後に残高を再計算し、負残高はfail closedで返す
+    ok 8 - record_bp_transactionはwallet行lock後に残高を再計算し、負残高はfail closedで返す
+      ---
+      duration_ms: 1.8435
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 9 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 2.103625
+      ...
+    1..9
+ok 9 - OLG-200 ownership/BP ledger migration
+  ---
+  duration_ms: 28.198208
+  type: 'suite'
+  ...
+# Subtest: OLG-207 saved deck migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 8.023958
+      ...
+    # Subtest: saved_deckがData APIから直接read/writeできない
+    ok 2 - saved_deckがData APIから直接read/writeできない
+      ---
+      duration_ms: 3.21175
+      ...
+    # Subtest: saved_deckはdeck_idを主キーにし、account_idへのFKを持つ
+    ok 3 - saved_deckはdeck_idを主キーにし、account_idへのFKを持つ
+      ---
+      duration_ms: 3.150209
+      ...
+    # Subtest: list_owned_cardsはAVAILABLEなACCOUNT所持だけを集計するstable security definer関数
+    ok 4 - list_owned_cardsはAVAILABLEなACCOUNT所持だけを集計するstable security definer関数
+      ---
+      duration_ms: 1.607792
+      ...
+    # Subtest: create_saved_deckは未検証入力を拒否し、同一内容の再送だけreplayを返す
+    ok 5 - create_saved_deckは未検証入力を拒否し、同一内容の再送だけreplayを返す
+      ---
+      duration_ms: 1.119541
+      ...
+    # Subtest: update_saved_deckはcompare-and-setで、他アカウントのデッキはnot_foundにして存在を漏らさない
+    ok 6 - update_saved_deckはcompare-and-setで、他アカウントのデッキはnot_foundにして存在を漏らさない
+      ---
+      duration_ms: 1.359458
+      ...
+    # Subtest: delete_saved_deckは再送で二重削除エラーにならず、version不一致はfail closedにする
+    ok 7 - delete_saved_deckは再送で二重削除エラーにならず、version不一致はfail closedにする
+      ---
+      duration_ms: 1.1115
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 8 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 1.679041
+      ...
+    1..8
+ok 10 - OLG-207 saved deck migration
+  ---
+  duration_ms: 22.868542
+  type: 'suite'
+  ...
+# Subtest: OLG-113 secure session migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 6.066167
+      ...
+    # Subtest: bootstrap/session/credentialを分離しraw token列を持たない
+    ok 2 - bootstrap/session/credentialを分離しraw token列を持たない
+      ---
+      duration_ms: 4.006667
+      ...
+    # Subtest: Data APIの全roleからtable DMLを外し限定RPCだけをservice_roleへ許可する
+    ok 3 - Data APIの全roleからtable DMLを外し限定RPCだけをservice_roleへ許可する
+      ---
+      duration_ms: 3.4175
+      ...
+    # Subtest: claim世代をAuth metadata triggerで検査し古いsignupをrollbackする
+    ok 4 - claim世代をAuth metadata triggerで検査し古いsignupをrollbackする
+      ---
+      duration_ms: 2.126875
+      ...
+    # Subtest: session期限・失効version・credential stateをDB時刻で判定する
+    ok 5 - session期限・失効version・credential stateをDB時刻で判定する
+      ---
+      duration_ms: 2.150875
+      ...
+    # Subtest: 実stack受入でschema/ACL/claim/期限/失効/cascadeを検査する
+    ok 6 - 実stack受入でschema/ACL/claim/期限/失効/cascadeを検査する
+      ---
+      duration_ms: 1.997875
+      ...
+    1..6
+ok 11 - OLG-113 secure session migration
+  ---
+  duration_ms: 20.721917
+  type: 'suite'
+  ...
+# Subtest: OLG-202 starter claim migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 4.6665
+      ...
+    # Subtest: starter_claimがData APIから直接read/writeできない
+    ok 2 - starter_claimがData APIから直接read/writeできない
+      ---
+      duration_ms: 3.303666
+      ...
+    # Subtest: starter_claimはaccount_idを主キーにし、1アカウント1行しか持てない
+    ok 3 - starter_claimはaccount_idを主キーにし、1アカウント1行しか持てない
+      ---
+      duration_ms: 1.312084
+      ...
+    # Subtest: claim_free_starterは未検証入力を拒否し、同一内容の再送だけreplayを返す
+    ok 4 - claim_free_starterは未検証入力を拒否し、同一内容の再送だけreplayを返す
+      ---
+      duration_ms: 4.181166
+      ...
+    # Subtest: 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+    ok 5 - 実stack受入で構造/権限/原子性を検査するpgTAPファイルが揃っている
+      ---
+      duration_ms: 1.022458
+      ...
+    1..5
+ok 12 - OLG-202 starter claim migration
+  ---
+  duration_ms: 15.615833
+  type: 'suite'
+  ...
+# Subtest: OLG-406 support ticket migration
+    # Subtest: Supabaseとserverが同じmigrationを参照する
+    ok 1 - Supabaseとserverが同じmigrationを参照する
+      ---
+      duration_ms: 3.922292
+      ...
+    # Subtest: support_ticketは受付番号形式・種別・kind・本文長・診断情報の形をDB制約で二重に検査する
+    ok 2 - support_ticketは受付番号形式・種別・kind・本文長・診断情報の形をDB制約で二重に検査する
+      ---
+      duration_ms: 2.746625
+      ...
+    # Subtest: プレイヤー通報キュー(G5)とは別のqueue列を持つ
+    ok 3 - プレイヤー通報キュー(G5)とは別のqueue列を持つ
+      ---
+      duration_ms: 2.167542
+      ...
+    # Subtest: Data APIの全roleからtable DMLを外し、限定RPCだけをservice_roleへ許可する
+    ok 4 - Data APIの全roleからtable DMLを外し、限定RPCだけをservice_roleへ許可する
+      ---
+      duration_ms: 1.223166
+      ...
+    # Subtest: 受付番号の衝突はfail-closedで呼び出し側の再送に委ね、account不在時はinvalidを返す
+    ok 5 - 受付番号の衝突はfail-closedで呼び出し側の再送に委ね、account不在時はinvalidを返す
+      ---
+      duration_ms: 0.9935
+      ...
+    1..5
+ok 13 - OLG-406 support ticket migration
+  ---
+  duration_ms: 12.437333
+  type: 'suite'
+  ...
+1..13
+# tests 83
+# suites 13
+# pass 83
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 203.943875
+
+> bravers-duel@0.1.0 test:rating-schema
+> node --test scripts/rating-migration.test.mjs
+
+TAP version 13
+# Subtest: OLG-404 レート(Glicko-2)migration
+    # Subtest: Supabase CLIとserverが同じmigration正本を見る
+    ok 1 - Supabase CLIとserverが同じmigration正本を見る
+      ---
+      duration_ms: 3.350583
+      ...
+    # Subtest: rating/rating_historyがData APIから直接read/writeできない
+    ok 2 - rating/rating_historyがData APIから直接read/writeできない
+      ---
+      duration_ms: 1.400375
+      ...
+    # Subtest: rating_historyは過去行を更新/削除せず、match_id×accountで冪等化する
+    ok 3 - rating_historyは過去行を更新/削除せず、match_id×accountで冪等化する
+      ---
+      duration_ms: 1.359459
+      ...
+    # Subtest: ratingの初期値は設計どおりrating 1500/RD 350/volatility 0.06
+    ok 4 - ratingの初期値は設計どおりrating 1500/RD 350/volatility 0.06
+      ---
+      duration_ms: 0.677458
+      ...
+    # Subtest: record_match_rating_resultは両account行をfor updateでlockしCASで確定する
+    ok 5 - record_match_rating_resultは両account行をfor updateでlockしCASで確定する
+      ---
+      duration_ms: 0.76975
+      ...
+    # Subtest: record_match_rating_resultは常にaccount_id昇順でlockしdeadlockを避ける
+    ok 6 - record_match_rating_resultは常にaccount_id昇順でlockしdeadlockを避ける
+      ---
+      duration_ms: 0.750291
+      ...
+    # Subtest: record_match_rating_resultの実行権限はservice_roleのみ
+    ok 7 - record_match_rating_resultの実行権限はservice_roleのみ
+      ---
+      duration_ms: 0.692
+      ...
+    1..7
+ok 1 - OLG-404 レート(Glicko-2)migration
+  ---
+  duration_ms: 9.8305
+  type: 'suite'
+  ...
+1..1
+# tests 7
+# suites 1
+# pass 7
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 66.145458
+
+> bravers-duel@0.1.0 test:smoke-development
+> node --test scripts/smoke-development.test.mjs
+
+TAP version 13
+# Subtest: checkDevelopmentHealth: 正常な/healthをそのまま返す
+ok 1 - checkDevelopmentHealth: 正常な/healthをそのまま返す
+  ---
+  duration_ms: 17.827209
+  ...
+# Subtest: checkDevelopmentHealth: environmentが違えば拒否する
+ok 2 - checkDevelopmentHealth: environmentが違えば拒否する
+  ---
+  duration_ms: 0.536208
+  ...
+# Subtest: checkDevelopmentHealth: durableObjectSqlite falseは拒否する
+ok 3 - checkDevelopmentHealth: durableObjectSqlite falseは拒否する
+  ---
+  duration_ms: 0.36175
+  ...
+# Subtest: checkDevelopmentHealth: 200以外のstatusは拒否する
+ok 4 - checkDevelopmentHealth: 200以外のstatusは拒否する
+  ---
+  duration_ms: 0.247625
+  ...
+# Subtest: checkDevelopmentHealth: httpのoriginは拒否する
+ok 5 - checkDevelopmentHealth: httpのoriginは拒否する
+  ---
+  duration_ms: 0.113958
+  ...
+# Subtest: checkDevelopmentAssets: SPA shellを確認できれば通す
+ok 6 - checkDevelopmentAssets: SPA shellを確認できれば通す
+  ---
+  duration_ms: 0.525792
+  ...
+# Subtest: checkDevelopmentAssets: JSON応答（Worker未配線）は拒否する
+ok 7 - checkDevelopmentAssets: JSON応答（Worker未配線）は拒否する
+  ---
+  duration_ms: 0.188875
+  ...
+# Subtest: checkDevelopmentAssets: root要素が無ければ拒否する
+ok 8 - checkDevelopmentAssets: root要素が無ければ拒否する
+  ---
+  duration_ms: 0.26075
+  ...
+1..8
+# tests 8
+# suites 0
+# pass 8
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 82.373166
+
+> bravers-duel@0.1.0 test:stale
+> node --test scripts/check-stale-comments.test.mjs
+
+TAP version 13
+# Subtest: 実在しないファイルへの参照を見つける
+ok 1 - 実在しないファイルへの参照を見つける
+  ---
+  duration_ms: 4.475084
+  ...
+# Subtest: 実在するファイルへの参照は通す
+ok 2 - 実在するファイルへの参照は通す
+  ---
+  duration_ms: 2.343334
+  ...
+# Subtest: 雛形（volN）とワイルドカードは対象外
+ok 3 - 雛形（volN）とワイルドカードは対象外
+  ---
+  duration_ms: 0.894958
+  ...
+# Subtest: テストファイルはファイル参照の検査から外す（架空の題材を書いてよい）
+ok 4 - テストファイルはファイル参照の検査から外す（架空の題材を書いてよい）
+  ---
+  duration_ms: 0.93475
+  ...
+# Subtest: 古い決定が残った言い回しを見つける
+ok 5 - 古い決定が残った言い回しを見つける
+  ---
+  duration_ms: 1.559708
+  ...
+# Subtest: stale-ok と書いた行は見逃す
+ok 6 - stale-ok と書いた行は見逃す
+  ---
+  duration_ms: 1.598792
+  ...
+# Subtest: 見出しに stale-ok があれば、その節の中は見逃す
+ok 7 - 見出しに stale-ok があれば、その節の中は見逃す
+  ---
+  duration_ms: 4.495042
+  ...
+# Subtest: 深い見出しで始めた履歴は、同じ深さ以上の見出しで終わる
+ok 8 - 深い見出しで始めた履歴は、同じ深さ以上の見出しで終わる
+  ---
+  duration_ms: 0.132
+  ...
+# Subtest: stale-ok節が入れ子でも、内側の見出しで外側の免除が縮まない
+ok 9 - stale-ok節が入れ子でも、内側の見出しで外側の免除が縮まない
+  ---
+  duration_ms: 0.415291
+  ...
+# Subtest: READMEに書いた npm コマンドが実在するか見る
+ok 10 - READMEに書いた npm コマンドが実在するか見る
+  ---
+  duration_ms: 0.66075
+  ...
+# Subtest: 動くコマンドを「準備中」と書いていたら見つける
+ok 11 - 動くコマンドを「準備中」と書いていたら見つける
+  ---
+  duration_ms: 1.264958
+  ...
+# Subtest: 実在するコマンドの普通の説明は通す
+ok 12 - 実在するコマンドの普通の説明は通す
+  ---
+  duration_ms: 0.203417
+  ...
+# Subtest: npm --workspace 付きコマンドも実在を検査する
+ok 13 - npm --workspace 付きコマンドも実在を検査する
+  ---
+  duration_ms: 0.095375
+  ...
+# Subtest: 未知のワークスペース名は実在しないコマンド扱いにする
+ok 14 - 未知のワークスペース名は実在しないコマンド扱いにする
+  ---
+  duration_ms: 0.056375
+  ...
+# Subtest: 1行に2つコマンドがあっても両方見る
+ok 15 - 1行に2つコマンドがあっても両方見る
+  ---
+  duration_ms: 0.050667
+  ...
+# Subtest: 禁止語の一覧は理由つきで書かれている
+ok 16 - 禁止語の一覧は理由つきで書かれている
+  ---
+  duration_ms: 0.273917
+  ...
+# Subtest: このリポジトリ自身に古くなった記述が無い
+ok 17 - このリポジトリ自身に古くなった記述が無い
+  ---
+  duration_ms: 171.017375
+  ...
+1..17
+# tests 17
+# suites 0
+# pass 17
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 264.481375
+
+> bravers-duel@0.1.0 test:server-boundary
+> node --test scripts/check-server-engine-boundary.test.mjs
+
+TAP version 13
+# Subtest: server本体は専用adapterのpackage root importだけを許す
+ok 1 - server本体は専用adapterのpackage root importだけを許す
+  ---
+  duration_ms: 278.57725
+  ...
+# Subtest: TypeScript ASTですべてのmodule参照形式を検出する
+ok 2 - TypeScript ASTですべてのmodule参照形式を検出する
+  ---
+  duration_ms: 1.041792
+  ...
+# Subtest: adapterだけはexact package root参照を許し、deep/relative参照を拒否する
+ok 3 - adapterだけはexact package root参照を許し、deep/relative参照を拒否する
+  ---
+  duration_ms: 0.370459
+  ...
+# Subtest: 非literalなdynamic importとrequireをfail closedで拒否する
+ok 4 - 非literalなdynamic importとrequireをfail closedで拒否する
+  ---
+  duration_ms: 0.272125
+  ...
+# Subtest: TypeScriptとJavaScriptの全server source拡張子を再帰走査する
+ok 5 - TypeScriptとJavaScriptの全server source拡張子を再帰走査する
+  ---
+  duration_ms: 9.189416
+  ...
+1..5
+# tests 5
+# suites 0
+# pass 5
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 679.712375
+
+> bravers-duel@0.1.0 check:stale
+> node scripts/check-stale-comments.mjs
+
+✓ 古くなった記述なし（392ファイルを検査）
+
+> @bravers/protocol@0.1.0 test
+> npm run typecheck && vitest run
+
+
+> @bravers/protocol@0.1.0 typecheck
+> tsc --noEmit
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/protocol
+
+
+ Test Files  1 passed (1)
+      Tests  35 passed (35)
+   Start at  19:58:12
+   Duration  257ms (transform 93ms, setup 0ms, import 112ms, tests 26ms, environment 0ms)
+
+
+> @bravers/server@0.1.0 test
+> npm run typecheck && vitest run
+
+
+> @bravers/server@0.1.0 typecheck
+> wrangler types --check && tsc --noEmit
+
+
+ ⛅️ wrangler 4.118.0 (update available 4.121.0)
+───────────────────────────────────────────────
+✨ Types at worker-configuration.d.ts are up to date.
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server
+
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+uncaught exception; source = Uncaught (in promise); stack = TypeError: SERVICE_STATUS_UPDATE_INPUT_INVALID
+    at ServiceStatusDO.set (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/status/serviceStatusDurableObject.ts:41:24)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: SERVICE_STATUS_UPDATE_INPUT_INVALID
+    at ServiceStatusDO.set (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/status/serviceStatusDurableObject.ts:41:24)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: SERVICE_STATUS_UPDATE_INPUT_INVALID
+    at ServiceStatusDO.set (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/status/serviceStatusDurableObject.ts:41:24)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: SERVICE_STATUS_UPDATE_INPUT_INVALID
+    at ServiceStatusDO.set (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/status/serviceStatusDurableObject.ts:41:24)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: SERVICE_STATUS_UPDATE_INPUT_INVALID
+    at ServiceStatusDO.set (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/status/serviceStatusDurableObject.ts:41:24)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+uncaught exception; source = Uncaught (in promise); stack = TypeError: DUEL_SPACE_ACTION_INPUT_INVALID
+    at validateActionInput (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:61:11)
+    at DuelSpaceDO.enter (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:147:5)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: DUEL_SPACE_ACTION_INPUT_INVALID
+    at validateActionInput (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:61:11)
+    at DuelSpaceDO.enter (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:147:5)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+uncaught exception; source = Uncaught (in promise); stack = TypeError: DUEL_SPACE_ACTION_INPUT_INVALID
+    at validateActionInput (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:61:11)
+    at DuelSpaceDO.enter (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/duelspace/duelSpaceDurableObject.ts:147:5)
+    at Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/node_modules/@cloudflare/vitest-pool-workers/dist/worker/lib/cloudflare/test-internal.mjs:372:47
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+Using secrets defined in process.env
+uncaught exception; exception = workerd/api/actor-state.c++:1178: failed: broken.outputGateBroken; jsg.Error: MATCH_TERMINAL_POST_SEND_FAILED
+uncaught exception; exception = workerd/api/actor-state.c++:1178: failed: broken.outputGateBroken; jsg.Error: MATCH_TERMINAL_POST_CLOSE_FAILED
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+uncaught exception; source = Uncaught (in promise); stack = MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID
+    at MatchDO.hydrateBattlePersistence (/Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:4041:13)
+    at /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/server/src/match/matchDurableObject.ts:1418:7
+Annotating with brokenness; internalMessage = jsg.Error: MatchBattleError: MATCH_BATTLE_PERSISTENCE_INVALID; brokennessReason = broken.inputGateBroken
+
+ Test Files  61 passed (61)
+      Tests  717 passed (717)
+   Start at  19:58:20
+   Duration  35.08s (transform 8.81s, setup 0ms, import 55.90s, tests 43.79s, environment 5ms)
+
+
+> @bravers/engine@0.1.0 test
+> vitest run
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/engine
+
+
+ Test Files  13 passed (13)
+      Tests  296 passed (296)
+   Start at  19:58:56
+   Duration  1.71s (transform 1.48s, setup 0ms, import 2.56s, tests 3.31s, environment 3ms)
+
+
+> @bravers/web@0.1.0 test
+> vitest run --config vitest.config.ts test
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/web
+
+
+ Test Files  23 passed (23)
+      Tests  156 passed (156)
+   Start at  19:58:58
+   Duration  2.73s (transform 3.59s, setup 0ms, import 6.98s, tests 2.43s, environment 3ms)
+
+
+> @bravers/admin@0.1.0 test
+> vitest run --config vitest.config.ts test
+
+
+ RUN  v4.1.10 /Users/maedayuto/.raccterm/seatlogs/wt-jmspz38ks287/admin
+
+
+ Test Files  10 passed (10)
+      Tests  47 passed (47)
+   Start at  19:59:02
+   Duration  740ms (transform 761ms, setup 0ms, import 1.19s, tests 328ms, environment 1ms)
+
