@@ -1030,6 +1030,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .quick-match-spinner { animation: none; }
+}
+
 /* ============ OLG-202 Web UI: 初回無償starter選択画面 ============ */
 
 .starter-lead { color: #ccd; font-size: 13px; line-height: 1.6; max-width: 640px; }
@@ -1277,6 +1279,17 @@
   margin: 0;
 }
 
+/* OLG-112: 連携成功の表示。色は既存の「利用可能/成功」緑(#71c99c、room-lobby-status等と同じ)を再利用する。 */
+.identity-link-status-success {
+  color: #d7ffe9;
+  background: rgba(20, 46, 33, .95);
+  border-left: 3px solid #71c99c;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
 .support-form-actions {
   display: flex;
   gap: 10px;
@@ -1298,3 +1311,210 @@
 .support-form-note { margin: 0; font-size: 12.5px; color: #9aa3c0; text-align: center; line-height: 1.6; }
 
 .support-form-card .big-btn.slim { min-height: 44px; }
+
+/* OLG-406 残り: 問い合わせ管理画面キュー。support-formと同じ配色(#14151c/#1e202c/#3a3e56)を再利用する。 */
+.support-admin-queue {
+  min-height: 100dvh;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 24px 16px 40px;
+  background: #14151c;
+  color: #e6e9f2;
+}
+
+.support-admin-card {
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.support-admin-card.wide { max-width: 720px; }
+
+.support-admin-card h1 { font-size: 18px; margin: 0; text-align: center; }
+
+.support-admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.support-admin-head h1 { text-align: left; }
+
+.support-admin-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: #cfd4e8;
+}
+
+.support-admin-field > span:first-child { font-weight: 700; }
+
+.support-admin-field input,
+.support-admin-field select,
+.support-admin-field textarea {
+  background: #1e202c;
+  color: #e6e9f2;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  min-height: 44px;
+  font-family: inherit;
+}
+
+.support-admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.support-admin-chip {
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #3a3e56;
+  background: #1e202c;
+  color: #cfd4e8;
+  font-size: 13px;
+}
+
+.support-admin-chip.on {
+  background: #2c3a5c;
+  border-color: #82d9ff;
+  color: #e6e9f2;
+}
+
+.support-admin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.support-admin-item {
+  background: #1e202c;
+  border: 1px solid #3a3e56;
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.support-admin-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+}
+
+.support-admin-status-badge {
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.support-admin-status-badge.status-open { background: rgba(61, 24, 25, .95); color: #ffd7d2; }
+.support-admin-status-badge.status-in_progress { background: rgba(61, 51, 20, .95); color: #ffe9b3; }
+.support-admin-status-badge.status-resolved { background: rgba(20, 46, 33, .95); color: #d7ffe9; }
+.support-admin-status-badge.status-closed { background: #2a2c3a; color: #9aa3c0; }
+
+.support-admin-category { font-size: 12.5px; color: #9aa3c0; }
+.support-admin-receipt { font-size: 12.5px; color: #82d9ff; letter-spacing: 0.02em; }
+.support-admin-date { font-size: 12px; color: #9aa3c0; margin-left: auto; }
+
+.support-admin-body {
+  margin: 0;
+  font-size: 13px;
+  color: #cfd4e8;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.support-admin-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #3a3e56;
+  padding-top: 10px;
+}
+
+.support-admin-note { margin: 0; font-size: 12.5px; color: #9aa3c0; text-align: center; line-height: 1.6; }
+
+.support-admin-error {
+  color: #ffd7d2;
+  background: rgba(61, 24, 25, .95);
+  border-left: 3px solid #ff786d;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  margin: 0;
+}
+
+.support-admin-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+
+/* OLG-406 残り: 返信スレッド(support_message)。既存パレット(#1e202c/#3a3e56/#82d9ff)を再利用する。 */
+.support-admin-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid #3a3e56;
+  padding-top: 10px;
+}
+
+.support-admin-thread h2 { margin: 0; font-size: 13px; color: #cfd4e8; }
+
+.support-admin-thread-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.support-admin-thread-item {
+  background: #1e202c;
+  border: 1px solid #3a3e56;
+  border-radius: 8px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.support-admin-thread-item.sender-admin { border-left: 3px solid #82d9ff; }
+.support-admin-thread-item.sender-player { border-left: 3px solid #ffe9b3; }
+
+.support-admin-thread-sender { font-size: 12px; font-weight: 700; color: #82d9ff; }
+.support-admin-thread-item.sender-player .support-admin-thread-sender { color: #ffe9b3; }
+
+.support-admin-thread-body {
+  margin: 0;
+  font-size: 13px;
+  color: #cfd4e8;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}

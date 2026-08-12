@@ -5,17 +5,24 @@ import {
 } from '../auth/supabaseSessionStore';
 
 /**
- * OLG-406: 問い合わせ・意見の送信をDBへ書き込む入口。
+ * OLG-406: 問い合わせ・意見の送信をDBへ書き込む入口、および管理画面キュー(一覧・状態遷移)。
  * `SupabaseSessionStore`と同じ形（PostgREST RPC・exact validators・fail-closed）に揃える。
- * migration: `server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`。
+ * migration: `server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
+ * `server/migrations/20260812100000_support_ticket_admin.sql`の`list_support_tickets`/
+ * `update_support_ticket_status`。
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const RECEIPT_ID_PATTERN = /^SUP-\d{8}-\d{6}$/;
 const CATEGORIES = ['bug', 'rule', 'balance', 'ui', 'account', 'match_trade', 'request', 'other'];
 const KINDS = ['response_required', 'feedback_only'];
+const STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
 const MAX_RPC_RESPONSE_LENGTH = 4_096;
 const MAX_DIAGNOSTICS_JSON_LENGTH = 4_096;
+const MAX_NOTE_LENGTH = 500;
+const MAX_ADMIN_LIST_LIMIT = 100;
+// 管理画面一覧は最大100件×本文4000字を1回で返しうるため、submit系より大きい上限を別に持つ。
+const MAX_ADMIN_LIST_RESPONSE_LENGTH = 1_048_576;
 
 export type SupportTicketStoreErrorCode =
   | 'SUPPORT_TICKET_STORE_CONFIG_INVALID'
@@ -44,8 +51,34 @@ export type SupportTicketSubmitResult =
   | { state: 'receipt_conflict' }
   | { state: 'invalid' };
 
+export interface SupportTicketAdminSummary {
+  ticketId: string;
+  receiptId: string;
+  category: string;
+  kind: string;
+  status: string;
+  body: string;
+  submittedAt: string;
+}
+
+export interface SupportTicketAdminListFilter {
+  status?: string | null;
+  beforeIsoTimestamp?: string | null;
+  limit: number;
+}
+
+export type SupportTicketAdminStatusUpdateResult =
+  | { state: 'updated'; ticketId: string; status: string }
+  | { state: 'not_found' };
+
 export interface SupportTicketStore {
   submitTicket(input: SupportTicketSubmission): Promise<SupportTicketSubmitResult>;
+  listTickets(filter: SupportTicketAdminListFilter): Promise<SupportTicketAdminSummary[]>;
+  updateTicketStatus(
+    ticketId: string,
+    status: string,
+    note: string | null,
+  ): Promise<SupportTicketAdminStatusUpdateResult>;
 }
 
 interface SupportTicketStoreDependencies {
@@ -106,6 +139,39 @@ function inputIsoTimestamp(value: Date): string {
   return value.toISOString();
 }
 
+function inputStatus(value: string): string {
+  if (!STATUSES.includes(value)) throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_CONFIG_INVALID');
+  return value;
+}
+
+function inputOptionalStatus(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  return inputStatus(value);
+}
+
+function inputOptionalIsoTimestamp(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) {
+    throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_CONFIG_INVALID');
+  }
+  return value;
+}
+
+function inputListLimit(value: number): number {
+  if (!Number.isSafeInteger(value) || value < 1 || value > MAX_ADMIN_LIST_LIMIT) {
+    throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_CONFIG_INVALID');
+  }
+  return value;
+}
+
+function inputOptionalNote(value: string | null): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || value.length > MAX_NOTE_LENGTH) {
+    throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_CONFIG_INVALID');
+  }
+  return value;
+}
+
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
@@ -132,6 +198,38 @@ function responseIsoTimestamp(value: unknown): string {
     throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
   }
   return value;
+}
+
+function responseEnum(value: unknown, allowed: readonly string[]): string {
+  if (typeof value !== 'string' || !allowed.includes(value)) {
+    throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
+  }
+  return value;
+}
+
+function responseBody(value: unknown): string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 4_000) {
+    throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
+  }
+  return value;
+}
+
+function responseTicketSummary(value: unknown): SupportTicketAdminSummary {
+  const row = object(value);
+  return {
+    ticketId: responseUuid(row.ticket_id),
+    receiptId: responseReceiptId(row.receipt_id),
+    category: responseEnum(row.category, CATEGORIES),
+    kind: responseEnum(row.kind, KINDS),
+    status: responseEnum(row.status, STATUSES),
+    body: responseBody(row.body),
+    submittedAt: responseIsoTimestamp(row.submitted_at),
+  };
+}
+
+function responseTicketSummaryArray(value: unknown): SupportTicketAdminSummary[] {
+  if (!Array.isArray(value)) throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
+  return value.map(responseTicketSummary);
 }
 
 function normalizedUrl(credential: SessionStoreCredential): string {
@@ -164,7 +262,11 @@ export class SupabaseSupportTicketStore implements SupportTicketStore {
     }
   }
 
-  async #rpc(name: string, body: Record<string, unknown>): Promise<unknown> {
+  async #rpc(
+    name: string,
+    body: Record<string, unknown>,
+    maxResponseLength = MAX_RPC_RESPONSE_LENGTH,
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await this.#fetch(`${this.#baseUrl}/rest/v1/rpc/${name}`, {
@@ -182,7 +284,7 @@ export class SupabaseSupportTicketStore implements SupportTicketStore {
     }
 
     const declaredLength = Number(response.headers.get('Content-Length'));
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_RPC_RESPONSE_LENGTH) {
+    if (Number.isFinite(declaredLength) && declaredLength > maxResponseLength) {
       throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
     }
     let text: string;
@@ -192,7 +294,7 @@ export class SupabaseSupportTicketStore implements SupportTicketStore {
       throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_UNAVAILABLE');
     }
     if (!response.ok) throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_UNAVAILABLE');
-    if (text.length > MAX_RPC_RESPONSE_LENGTH) {
+    if (text.length > maxResponseLength) {
       throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
     }
     try {
@@ -224,6 +326,42 @@ export class SupabaseSupportTicketStore implements SupportTicketStore {
       ticketId: responseUuid(value.ticket_id),
       receiptId: responseReceiptId(value.receipt_id),
       submittedAt: responseIsoTimestamp(value.submitted_at),
+    };
+  }
+
+  async listTickets(filter: SupportTicketAdminListFilter): Promise<SupportTicketAdminSummary[]> {
+    const value = await this.#rpc(
+      'list_support_tickets',
+      {
+        p_status: inputOptionalStatus(filter.status),
+        p_before: inputOptionalIsoTimestamp(filter.beforeIsoTimestamp),
+        p_limit: inputListLimit(filter.limit),
+      },
+      MAX_ADMIN_LIST_RESPONSE_LENGTH,
+    );
+    return responseTicketSummaryArray(value);
+  }
+
+  async updateTicketStatus(
+    ticketId: string,
+    status: string,
+    note: string | null,
+  ): Promise<SupportTicketAdminStatusUpdateResult> {
+    const value = object(
+      await this.#rpc('update_support_ticket_status', {
+        p_ticket_id: inputUuid(ticketId),
+        p_status: inputStatus(status),
+        p_note: inputOptionalNote(note),
+      }),
+    );
+    if (value.state === 'not_found') return { state: 'not_found' };
+    if (value.state !== 'updated') {
+      throw new SupportTicketStoreError('SUPPORT_TICKET_STORE_RESPONSE_INVALID');
+    }
+    return {
+      state: 'updated',
+      ticketId: responseUuid(value.ticket_id),
+      status: responseEnum(value.status, STATUSES),
     };
   }
 }
