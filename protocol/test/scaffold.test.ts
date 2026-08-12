@@ -1279,6 +1279,8 @@ describe('@bravers/protocol scaffold', () => {
         channel: 'general',
         category,
         targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+        contextBefore: [],
+        contextAfter: [],
       };
       expect(parseReportSubmissionInput(input), category).toEqual(input);
     }
@@ -1287,6 +1289,8 @@ describe('@bravers/protocol scaffold', () => {
       channel: 'general',
       category: 'spam',
       targetMessage: { messageId: 'msg_00112233', body: '対象の発言' },
+      contextBefore: [],
+      contextAfter: [],
     } as const;
     // bodyは空文字も許容する（削除済みメッセージ等の証跡を落とさないため）。
     expect(parseReportSubmissionInput({
