@@ -94,8 +94,12 @@ player-visible exit conditions:
 `server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
+バトル中メニューからの導線も実装済み: `web/src/pages/OnlineBattle.tsx`のtopbarに
+「お問い合わせ」ボタン（`.ob-support`）を追加し、`App.tsx`が対戦中の
+`matchId`/`eventSequence`を`SupportForm`の`matchContext`へ渡す（送信後は
+`onlineBattle`へ戻る。対戦は継続したまま開ける）。
 残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
-問い合わせキューを状態/対応履歴つきで管理する画面・バトル中メニューからの導線
+問い合わせキューを状態/対応履歴つきで管理する画面
 （他OLG-4xxはG2/G3完了後に着手する方針のまま）。
 
 主な範囲: P4、問い合わせ/告知の最小運用。P2の価格shadow検証を継続する

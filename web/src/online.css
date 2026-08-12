@@ -185,8 +185,15 @@
   font-size: 11px;
 }
 
-.ob-connection {
+.ob-topbar-end {
   justify-self: end;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ob-connection {
   min-width: 0;
   display: flex;
   align-items: center;
@@ -194,6 +201,21 @@
   color: #b9c5ce;
   font-size: 11px;
   overflow-wrap: anywhere;
+}
+
+.ob-support {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 11px;
+  color: #e9edf1;
+  border: 1px solid #4b5664;
+  border-radius: 10px;
+  background: #202a36;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  white-space: nowrap;
 }
 
 .ob-connection-dot {
@@ -631,9 +653,11 @@
 }
 
 .ob-exit:hover,
+.ob-support:hover,
 .ob-result button:hover { filter: brightness(1.12); }
 
 .ob-exit:focus-visible,
+.ob-support:focus-visible,
 .ob-action:focus-visible,
 .ob-result button:focus-visible {
   outline: 3px solid #8be3ff;
@@ -698,13 +722,15 @@
   .recovery-button.secondary { min-width: 68px; }
 
   .ob-topbar {
-    grid-template-columns: 66px minmax(0, 1fr) 62px;
+    grid-template-columns: 66px minmax(0, 1fr) minmax(62px, auto);
     padding-inline: 6px;
   }
 
   .ob-exit { min-width: 0; padding-inline: 8px; }
+  .ob-topbar-end { flex-direction: column; align-items: flex-end; gap: 4px; }
   .ob-connection { font-size: 9px; }
   .ob-connection-dot { width: 6px; height: 6px; }
+  .ob-support { padding-inline: 8px; font-size: 10px; }
   .ob-match-heading strong { font-size: 11px; letter-spacing: .06em; }
   .ob-match-heading span { font-size: 9px; }
   .ob-player { padding: 6px 4px; }

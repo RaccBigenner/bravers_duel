@@ -636,6 +636,42 @@ describe('OLG-133 recovery machine', () => {
     expect(markup).not.toContain('HIDDEN_CANARY');
   });
 
+  it('OLG-406: onSupportを渡さなければバトル中メニューに問い合わせボタンを出さない', () => {
+    const markup = renderToStaticMarkup(
+      <OnlineBattle
+        projection={fixtureProjection()}
+        commandPending={false}
+        onAction={() => undefined}
+        onExit={() => undefined}
+      />,
+    );
+    expect(markup).not.toContain('お問い合わせ');
+  });
+
+  it('OLG-406: onSupportを渡すとバトル中メニューに問い合わせボタンが現れ、押すと呼ばれる（対戦は継続=onExitは呼ばれない）', () => {
+    const onSupport = vi.fn();
+    const onExit = vi.fn();
+    let renderer!: ReactTestRenderer;
+    act(() => {
+      renderer = create(
+        <OnlineBattle
+          projection={fixtureProjection()}
+          commandPending={false}
+          onAction={() => undefined}
+          onExit={onExit}
+          onSupport={onSupport}
+        />,
+      );
+    });
+    const supportButton = renderer.root.findAllByType('button').find((node) =>
+      typeof node.props.className === 'string' && node.props.className.includes('ob-support'));
+    if (!supportButton) throw new Error('support button not found');
+    act(() => { supportButton.props.onClick(); });
+    expect(onSupport).toHaveBeenCalledOnce();
+    expect(onExit).not.toHaveBeenCalled();
+    act(() => { renderer.unmount(); });
+  });
+
   it('不可逆操作は1回目に送らず、revision更新で解除し、2回目だけ送る', () => {
     const onAction = vi.fn();
     let renderer!: ReactTestRenderer;
