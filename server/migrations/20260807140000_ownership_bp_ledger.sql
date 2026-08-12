@@ -3,6 +3,10 @@
 -- 書込みは常にownership_event/bp_ledgerへの追記と同一transactionで行う。
 -- instance発行/lockの業務ロジック（starter/pack/match lock等）はOLG-201以降が担い、
 -- ここではどのOLG項目からも共有できる汎用台帳primitiveだけを提供する。
+-- (2026-08-12修正: 下のlock tableは明示transaction外だと
+-- "LOCK TABLE can only be used in transaction blocks"でmigration自体が失敗するため、
+-- ファイル全体を明示begin/commitで包む。)
+begin;
 
 create table public.card_instance (
   instance_id uuid primary key,
@@ -587,3 +591,5 @@ revoke all on function public.record_bp_transaction(uuid, bigint, text, text, te
   from public, anon, authenticated;
 grant execute on function public.record_bp_transaction(uuid, bigint, text, text, text, text)
   to service_role;
+
+commit;

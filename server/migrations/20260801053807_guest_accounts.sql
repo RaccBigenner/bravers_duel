@@ -1,5 +1,10 @@
 -- OLG-111: Supabase Auth userとゲーム内accountを同じUUIDで1対1にする。
 -- auth.usersへのINSERTとこの行の作成は同じtransactionで、trigger失敗時はsignupも失敗する。
+-- (2026-08-12修正: 下のlock tableは明示transaction外だと
+-- "LOCK TABLE can only be used in transaction blocks"でmigration自体が失敗するため、
+-- ファイル全体を明示begin/commitで包む。)
+begin;
+
 create table public.account (
   account_id uuid primary key references auth.users (id) on delete cascade,
   created_at timestamptz not null default now()
@@ -43,3 +48,5 @@ from auth.users as auth_user;
 create trigger on_auth_user_created_create_game_account
   after insert on auth.users
   for each row execute function public.handle_new_auth_user_account();
+
+commit;

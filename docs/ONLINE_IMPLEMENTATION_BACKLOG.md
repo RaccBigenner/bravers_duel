@@ -91,7 +91,7 @@ player-visible exit conditions:
 状態: 未着手。OLG-406（問い合わせ・意見）は他OLG-4xxに依存しないため先行実装済み。
 種別/kind判定・診断情報の同意ゲートは`protocol/src/index.ts`（client/server共有）、
 受付番号生成は`server/src/support/supportTicketLogic.ts`、DB書き込みは
-`server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`、
+`server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`、
 HTTP入口は`server/src/http/supportAccessController.ts`（POST /support/ticket）、
 画面は`web/src/pages/SupportForm.tsx`（Homeメニューから開く）まで動く。
 残るのは返信スレッド（support_message）・管理画面の監査ログ（support_audit）・
@@ -1399,8 +1399,22 @@ starterIssuance/openBooster/deckManagement/npcBuyback(sell/buy)を実物のま�
 - OLG-305 招待観戦用spectator projection（player projectionをredact流用せずbattleCardIdも非公開）。
   SpectatorProjection型/parser/createSpectatorBattleProjection・招待URL導線
   （RoomCoordinatorDO: issueSpectatorInvite/joinAsSpectator、host専用token発行+read-only参加登録、
-  上限20人）まで実装済み。残りはMatchDO/WebSocket側でこのprojectionをspectatorへ配信する経路
-  （OLG-301完了後の配線）とWeb UI。
+  上限20人）に加え、MatchDO側配信も完了（`MatchDO.getSpectatorProjection()`が読み取り専用RPCで
+  observer projectionを返し、`roomAccessController.ts`の`POST /rooms/:code/spectate/projection`が
+  参加済みspectatorだけpollingで取得する）。wrangler types --checkで踏んだ既知の制約
+  （Workers RPCの型推論が`players`のtuple`[A, A]`をarrayへ広げる）は、projectionをJSON文字列で
+  RPC越えさせ`parseMatchSpectatorProjection`で再検査する形で回避（ship/jmsphnukh891、commit
+  18c114f）。npm --workspace protocol/server run test全緑（server 696 tests）。Web UI（観戦者用
+  盤面表示画面とroomTransportのpolling配線）も完了（2026-08-12）。`roomTransport.ts`に
+  `issueSpectatorInvite`/`spectate`/`spectateProjection`を追加し、`RoomLobby.tsx`にhost限定の
+  「観戦者を招待」ボタン（`#spectate=CODE&token=...`のURLをコピー）、新規`web/src/pages/Spectate.tsx`
+  （操作UIなしの読み取り専用盤面、1.5秒pollingでprojectionを取得）を実装、`App.tsx`へ
+  `#spectate=`深いリンクを配線した。`MatchSpectatorProjection`は`battleCardId`を持たないため
+  `OnlineBattle.tsx`のCardVisualは流用せず専用実装（key生成はseatIndex+slotで代替）。
+  npm test全緑（server696/protocol/engine/web180/admin）、screenshots/olg-305-spectate-*.png・
+  olg-305-room-lobby-spectator-invite-*.pngで375/1280px崩れ0件・タップ領域44px以上（room-lobby
+  カードの`.big-btn.slim`に`min-height: 44px`を追加是正）を確認。残るG3全体は招待ルーム経由の
+  PvP実機検証（複数タブ、docs/G3_IMPLEMENTATION_PLAN_2026-08-07.md Step D）のみ。
 
 ## 8. Milestone P4: デュエルスペースとクイック
 

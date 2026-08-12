@@ -7,7 +7,7 @@ import {
 /**
  * OLG-406: 問い合わせ・意見の送信をDBへ書き込む入口。
  * `SupabaseSessionStore`と同じ形（PostgREST RPC・exact validators・fail-closed）に揃える。
- * migration: `server/migrations/20260811090000_support_tickets.sql`の`submit_support_ticket`。
+ * migration: `server/migrations/20260811110000_support_tickets.sql`の`submit_support_ticket`。
  */
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

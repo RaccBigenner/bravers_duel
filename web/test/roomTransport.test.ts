@@ -111,3 +111,63 @@ describe('OLG-300 Step G: roomTransport', () => {
     await expect(transport.createRoom()).rejects.toMatchObject({ code: 'NETWORK' });
   });
 });
+
+describe('OLG-305 残り: roomTransportの観戦API', () => {
+  it('issueSpectatorInviteはPOST /rooms/:code/spectator-inviteを送りtokenを解釈する', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserRoomTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ type: 'roomSpectatorInvite', code: 'ABCDEF', spectatorToken: 'A'.repeat(16) });
+      },
+    });
+    const result = await transport.issueSpectatorInvite('abcdef');
+    expect(calls[0]?.input).toBe('/rooms/abcdef/spectator-invite');
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(result.spectatorToken).toBe('A'.repeat(16));
+  });
+
+  it('spectateはspectatorTokenをbodyに乗せPOST /rooms/:code/spectateを送る', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserRoomTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({
+          type: 'roomSpectate',
+          spectatorCount: 3,
+          room: { code: 'ABCDEF', state: 'waiting_for_guest', matchId: null },
+        });
+      },
+    });
+    const token = 'B'.repeat(16);
+    const result = await transport.spectate('abcdef', token);
+    expect(calls[0]?.input).toBe('/rooms/abcdef/spectate');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ spectatorToken: token });
+    expect(result.spectatorCount).toBe(3);
+  });
+
+  it('spectateProjectionはPOST /rooms/:code/spectate/projectionを送りprojection:nullも解釈する', async () => {
+    const calls: Array<{ input: string; init: RequestInit }> = [];
+    const transport = new BrowserRoomTransport({
+      fetch: async (input, init = {}) => {
+        calls.push({ input: String(input), init });
+        return jsonResponse({ type: 'roomSpectatorProjection', projection: null });
+      },
+    });
+    const token = 'C'.repeat(16);
+    const result = await transport.spectateProjection('abcdef', token);
+    expect(calls[0]?.input).toBe('/rooms/abcdef/spectate/projection');
+    expect(JSON.parse(String(calls[0]?.init.body))).toEqual({ spectatorToken: token });
+    expect(result.projection).toBeNull();
+  });
+
+  it('観戦系エンドポイントもサーバーの{error}コードを写す(ROOM_SPECTATE_FULL等)', async () => {
+    const transport = new BrowserRoomTransport({
+      fetch: async () => jsonResponse({ error: 'ROOM_SPECTATE_FULL' }, 409),
+    });
+    await expect(transport.spectate('ABCDEF', 'D'.repeat(16))).rejects.toMatchObject({
+      code: 'ROOM_SPECTATE_FULL',
+      status: 409,
+    });
+  });
+});
