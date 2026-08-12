@@ -136,3 +136,6 @@
 
 ## 2026-08-12 07:08 — migration SQLを正規表現で検査するテストをscriptsに追加する
 - a54a8e5 統合: migration SQLを正規表現で検査するテストをscriptsに追加する
+
+## 2026-08-12 07:19 — server/test/dbに証跡保存・重複防止を確認するpgTAPテストを追加する
+- a26f04f 統合: server/test/dbに証跡保存・重複防止を確認するpgTAPテストを追加する
